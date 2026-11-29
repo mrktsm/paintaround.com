@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
  *
  * The content only scrolls when the sheet is full; at the other positions a drag on the content
  * moves the sheet. When full and scrolled to the top, pulling down drags the sheet down again.
+ * A mostly sideways touch (scrolling a row of places) never moves the sheet.
  */
 export type Detent = 'collapsed' | 'half' | 'full';
 
@@ -117,12 +118,13 @@ export default function MobileSheet({
   useEffect(() => {
     const el = sheet.current;
     if (!el) return;
-    let startY = 0, startH = 0, mode: 'undecided' | 'sheet' | 'scroll' = 'undecided';
+    let startX = 0, startY = 0, startH = 0, mode: 'undecided' | 'sheet' | 'scroll' = 'undecided';
     let samples: { t: number; y: number }[] = [];
     let fromHeader = false;
     const onStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       const t = e.touches[0];
+      startX = t.clientX;
       startY = t.clientY;
       startH = live.current.heights[live.current.detent];
       mode = 'undecided';
@@ -134,7 +136,11 @@ export default function MobileSheet({
       const y = e.touches[0].clientY;
       const dy = y - startY; // + = down
       if (mode === 'undecided') {
-        if (Math.abs(dy) < 6) return;
+        const dx = e.touches[0].clientX - startX;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+        // mostly sideways (a row of places being scrolled): the sheet stays out of this touch, so the
+        // few pixels a finger drifts up or down don't move it
+        if (Math.abs(dx) > Math.abs(dy)) { mode = 'scroll'; return; }
         const scrollTop = content.current?.scrollTop ?? 0;
         // full sheet: content scrolls, unless pulling down from the very top (or on the header)
         mode = live.current.detent !== 'full' || fromHeader || (dy > 0 && scrollTop <= 0) ? 'sheet' : 'scroll';
@@ -151,7 +157,7 @@ export default function MobileSheet({
       setDragY(clamped);
     };
     const onEnd = (e: TouchEvent) => {
-      if (mode !== 'sheet') return;
+      if (mode !== 'sheet') { mode = 'undecided'; return; }
       mode = 'undecided';
       const a = samples[0], b = samples[samples.length - 1];
       const dt = Math.max(1, b.t - a.t);

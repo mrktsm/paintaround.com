@@ -71,15 +71,31 @@ export async function fakeNtfy() {
 }
 
 const ORIGIN = 'http://test.local';
+/** Tests start without the repo's seed drawings (server/seeds) unless they bring their own. */
+const NO_SEEDS = mkdtempSync(join(tmpdir(), 'no-seeds-'));
 /** The real relay on a free port. */
 export async function relay(env: Record<string, string> = {}) {
-  const free = await listen(() => {});
-  free.close();
-  const proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', ...env } });
-  const out = { log: '' };
-  proc.stdout.on('data', d => { out.log += d; });
-  proc.stderr.on('data', d => { out.log += d; });
-  await until('the relay listens', () => { if (proc.exitCode !== null) throw new Error(out.log); return out.log.includes('listening'); });
+  // a free port is picked, let go, then handed to the relay: another test's relay can take it in
+  // between (test files run in parallel), so on EADDRINUSE start again on another one
+  let free: { port: number }, proc: ReturnType<typeof spawn>, out: { log: string };
+  for (let attempt = 1; ; attempt++) {
+    const port = await listen(() => {});
+    port.close();
+    free = port;
+    proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', SEEDS_DIR: NO_SEEDS, ...env } });
+    const log = { log: '' };
+    out = log;
+    proc.stdout!.on('data', d => { log.log += d; });
+    proc.stderr!.on('data', d => { log.log += d; });
+    const p = proc;
+    try {
+      await until('the relay listens', () => { if (p.exitCode !== null) throw new Error(log.log); return log.log.includes('listening'); });
+      break;
+    } catch (e) {
+      if (attempt < 5 && String(e).includes('EADDRINUSE')) continue;
+      throw e;
+    }
+  }
   const base = `http://127.0.0.1:${free.port}`;
   return {
     get log() { return out.log; },

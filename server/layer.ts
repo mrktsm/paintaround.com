@@ -101,6 +101,16 @@ export class PaintLayer {
     return out;
   }
 
+  /** Start from these tiles (a place's seed drawing, see seeds.ts). */
+  load(tiles: Map<string, Tile>) {
+    for (const [key, t] of tiles) {
+      const old = this.tiles.get(key);
+      if (old) this.bytes -= old.buf.length;
+      this.tiles.set(key, { buf: t.buf, version: t.version });
+      this.bytes += t.buf.length;
+    }
+  }
+
   clear() {
     this.tiles.clear();
     this.bytes = 0;

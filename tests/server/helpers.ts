@@ -71,7 +71,8 @@ export async function fakeNtfy() {
 }
 
 const ORIGIN = 'http://test.local';
-/** Tests start without the repo's seed drawings (server/seeds) unless they bring their own. */
+/** Tests start without the repo's seed drawings (server/seeds) unless they bring their own; each relay
+ *  also saves its snapshots to its own new folder unless a test passes SNAPSHOT_DIR. */
 const NO_SEEDS = mkdtempSync(join(tmpdir(), 'no-seeds-'));
 /** The real relay on a free port. */
 export async function relay(env: Record<string, string> = {}) {
@@ -82,7 +83,7 @@ export async function relay(env: Record<string, string> = {}) {
     const port = await listen(() => {});
     port.close();
     free = port;
-    proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', SEEDS_DIR: NO_SEEDS, ...env } });
+    proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', SEEDS_DIR: NO_SEEDS, SNAPSHOT_DIR: mkdtempSync(join(tmpdir(), 'snapshots-')), ...env } });
     const log = { log: '' };
     out = log;
     proc.stdout!.on('data', d => { log.log += d; });
@@ -101,6 +102,8 @@ export async function relay(env: Record<string, string> = {}) {
     get log() { return out.log; },
     get: (path: string, init?: RequestInit) => fetch(base + path, init),
     stop: async () => { proc.kill('SIGTERM'); await until('the relay stops', () => proc.exitCode !== null || proc.signalCode !== null); },
+    /** Gone at once, without saving anything first (a crash, the power going out). */
+    crash: async () => { proc.kill('SIGKILL'); await until('the relay is gone', () => proc.exitCode !== null || proc.signalCode !== null); },
     /** Someone who opens a place. */
     async person(room = PLACE, origin = ORIGIN) {
       const ws = new WebSocket(`ws://127.0.0.1:${free.port}/ws`, { origin });

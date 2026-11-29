@@ -68,9 +68,14 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
     });
     o.onHistoryChange = () => onHistoryChange(o);
     o.onReady = () => {
+      // Finished drawings are already lit pictures placed on the panorama: show them as they arrive.
+      // Only drawing new strokes needs the place's 3D data (~20 MB, normals computed after), so that
+      // waits for it; before, the drawings waited too and appeared seconds after they had arrived.
+      // (A shared link keeps its picture up until the drawings are there, then shows them in show().)
+      if (!at) o.show(true);
       void loadDeepData(imageId).then(() => {
         if (disposed) return;
-        o.show(!at);
+        if (at) o.show(false);
         setIsReady(true);
       });
     };

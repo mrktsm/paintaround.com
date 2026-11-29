@@ -16,7 +16,7 @@ Draw on 360° photos of real places, together with whoever else is there.
 - Other people's strokes and cursors show up live
 - 200 places on a map, with search
 - Pencil, marker, crayon, fountain pen, watercolor, eraser, undo and redo
-- No accounts and no database: drawings are kept in the server's memory until it restarts
+- No accounts and no database: drawings are kept in the server's memory and saved to disk every minute, so they survive restarts
 - Finished drawings are checked by a vision model
 - Works on phones (one finger draws, two look around) and can be installed as a PWA
 

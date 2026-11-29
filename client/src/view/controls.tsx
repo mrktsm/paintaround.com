@@ -4,6 +4,7 @@ import mouseRightClick from '../assets/mouse-right-click.svg';
 import touchAndScroll from '../assets/touch-and-scroll.svg';
 import CloseIcon from '../components/CloseIcon';
 import type { Panorama } from '../pool/catalog';
+import { SOURCE_CODE } from '../sourceCode';
 import { DARK_UI } from '../theme';
 
 function HistoryButton({ label, enabled, onClick, children }: { label: string; enabled: boolean; onClick(): void; children: ReactNode }) {
@@ -106,16 +107,25 @@ export function ViewActions({ canShare, onShare, onDone }: { canShare: boolean; 
 }
 
 /**
- * Credit for photos that aren't CC0: the shortest complete form, like a map's © line. The name links
- * to the source page, the license name to the exact license version; that the photo was changed
- * (resized, drawn on) is stated in the hover text and screen-reader label.
+ * One small line, like the map's: the photo's credit when it needs one (not CC0), then Privacy, Terms
+ * and the source code, so they can be reached from every page (shared links open straight here). The
+ * credit is the shortest complete form, like a map's © line: the name links to the source page, the
+ * license name to the exact license version, and that the photo was changed (resized, drawn on) is
+ * stated in the hover text and screen-reader label.
  */
 export function PhotoCredit({ panorama: p }: { panorama: Panorama }) {
-  if (p.license === 'CC0-1.0') return null;
+  const credit = p.license !== 'CC0-1.0';
   return (
-    <aside className="panorama-credit" aria-label={`Photo by ${p.author}, edited, ${p.license}`}>
-      <a href={p.sourceUrl} target="_blank" rel="noreferrer" title="Original photo (this one is resized and drawn on)">© {p.author}</a>
-      <a href={p.licenseUrl} target="_blank" rel="noreferrer" title={p.license}>{p.license.replace(/[\s-]\d[\d.]*$/, '')}</a>
+    <aside className="panorama-credit" aria-label="Credits and links">
+      {credit && (
+        <a className="panorama-credit__author" href={p.sourceUrl} target="_blank" rel="noreferrer" title="Original photo (this one is resized and drawn on)" aria-label={`Photo by ${p.author}, edited`}>© {p.author}</a>
+      )}
+      {credit && (
+        <a href={p.licenseUrl} target="_blank" rel="noreferrer" title={p.license}>{p.license.replace(/[\s-]\d[\d.]*$/, '')}</a>
+      )}
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href={SOURCE_CODE} target="_blank" rel="noreferrer">Source code</a>
     </aside>
   );
 }

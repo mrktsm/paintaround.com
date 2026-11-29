@@ -39,3 +39,6 @@ __pycache__/
 # Playwright
 test-results/
 playwright-report/
+
+# drawings saved by the relay (server/snapshots.ts)
+snapshots/

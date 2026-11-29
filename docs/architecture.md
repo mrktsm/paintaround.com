@@ -53,9 +53,13 @@ Each place is a room on the server (`server/realtime.ts`). `LiveRoom` is its oth
   (`server/layer.ts`, `PaintLayer`). A busy place then loads a few tiles instead of hundreds of strokes.
   Those strokes can't be undone any more.
 
-Nothing is stored on disk: restarting the server clears the drawings. The exception is *seed drawings*:
-a place can start with paint-layer tiles kept in the repo (`server/seeds/<place>/<x>_<y>.webp`, see
-`server/seeds.ts`), like the demo scene by the Colosseum, so those come back after every restart. When memory runs short, the oldest
+Drawings live in the server's memory and are saved to disk so restarts don't wipe them
+(`server/snapshots.ts`): every minute, each changed place's paint-layer tiles and its checked fresh
+strokes go to `snapshots/<place>/` (written to a temporary folder, then swapped in), and once more when
+the server stops; they're loaded back at startup. A place can also start with a *seed drawing*,
+paint-layer tiles kept in the repo (`server/seeds/<place>/<x>_<y>.webp`, see `server/seeds.ts`), like the
+demo scene by the Colosseum. Once people draw on a seeded place its snapshot takes over (with the seed
+baked in); to bring a newer seed in, delete that place's snapshot. When memory runs short, the oldest
 strokes of the least recently used rooms go.
 
 `server/previews.ts` draws each place's paint into the photos shown on the map.

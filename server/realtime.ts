@@ -13,6 +13,7 @@ import { drawingsChanged, getPreview, previewManifest, schedulePreview } from '.
 import { isPlace, placeNamed, placePage, sharePicture } from './share.ts';
 import { PaintLayer } from './layer.ts';
 import { seededPlaces, seedTiles } from './seeds.ts';
+import { loadSnapshots, saveSnapshot, SNAPSHOT_DIR, type SavedStroke } from './snapshots.ts';
 import { alertFlagged } from './alerts.ts';
 import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Verdict } from './moderation.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -91,17 +92,71 @@ function trimMemory(keep: Room) {
 
 const rooms = new Map<string, Room>();
 
-/** A room as it starts: empty, or with its place's seed drawing already in the paint layer (seeds.ts). */
+/** What was drawn in each place before the last restart (snapshots.ts), until its room is made. */
+const saved = loadSnapshots();
+/** Changed places are saved this often (and once more when the relay stops). */
+const SNAPSHOT_EVERY_MS = Number(process.env.SNAPSHOT_EVERY_MS ?? 60_000);
+
+/**
+ * A room as it starts: what was drawn there before the last restart if it was saved, otherwise its
+ * place's seed drawing (seeds.ts), otherwise empty. (A saved place has its seed baked in already.)
+ */
 function newRoom(id: string): Room {
   const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now() };
-  const seed = seedTiles(id);
-  if (seed) {
-    room.layer.load(seed);
-    room.bytes += room.layer.bytes;
-    totalBytes += room.layer.bytes;
+  const snapshot = saved.get(id);
+  saved.delete(id); // used once: a room made again later (it emptied) starts fresh
+  const tiles = snapshot?.tiles ?? seedTiles(id);
+  if (tiles) room.layer.load(tiles);
+  room.bytes += room.layer.bytes;
+  for (const s of snapshot?.strokes ?? []) {
+    const bytes = s.stroke.image.length;
+    room.strokes.set(s.stroke.id, { stroke: s.stroke, bytes, added: s.added, author: s.author, mod: s.mod });
+    room.bytes += bytes;
   }
+  totalBytes += room.bytes;
   return room;
 }
+
+// ── snapshots: save what changed, so a restart doesn't wipe the drawings ──
+/** What each place looked like when it was last saved (tile versions + checked strokes). */
+const lastSaved = new Map<string, string>();
+const keptStrokes = (room: Room) => [...room.strokes.values()].filter((s): s is Drawn & { mod: 'ok' | 'hold' } => s.mod !== 'pending');
+const signature = (room: Room) =>
+  [...room.layer.tiles].map(([k, t]) => `${k}:${t.version}`).sort().join(',') + '|' + keptStrokes(room).map(s => `${s.stroke.id}:${s.mod}`).join(',');
+/** Only its seed, untouched: nothing to save (a newer seed from the repo then takes effect on restart). */
+function onlySeed(room: Room): boolean {
+  const seed = seedTiles(room.id);
+  if (!seed || room.strokes.size || room.layer.tiles.size !== seed.size) return false;
+  for (const [k, t] of room.layer.tiles) if (seed.get(k)?.version !== t.version) return false;
+  return true;
+}
+let saving: Promise<void> | null = null;
+/** Save every changed place. Asked while a save is running: waits for it, then saves again (what changed meanwhile). */
+async function snapshotAll(): Promise<void> {
+  while (saving) await saving;
+  saving = saveChanged();
+  try { await saving; } finally { saving = null; }
+}
+async function saveChanged(): Promise<void> {
+  try {
+    for (const room of rooms.values()) {
+      const sig = onlySeed(room) ? '' : signature(room);
+      if (lastSaved.get(room.id) === sig || (!lastSaved.has(room.id) && sig === '|')) continue;
+      const strokes: SavedStroke[] = sig ? keptStrokes(room).map(s => ({ stroke: s.stroke, added: s.added, author: s.author, mod: s.mod })) : [];
+      await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes);
+      lastSaved.set(room.id, sig);
+    }
+    // places whose room went away (nothing left there): their snapshot goes too
+    for (const id of lastSaved.keys()) {
+      if (rooms.has(id)) continue;
+      await saveSnapshot(id, new Map(), []);
+      lastSaved.delete(id);
+    }
+  } catch (e) {
+    console.warn(`[snapshots] saving failed: ${(e as Error).message}`);
+  }
+}
+setInterval(() => void snapshotAll(), SNAPSHOT_EVERY_MS);
 const clients = new Set<Client>();
 
 const send = (c: Client, msg: ServerMessage) => {
@@ -484,13 +539,16 @@ const http = createServer((req, res) => {
   res.writeHead(200, { ...cors, 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable' });
   res.end(m![2] === 'card' ? p.card : p.loading);
 });
-// places that start with a drawing have it from the start, in their map and link previews too
-for (const id of seededPlaces()) {
+// places with a drawing (saved before the last restart, or a seed) have it from the start, in their
+// map and link previews too
+const restored = [...saved.keys()];
+for (const id of new Set([...restored, ...seededPlaces()])) {
   const room = newRoom(id);
   rooms.set(id, room);
+  lastSaved.set(id, onlySeed(room) ? '' : signature(room));
   schedulePreview(id, roomDrawings(room));
 }
-console.log(`[realtime] seed drawings: ${seededPlaces().join(', ') || 'none'}`);
+console.log(`[realtime] seed drawings: ${seededPlaces().join(', ') || 'none'}; restored from ${SNAPSHOT_DIR}: ${restored.length} place(s)`);
 
 http.listen(PORT, HOST);
 
@@ -525,6 +583,14 @@ setInterval(() => {
 }, 30_000);
 
 http.on('listening', () => console.log(`[realtime] listening on http://${HOST}:${PORT} (ws /ws, previews /api/previews)`));
-const stop = () => { wss.close(); http.close(); process.exit(0); };
+// stopping (a deploy restarts the relay): save what changed first, but never hang the restart
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  wss.close();
+  http.close();
+  void Promise.race([snapshotAll(), new Promise(r => setTimeout(r, 20_000))]).finally(() => process.exit(0));
+};
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

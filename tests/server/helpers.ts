@@ -71,11 +71,13 @@ export async function fakeNtfy() {
 }
 
 const ORIGIN = 'http://test.local';
+/** Tests start without the repo's seed drawings (server/seeds) unless they bring their own. */
+const NO_SEEDS = mkdtempSync(join(tmpdir(), 'no-seeds-'));
 /** The real relay on a free port. */
 export async function relay(env: Record<string, string> = {}) {
   const free = await listen(() => {});
   free.close();
-  const proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', ...env } });
+  const proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', SEEDS_DIR: NO_SEEDS, ...env } });
   const out = { log: '' };
   proc.stdout.on('data', d => { out.log += d; });
   proc.stderr.on('data', d => { out.log += d; });

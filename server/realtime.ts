@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { drawingsChanged, getPreview, previewManifest, schedulePreview } from './previews.ts';
 import { isPlace, placeNamed, placePage, sharePicture } from './share.ts';
 import { PaintLayer } from './layer.ts';
+import { seededPlaces, seedTiles } from './seeds.ts';
 import { alertFlagged } from './alerts.ts';
 import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Verdict } from './moderation.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -56,6 +57,8 @@ interface Room {
 
 /** Strokes older than this get flattened into the room's paint layer. */
 const FLATTEN_AFTER_MS = Number(process.env.FLATTEN_AFTER_MS ?? 3 * 60_000);
+/** Finished strokes each person may send a minute (raised only for local scripted painting). */
+const STROKES_PER_MINUTE = Number(process.env.STROKES_PER_MINUTE ?? LIMITS.finishedStrokesPerMinute);
 
 /** All rooms' strokes together stay under this (oldest strokes of the least recent rooms go). */
 const TOTAL_STROKE_BYTES = Number(process.env.TOTAL_STROKE_BYTES ?? 2 * 1024 ** 3);
@@ -87,6 +90,18 @@ function trimMemory(keep: Room) {
 }
 
 const rooms = new Map<string, Room>();
+
+/** A room as it starts: empty, or with its place's seed drawing already in the paint layer (seeds.ts). */
+function newRoom(id: string): Room {
+  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now() };
+  const seed = seedTiles(id);
+  if (seed) {
+    room.layer.load(seed);
+    room.bytes += room.layer.bytes;
+    totalBytes += room.layer.bytes;
+  }
+  return room;
+}
 const clients = new Set<Client>();
 
 const send = (c: Client, msg: ServerMessage) => {
@@ -112,7 +127,7 @@ function join(c: Client, roomId: string, preferred?: string) {
   leave(c);
   let room = rooms.get(roomId);
   if (room && room.clients.size >= LIMITS.maxPeersPerRoom) return send(c, { t: 'error', reason: 'room_full' });
-  if (!room) rooms.set(roomId, (room = { id: roomId, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now() }));
+  if (!room) rooms.set(roomId, (room = newRoom(roomId)));
   // keep the person's own colour unless someone in the room already has it
   const taken = new Set([...room.clients].map(o => o.peer.color));
   const wanted = preferred && (PEER_COLORS as readonly string[]).includes(preferred) ? preferred : c.peer.color;
@@ -202,7 +217,7 @@ function handle(c: Client, raw: string) {
       if (!validStroke(m.stroke)) return;
       const now = Date.now();
       c.strokeTimes = c.strokeTimes.filter(t => now - t < 60_000);
-      if (c.strokeTimes.length >= LIMITS.finishedStrokesPerMinute) return;
+      if (c.strokeTimes.length >= STROKES_PER_MINUTE) return;
       c.strokeTimes.push(now);
       const stroke = m.stroke;
       const bytes = stroke.image.length;
@@ -354,7 +369,7 @@ function restore(id: string): boolean {
   if (!h?.removed) return false;
   held.delete(id);
   let room = rooms.get(h.room);
-  if (!room) rooms.set(h.room, (room = { id: h.room, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now() }));
+  if (!room) rooms.set(h.room, (room = newRoom(h.room)));
   const bytes = h.stroke.image.length;
   room.strokes.set(id, { stroke: h.stroke, bytes, added: Date.now(), author: 'restore', mod: 'ok' });
   room.bytes += bytes;
@@ -469,6 +484,14 @@ const http = createServer((req, res) => {
   res.writeHead(200, { ...cors, 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable' });
   res.end(m![2] === 'card' ? p.card : p.loading);
 });
+// places that start with a drawing have it from the start, in their map and link previews too
+for (const id of seededPlaces()) {
+  const room = newRoom(id);
+  rooms.set(id, room);
+  schedulePreview(id, roomDrawings(room));
+}
+console.log(`[realtime] seed drawings: ${seededPlaces().join(', ') || 'none'}`);
+
 http.listen(PORT, HOST);
 
 const wss = new WebSocketServer({

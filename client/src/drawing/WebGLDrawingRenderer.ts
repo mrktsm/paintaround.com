@@ -1,3 +1,4 @@
+import { PAINT_FLOOR } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 export interface LineSegment {
@@ -381,7 +382,8 @@ void main() {
     vec2 pp = v_texCoord * u_regionSize + u_regionOrigin;
     vec3 s = texture(u_surface, pp / u_panoSize).rgb; // bilinear, same as CPU sampleSurface
     vec3 rgb = c.rgb / c.a;
-    vec3 lin = paintToLinear(rgb) * s;
+    // the light the paint reflects: never quite zero, even for black (see paintReflectance)
+    vec3 lin = (${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * s;
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
     float a = c.a * smoothstep(0.5, 1.0, wsum);
     fragColor = vec4(rgb * a, a);

@@ -65,6 +65,19 @@ export function loadPaintSurface(imageId: string): Promise<Float32Array | null> 
 }
 
 /**
+ * How much light paint of this colour reflects (linear), from its 8-bit sRGB value. Real paint
+ * never reflects nothing: even black paint returns a few percent, so the photo's light, shadows
+ * and texture still show through it. Pure black multiplied by the lighting stayed pure black
+ * everywhere, flat and unreal.
+ */
+export const PAINT_FLOOR = 0.02;
+export function paintReflectance(srgb8: number): number {
+  const c = srgb8 / 255;
+  const lin = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  return PAINT_FLOOR + lin * (1 - PAINT_FLOOR);
+}
+
+/**
  * Bilinear RGB sample at basic coords (u wraps around the seam, v clamps), the
  * same filtering the GPU path gets from a LINEAR texture. Nearest sampling made
  * shadow edges visibly blocky when zoomed in. Writes into `out`, returns it.

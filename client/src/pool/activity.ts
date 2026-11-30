@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 
 const KEY = 'paintaround:activity';
 /** A place's pull halves every this long since it was last drawn in. */
-const HALF_LIFE_MS = 12 * 3600_000;
+const HALF_LIFE_MS = 2 * 3600_000;
 
 let drawnAt = new Map<string, number>(read());
 let revision = 0;

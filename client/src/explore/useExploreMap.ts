@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
 import { dressMap, MAP_STYLE } from './mapStyles';
 import { PhotoPins } from './PhotoPins';
-import { middleOf, placesIn } from './places';
+import { middleOf, placesIn, startView } from './places';
 import { heatmapRadius, PHOTO_ZOOM, SPOTS, spotsHeatmapLayer } from './spotsHeatmap';
 
 interface Options {
@@ -14,6 +14,10 @@ interface Options {
   onOpen(place: MapLocation): void;
   /** You moved the map to another city. False: the panel stays where it is. */
   onCity(city: string): boolean;
+  /** You moved the map yourself (dragged, zoomed, tapped). */
+  onUserMove?(): void;
+  /** True while the city is the one picked for you on arrival (the map opens on its freshest drawing). */
+  arriving?(): boolean;
   /** Where the middle of the visible map is (beside the panel, above the sheet), from the map's middle. */
   offset(): [number, number];
 }
@@ -64,12 +68,13 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     if (!container.current) return;
     const from = MAP_LOCATIONS.find(l => l.id === latest.current.from);
     const back: [number, number] | null = from ? [from.lng, from.lat] : null;
-    const center = back ?? middleOf(placesIn(latest.current.city)) ?? [-73.98, 40.72];
+    const start = back ? null : startView(latest.current.city);
+    const center = back ?? start?.center ?? [-73.98, 40.72];
     const m = new maplibregl.Map({
       container: container.current,
       style: MAP_STYLE,
       center,
-      zoom: back ? 15 : 12.5,
+      zoom: back ? 15 : start?.zoom ?? 12.5,
       attributionControl: false,
       fadeDuration: 0, // tiles and labels right away instead of a 300ms fade
       maxTileCacheSize: 800, // keep more tiles around so zooming back is instant
@@ -94,7 +99,10 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       if (next && latest.current.onCity(next)) mapCity.current = next; // already there
     };
     let moving = false;
-    m.on('movestart', (e) => { moving = !!(e as { originalEvent?: Event }).originalEvent; });
+    m.on('movestart', (e) => {
+      moving = !!(e as { originalEvent?: Event }).originalEvent;
+      if (moving) latest.current.onUserMove?.();
+    });
     m.on('moveend', () => {
       if (!moving) return;
       moving = false;
@@ -107,6 +115,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       // it reaches a bit past the heatmap's radius, so taps anywhere on it count
       const place = nearest(m, e.point.x, e.point.y, heatmapRadius(m.getZoom()) * 1.5, refLng, false);
       if (!place) return;
+      latest.current.onUserMove?.();
       const center: [number, number] = [place.lng + 360 * Math.round((refLng - place.lng) / 360), place.lat];
       m.flyTo({ center, zoom: Math.min(PHOTO_ZOOM + 1, Math.max(11, m.getZoom() + 3)), offset: latest.current.offset(), essential: true });
       m.once('moveend', follow); // you chose to go there
@@ -125,8 +134,17 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
   useEffect(() => {
     if (mapCity.current === city) return;
     mapCity.current = city;
+    const m = map.current;
+    if (latest.current.arriving?.()) {
+      // the server said where people draw: still loading, it just opens there; already showing, it flies
+      const view = startView(city);
+      if (!view || !m) return;
+      if (m.loaded()) m.flyTo({ ...view, offset: latest.current.offset(), duration: 1600, essential: true });
+      else m.easeTo({ ...view, offset: latest.current.offset(), duration: 0 });
+      return;
+    }
     const center = middleOf(placesIn(city));
-    if (center) map.current?.flyTo({ center, zoom: 12.5, offset: latest.current.offset(), duration: 1600, essential: true });
+    if (center) m?.flyTo({ center, zoom: 12.5, offset: latest.current.offset(), duration: 1600, essential: true });
   }, [city]);
 
   return { map, bearing };

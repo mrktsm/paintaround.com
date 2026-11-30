@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
 import { Card } from './placeCards';
-import { aroundTheWorld, placesIn, type Place } from './places';
+import { useActivity } from '../pool/activity';
+import { aroundTheWorld, placesByActivity, type Place } from './places';
 
 /** A city's places, then some from elsewhere. `row`: the small cards in rows (phones) or a grid. */
 export default function CityPlaces({ city, row, onOpen }: { city: string; row: string; onOpen(place: Place): void }) {
-  const [hero, ...more] = useMemo(() => placesIn(city), [city]);
-  const elsewhere = useMemo(() => aroundTheWorld(city), [city]);
+  const activity = useActivity(); // places drawn in lately come first
+  const [hero, ...more] = useMemo(() => placesByActivity(city), [city, activity]); // eslint-disable-line react-hooks/exhaustive-deps
+  const elsewhere = useMemo(() => aroundTheWorld(city), [city, activity]); // eslint-disable-line react-hooks/exhaustive-deps
   const popular = more.slice(0, 4);
   return (
     <>

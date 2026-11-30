@@ -54,6 +54,8 @@ interface Room {
   bytes: number;
   /** last time someone drew or erased here (oldest rooms give way when memory runs short) */
   touched: number;
+  /** when the newest stroke everyone sees was drawn, also once it's baked into the layer (0: none yet) */
+  drawn: number;
 }
 
 /** Strokes older than this get flattened into the room's paint layer. */
@@ -66,6 +68,12 @@ const TOTAL_STROKE_BYTES = Number(process.env.TOTAL_STROKE_BYTES ?? 2 * 1024 ** 
 let totalBytes = 0;
 /** shown in previews (in log-only mode moderation changes nothing, so unchecked strokes show too) */
 const shown = (s: { mod: string }) => s.mod === 'ok' || LOG_ONLY;
+/** When something everyone sees was last drawn in a room (0: nothing, or only its seed). */
+function drawnAt(room: Room): number {
+  let t = room.drawn;
+  for (const s of room.strokes.values()) if (shown(s) && s.added > t) t = s.added;
+  return t;
+}
 const roomDrawings = (room: Room) => () => ({ layer: room.layer, strokes: [...room.strokes.values()].filter(shown).map(s => s.stroke) });
 function trimMemory(keep: Room) {
   while (totalBytes > TOTAL_STROKE_BYTES) {
@@ -102,10 +110,11 @@ const SNAPSHOT_EVERY_MS = Number(process.env.SNAPSHOT_EVERY_MS ?? 60_000);
  * place's seed drawing (seeds.ts), otherwise empty. (A saved place has its seed baked in already.)
  */
 function newRoom(id: string): Room {
-  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now() };
+  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now(), drawn: 0 };
   const snapshot = saved.get(id);
   saved.delete(id); // used once: a room made again later (it emptied) starts fresh
   const tiles = snapshot?.tiles ?? seedTiles(id);
+  room.drawn = snapshot?.drawn ?? 0;
   if (tiles) room.layer.load(tiles);
   room.bytes += room.layer.bytes;
   for (const s of snapshot?.strokes ?? []) {
@@ -143,7 +152,7 @@ async function saveChanged(): Promise<void> {
       const sig = onlySeed(room) ? '' : signature(room);
       if (lastSaved.get(room.id) === sig || (!lastSaved.has(room.id) && sig === '|')) continue;
       const strokes: SavedStroke[] = sig ? keptStrokes(room).map(s => ({ stroke: s.stroke, added: s.added, author: s.author, mod: s.mod })) : [];
-      await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes);
+      await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes, sig ? drawnAt(room) : 0);
       lastSaved.set(room.id, sig);
     }
     // places whose room went away (nothing left there): their snapshot goes too
@@ -453,6 +462,7 @@ async function flatten(room: Room) {
       room.strokes.delete(id);
       room.bytes -= s.bytes;
       totalBytes -= s.bytes;
+      room.drawn = Math.max(room.drawn, s.added);
       ids.push(id);
     }
     const grew = room.layer.bytes - before;
@@ -472,6 +482,7 @@ setInterval(() => { for (const room of rooms.values()) void flatten(room); }, Ma
 
 // HTTP: previews with drawings (the site proxies /api/ here)
 //   GET /api/previews                 -> { [placeId]: version } for places whose preview has drawings
+//   GET /api/activity                 -> { [placeId]: ms } when each of those was last drawn in
 //   GET /api/previews/<id>/card|loading -> the JPEG
 //   GET /api/layer/<room>/<x_y>         -> a paint-layer tile (WebP)
 //   GET /api/share/<id>.jpg?at=u,v,zoom -> a shared link's picture (with &v=: the newest drawings get checked first)
@@ -503,6 +514,17 @@ const http = createServer((req, res) => {
   if (url.pathname === '/api/previews') {
     res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(previewManifest()));
+    return;
+  }
+  // when each place with drawings on the map was last drawn in (Explore opens where people draw)
+  if (url.pathname === '/api/activity') {
+    const out: Record<string, number> = {};
+    for (const id of Object.keys(previewManifest())) {
+      const room = rooms.get(id), t = room ? drawnAt(room) : 0;
+      if (t) out[id] = t;
+    }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(out));
     return;
   }
   // a room's paint-layer tile (versioned URL, cached for good)

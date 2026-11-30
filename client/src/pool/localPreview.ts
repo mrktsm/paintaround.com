@@ -6,6 +6,7 @@
  */
 import type { DrawingOverlay } from '../drawing/DrawingOverlay';
 import type { Panorama } from './catalog';
+import { drewHere } from './activity';
 import { setLocalPreview } from './drawnPreviews';
 import { START_ZOOM } from '../../../shared/startView';
 
@@ -34,7 +35,9 @@ async function withPhoto(photoUrl: string, paint: HTMLCanvasElement, view: Previ
 /** If you changed this place's drawing, show it in its previews now. Call before the overlay goes away. */
 export function showOwnDrawing(panorama: Panorama, overlay: DrawingOverlay): void {
   const cardUrl = panorama.thumbnailUrl, v = panorama.thumbnailView;
-  if (!cardUrl || !v || !overlay.takeOwnChanges()) return;
+  if (!overlay.takeOwnChanges()) return;
+  drewHere(panorama.id);
+  if (!cardUrl || !v) return;
   const card: PreviewView = { u: v.u, v: v.v, horizontalFov: v.horizontalFov ?? 85, width: 800, height: 600 };
   const wide = loadingView(card);
   try {

@@ -15,7 +15,7 @@
  *    exactly like any other stroke.
  */
 
-import { loadPaintSurface, sampleSurface } from './paintSurface';
+import { loadPaintSurface, sampleSurface, paintReflectance } from './paintSurface';
 
 /** Load the surface multiplier for a panorama, or null if none has been precomputed. Cached. */
 export function loadShading(imageId: string): Promise<Float32Array | null> {
@@ -23,11 +23,8 @@ export function loadShading(imageId: string): Promise<Float32Array | null> {
 }
 
 // sRGB <-> linear lookups for 8-bit values
-const TO_LIN = new Float32Array(256);
-for (let i = 0; i < 256; i++) {
-  const c = i / 255;
-  TO_LIN[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
+// paint colour -> the light it reflects (linear; black paint isn't a perfect black, see paintReflectance)
+const TO_LIN = Float32Array.from({ length: 256 }, (_, i) => paintReflectance(i));
 const SRGB_LUT_SIZE = 4096;
 const TO_SRGB = new Uint8ClampedArray(SRGB_LUT_SIZE + 1);
 for (let i = 0; i <= SRGB_LUT_SIZE; i++) {

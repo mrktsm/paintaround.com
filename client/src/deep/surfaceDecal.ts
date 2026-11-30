@@ -17,7 +17,7 @@
  * lon = u*2π - π (0 = image centre = +z), lat = π/2 - v*π.
  */
 
-import { loadPaintSurface, sampleSurface } from './paintSurface';
+import { loadPaintSurface, sampleSurface, paintReflectance } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -321,11 +321,8 @@ export class SurfaceDecal {
 }
 
 // sRGB <-> linear lookups
-const TO_LIN = new Float32Array(256);
-for (let i = 0; i < 256; i++) {
-  const c = i / 255;
-  TO_LIN[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
+// paint colour -> the light it reflects (linear; black paint isn't a perfect black, see paintReflectance)
+const TO_LIN = Float32Array.from({ length: 256 }, (_, i) => paintReflectance(i));
 const LUT = 4096;
 const TO_SRGB = new Uint8ClampedArray(LUT + 1);
 for (let i = 0; i <= LUT; i++) {

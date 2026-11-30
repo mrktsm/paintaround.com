@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { sampleSurface } from './paintSurface';
+import { sampleSurface, paintReflectance } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -689,11 +689,8 @@ export function mergePieces(pieces: BakedPiece[]): BakedPiece {
   return { canvas, col, row, cols, rows, ss };
 }
 
-const LIN = new Float32Array(256);
-for (let i = 0; i < 256; i++) {
-  const c = i / 255;
-  LIN[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
+// paint colour -> the light it reflects (linear; black paint isn't a perfect black, see paintReflectance)
+const LIN = Float32Array.from({ length: 256 }, (_, i) => paintReflectance(i));
 const lin8 = (v: number) => LIN[Math.max(0, Math.min(255, v | 0))];
 const srgb8 = (c: number) => {
   c = c <= 0 ? 0 : c >= 1 ? 1 : c;

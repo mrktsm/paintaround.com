@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { loadActivity } from '../pool/activity';
 import { MAP_LOCATIONS, placePath } from '../pool/catalog';
 import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPreviews';
 import { prefetchPanorama } from '../pool/panoramaImages';
@@ -10,15 +11,17 @@ import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
 import PhonePanel from './PhonePanel';
 import { refreshPinPhotos } from './PhotoPins';
-import { CITIES, placesById, placesIn } from './places';
+import { CITIES, livelyCity, placesByActivity, placesById } from './places';
 import SidePanel from './SidePanel';
 import { useExploreMap } from './useExploreMap';
 import { useIsPhone } from './useIsPhone';
 import { useSearch } from './useSearch';
 import './explore.css';
 
+/** The place you came back from, else where people have drawn lately, else Rome. */
 function firstCity(from: string | undefined): string {
-  return MAP_LOCATIONS.find(l => l.id === from)?.city || CITIES.find(c => c.startsWith('Rome')) || CITIES[0];
+  if (from) return MAP_LOCATIONS.find(l => l.id === from)?.city || CITIES[0];
+  return livelyCity() || CITIES.find(c => c.startsWith('Rome')) || CITIES[0];
 }
 
 /** Places with drawings show them in their photos: ask which ones now, then every 30 s. */
@@ -48,6 +51,17 @@ export default function ExplorePage() {
   /** The place you came back from. */
   const { from } = (useLocation().state ?? {}) as { from?: string };
   const [city, setCity] = useState(() => firstCity(from));
+  /** Still the city picked for you on arrival: nothing moved or picked yet (coming back: the place you left). */
+  const arriving = useRef(!from);
+  // what this browser remembered may be old: once the server says where people draw now, go there
+  // (unless you've started looking around)
+  useEffect(() => {
+    void loadActivity().then(() => {
+      if (!arriving.current) return;
+      const next = livelyCity();
+      if (next) setCity(next);
+    });
+  }, []);
   const [panelOpen, setPanelOpen] = useState(true);
   const [detent, setDetent] = useState<Detent>('half');
   const sheet = useRef({ height: 0, dragging: false });
@@ -73,6 +87,7 @@ export default function ExplorePage() {
   // the panel's list fades out and the new one in right away; photos fill in as they load
   const swap = useRef<ReturnType<typeof setTimeout>>(undefined);
   const followCity = (next: string): boolean => {
+    arriving.current = false;
     if ((scroll.current?.scrollTop ?? 0) > 40) return false; // reading further down: not under you
     const body = panelBody.current;
     if (!body || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -88,6 +103,7 @@ export default function ExplorePage() {
     return true;
   };
   const pickCity = (next: string) => {
+    arriving.current = false;
     clearTimeout(swap.current);
     panelBody.current?.classList.remove('is-swapping');
     setCity(next);
@@ -98,13 +114,15 @@ export default function ExplorePage() {
     from,
     onOpen: open,
     onCity: followCity,
+    onUserMove: () => { arriving.current = false; },
+    arriving: () => arriving.current,
     offset: () => phone
       ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
       : [(side.current?.getBoundingClientRect().right ?? 0) / 2, 0],
   });
 
   // the first place you'd open loads ahead of time
-  const heroId = placesIn(city)[0]?.id;
+  const heroId = placesByActivity(city)[0]?.id;
   useEffect(() => {
     if (!heroId || !panelOpen) return;
     const timer = setTimeout(() => prefetchPanorama(heroId), 600);

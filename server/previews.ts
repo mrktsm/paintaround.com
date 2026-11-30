@@ -13,6 +13,15 @@ import { strokeOverlays, type PaintLayer } from './layer.ts';
 const PANO_DIR = process.env.PANO_DIR ?? new URL('../client/public/panorama-pool/', import.meta.url).pathname;
 const SAFE_ID = /^[\w.-]{1,128}$/;
 const DEBOUNCE_MS = 6000;
+/** Renders at once: each decodes a whole panorama, so many together (a restart restoring every place) run out of memory. */
+const MAX_RENDERS = Number(process.env.MAX_PREVIEW_RENDERS ?? 2);
+let rendering = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(work: () => Promise<T>): Promise<T> {
+  if (rendering >= MAX_RENDERS) await new Promise<void>(go => waiting.push(go));
+  rendering++;
+  try { return await work(); } finally { rendering--; waiting.shift()?.(); }
+}
 
 export interface Preview { version: number; card: Buffer; loading: Buffer }
 /** what a place currently looks like: its paint layer + strokes not flattened yet */
@@ -37,7 +46,8 @@ export function schedulePreview(id: string, drawings: () => Drawings) {
     timers.delete(id);
     // one render at a time per place; if one is running, try again after the debounce
     if (running.has(id)) return schedulePreview(id, drawings);
-    void render(id, (sources.get(id) ?? drawings)());
+    running.add(id);
+    void slot(() => render(id, (sources.get(id) ?? drawings)()));
   }, DEBOUNCE_MS));
 }
 
@@ -57,7 +67,6 @@ const changed = new Map<string, number>();
 export const drawingsChanged = (id: string) => changed.get(id) ?? 0;
 
 async function render(id: string, { layer, strokes }: Drawings) {
-  running.add(id);
   try {
     if (!strokes.length && !layer.tiles.size) { previews.delete(id); return; }
     const painted = await paintedPanorama(id, { layer, strokes });

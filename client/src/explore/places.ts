@@ -1,4 +1,5 @@
 /** The places as Explore shows them: on the map, in the panel and in search. */
+import { lastDrawn, liveliness } from '../pool/activity';
 import { MAP_LOCATIONS, PANORAMAS, type MapLocation } from '../pool/catalog';
 import type { CityOption } from './CityMenu';
 
@@ -37,15 +38,44 @@ export const CITIES = (() => {
 /** A city's places, the best first. */
 export const placesIn = (city: string): MapLocation[] => MAP_LOCATIONS.filter(l => l.city === city).sort((a, b) => a.tier - b.tier);
 
+/** A city's places: the ones drawn in lately first (freshest first), then the best. */
+export const placesByActivity = (city: string): MapLocation[] => placesIn(city).sort((a, b) => lastDrawn(b.id) - lastDrawn(a.id));
+
+/** The city where people have drawn the most lately (fresher drawings count more), or null. */
+export function livelyCity(): string | null {
+  const score = new Map<string, number>();
+  const now = Date.now();
+  for (const l of MAP_LOCATIONS) {
+    const w = liveliness(l.id, now);
+    if (w > 0) score.set(l.city, (score.get(l.city) ?? 0) + w);
+  }
+  let best: string | null = null, top = 0;
+  for (const [city, s] of score) if (s > top) { top = s; best = city; }
+  return best;
+}
+
+/** Where the map opens on a city: on its freshest drawing, close enough to see the photos; else its middle. */
+export function startView(city: string): { center: [number, number]; zoom: number } | null {
+  const freshest = placesByActivity(city)[0];
+  if (freshest && lastDrawn(freshest.id)) return { center: [freshest.lng, freshest.lat], zoom: 13.5 };
+  const middle = middleOf(placesIn(city));
+  return middle && { center: middle, zoom: 12.5 };
+}
+
 /** The middle of these places. */
 export function middleOf(places: MapLocation[]): [number, number] | null {
   if (!places.length) return null;
   return [places.reduce((sum, l) => sum + l.lng, 0) / places.length, places.reduce((sum, l) => sum + l.lat, 0) / places.length];
 }
 
-/** One of the best places of a few other cities. */
+/** A few other cities' places: where people drew lately first, then one of the best of each. */
 export function aroundTheWorld(city: string): MapLocation[] {
   const picks: MapLocation[] = [];
+  const drawn = MAP_LOCATIONS.filter(l => lastDrawn(l.id)).sort((a, b) => lastDrawn(b.id) - lastDrawn(a.id));
+  for (const l of drawn) {
+    if (picks.length >= 2) break;
+    if (l.city !== city && !picks.some(p => p.city === l.city)) picks.push(l);
+  }
   for (const l of MAP_LOCATIONS) {
     if (picks.length >= 4) break;
     if (l.tier === 1 && l.city !== city && !picks.some(p => p.city === l.city)) picks.push(l);

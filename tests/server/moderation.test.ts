@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { dab, fakeGemini, fakeNtfy, panoDir, relay, until, wait, PLACE } from './helpers.ts';
 
-const RED = '#ff2020', BLUE = '#2020ff';
+const RED = '#ff2020', BLUE = '#2020ff', GREEN = '#20ff20';
 
 async function setup(t: TestContext, env: Record<string, string> = {}) {
   const gemini = await fakeGemini(), ntfy = await fakeNtfy();
@@ -35,6 +35,19 @@ test('a bad drawing goes for everyone but its author; a harmless one stays', asy
   assert.match(ntfy.sent[0].title, /removed/);
   assert.ok(ntfy.sent[0].bytes > 1000);
   assert.equal(ntfy.sent.length, 1);
+});
+
+test('a drawing rated exceptional sends an alert with its pictures; a doodle does not', async t => {
+  const { r, ntfy } = await setup(t);
+  const [a, b] = [await r.person(), await r.person()];
+  a.draw(await dab(0.7, 0.5, BLUE));
+  b.draw(await dab(0.2, 0.5, GREEN));
+  await until('an alert for the good one', () => ntfy.sent.length);
+  await wait(800);
+  assert.equal(ntfy.sent.length, 1);
+  assert.match(ntfy.sent[0].title, /exceptional/);
+  assert.match(ntfy.sent[0].message, /a mural/);
+  assert.ok(ntfy.sent[0].bytes > 1000);
 });
 
 test('a wrong removal can be restored, and only from the server itself', async t => {

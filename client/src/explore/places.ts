@@ -1,5 +1,5 @@
 /** The places as Explore shows them: on the map, in the panel and in search. */
-import { lastDrawn, liveliness } from '../pool/activity';
+import { lastDrawn, pull } from '../pool/activity';
 import { MAP_LOCATIONS, PANORAMAS, type MapLocation } from '../pool/catalog';
 import type { CityOption } from './CityMenu';
 
@@ -38,15 +38,18 @@ export const CITIES = (() => {
 /** A city's places, the best first. */
 export const placesIn = (city: string): MapLocation[] => MAP_LOCATIONS.filter(l => l.city === city).sort((a, b) => a.tier - b.tier);
 
-/** A city's places: the ones drawn in lately first (freshest first), then the best. */
-export const placesByActivity = (city: string): MapLocation[] => placesIn(city).sort((a, b) => lastDrawn(b.id) - lastDrawn(a.id));
+/** A city's places: great drawings and people drawing lately first, then the freshest, then the best. */
+export function placesByActivity(city: string): MapLocation[] {
+  const now = Date.now();
+  return placesIn(city).sort((a, b) => pull(b.id, now) - pull(a.id, now) || lastDrawn(b.id) - lastDrawn(a.id));
+}
 
-/** The city where people have drawn the most lately (fresher drawings count more), or null. */
+/** The city that pulls most (great drawings, people drawing lately; fresher counts more), or null. */
 export function livelyCity(): string | null {
   const score = new Map<string, number>();
   const now = Date.now();
   for (const l of MAP_LOCATIONS) {
-    const w = liveliness(l.id, now);
+    const w = pull(l.id, now);
     if (w > 0) score.set(l.city, (score.get(l.city) ?? 0) + w);
   }
   let best: string | null = null, top = 0;
@@ -54,10 +57,20 @@ export function livelyCity(): string | null {
   return best;
 }
 
-/** Where the map opens on a city: on its freshest drawing, close enough to see the photos; else its middle. */
+/** This visit's luck: which of the top places the map opens on (the same all visit). */
+const VISIT_LUCK = Math.random();
+
+/**
+ * Where the map opens on a city: on one of its three places that pull most (great drawings, people
+ * drawing lately), likelier the more it pulls, so not everyone lands in the same spot; close enough to
+ * see the photos. Nothing pulls there: its middle.
+ */
 export function startView(city: string): { center: [number, number]; zoom: number } | null {
-  const freshest = placesByActivity(city)[0];
-  if (freshest && lastDrawn(freshest.id)) return { center: [freshest.lng, freshest.lat], zoom: 13.5 };
+  const now = Date.now();
+  const top = placesByActivity(city).slice(0, 3).map(l => ({ l, w: pull(l.id, now) })).filter(t => t.w > 0);
+  let pick = VISIT_LUCK * top.reduce((sum, t) => sum + t.w, 0);
+  const chosen = top.find(t => (pick -= t.w) < 0)?.l ?? top[0]?.l;
+  if (chosen) return { center: [chosen.lng, chosen.lat], zoom: 13.5 };
   const middle = middleOf(placesIn(city));
   return middle && { center: middle, zoom: 12.5 };
 }
@@ -68,10 +81,11 @@ export function middleOf(places: MapLocation[]): [number, number] | null {
   return [places.reduce((sum, l) => sum + l.lng, 0) / places.length, places.reduce((sum, l) => sum + l.lat, 0) / places.length];
 }
 
-/** A few other cities' places: where people drew lately first, then one of the best of each. */
+/** A few other cities' places: great drawings and people drawing lately first, then one of the best of each. */
 export function aroundTheWorld(city: string): MapLocation[] {
   const picks: MapLocation[] = [];
-  const drawn = MAP_LOCATIONS.filter(l => lastDrawn(l.id)).sort((a, b) => lastDrawn(b.id) - lastDrawn(a.id));
+  const now = Date.now();
+  const drawn = MAP_LOCATIONS.filter(l => pull(l.id, now) > 0).sort((a, b) => pull(b.id, now) - pull(a.id, now));
   for (const l of drawn) {
     if (picks.length >= 2) break;
     if (l.city !== city && !picks.some(p => p.city === l.city)) picks.push(l);

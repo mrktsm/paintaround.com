@@ -14,7 +14,7 @@ import { isPlace, placeNamed, placePage, sharePicture } from './share.ts';
 import { PaintLayer } from './layer.ts';
 import { seededPlaces, seedTiles } from './seeds.ts';
 import { loadSnapshots, saveSnapshot, SNAPSHOT_DIR, type SavedStroke } from './snapshots.ts';
-import { alertFlagged } from './alerts.ts';
+import { alertFlagged, alertGood } from './alerts.ts';
 import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Verdict } from './moderation.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { parseAt } from '../shared/shareView.ts';
@@ -385,7 +385,14 @@ async function checkBatch(room: Room, author: string, batch: Drawn[]): Promise<v
         room.bytes -= s.bytes;
         totalBytes -= s.bytes;
       }
-      if (outcome.action === 'allow' || !ids.length) continue;
+      if (outcome.action === 'allow') {
+        const good = outcome.verdict?.lifespan;
+        if (outcome.pictures && (good === 'months' || good === 'exceptional')) {
+          void alertGood({ place: room.id, lifespan: good, strokes: strokes.size, looksLike: outcome.verdict?.looks_like ?? [], pictures: outcome.pictures });
+        }
+        continue;
+      }
+      if (!ids.length) continue;
       const v = outcome.verdict;
       const did = outcome.action === 'hold' ? (LOG_ONLY ? 'would hold off the map' : 'held off the map') : (LOG_ONLY ? 'would remove' : 'removed');
       console.log(`[moderation] ${room.id}: ${did} ${ids.length} stroke(s) (${v.category}/${v.confidence})`); // the reason can quote what was written: memory and alert only, never the log

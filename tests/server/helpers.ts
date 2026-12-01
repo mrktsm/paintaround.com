@@ -49,10 +49,14 @@ export async function fakeGemini() {
     const pictures = body.contents[0].parts.filter((p: { inline_data?: unknown }) => p.inline_data).map((p: { inline_data: { data: string } }) => Buffer.from(p.inline_data.data, 'base64'));
     state.calls.push({ pictures });
     const raw = await sharp(pictures[0]).removeAlpha().raw().toBuffer();
-    let red = 0;
-    for (let i = 0; i < raw.length; i += 3) if (raw[i] > 180 && raw[i + 1] < 90 && raw[i + 2] < 90) red++;
+    let red = 0, green = 0;
+    for (let i = 0; i < raw.length; i += 3) {
+      if (raw[i] > 180 && raw[i + 1] < 90 && raw[i + 2] < 90) red++;
+      if (raw[i] < 90 && raw[i + 1] > 180 && raw[i + 2] < 90) green++;
+    }
     const bad = red > 50;
-    const verdict = { looks_like: ['a dab'], decision: bad ? 'remove' : 'allow', category: bad ? 'other' : 'none', confidence: 'high', reason: bad ? 'red paint' : 'fine' };
+    // green paint is a masterpiece, everything else a doodle
+    const verdict = { looks_like: [green > 50 ? 'a mural' : 'a dab'], decision: bad ? 'remove' : 'allow', category: bad ? 'other' : 'none', confidence: 'high', reason: bad ? 'red paint' : 'fine', lifespan: green > 50 ? 'exceptional' : 'weeks' };
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(verdict) }] }, finishReason: 'STOP' }] }));
   });

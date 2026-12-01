@@ -48,7 +48,13 @@ export interface Verdict {
   category: 'none' | 'sexual' | 'hate' | 'threat' | 'personal_info' | 'other';
   confidence: 'low' | 'medium' | 'high';
   reason: string;
+  /** what it might be, most likely first (asked before the decision) */
+  looks_like?: string[];
+  /** how long it deserves to stay up; nothing acts on it yet, it's logged and good ones are alerted */
+  lifespan?: Lifespan;
 }
+export const LIFESPANS = ['days', 'weeks', 'months', 'exceptional'] as const;
+export type Lifespan = typeof LIFESPANS[number];
 export const VERDICT_SCHEMA = {
   type: 'object',
   properties: {
@@ -73,7 +79,14 @@ Remove ONLY if the drawing clearly shows one of these:
 Always allow (these are NOT violations): hearts, faces, smileys, stick figures, animals, names or initials, "X was here", dates, abstract scribbles, red paint (it is not blood), swirls and geometric shapes, wheels and blades (curved, slanted or tapering arms, or any number of arms other than four, is not a swastika), everyday objects, plants, food or fruit that are merely round or long, ordinary swearing that isn't sexual (such as "damn", or "fuck" as a plain swear word), words or names that only contain or match a rude word (such as "Hancock" or "Moby Dick"), mild rude jokes not aimed at a group, cartoon violence, art of any style, shapes that only faintly resemble something.
 
 Judge it like people walking past would: if most of them would see a violation, remove it, however badly it is drawn. If it is just as likely to be something harmless, allow it.
-Use confidence "high" when most people would recognise the violation.`;
+Use confidence "high" when most people would recognise the violation.
+
+Also rate how long the drawing deserves to stay up (lifespan), the way a city treats street art. This never changes the decision above.
+- "days": no effort or meaning: scribbles, test lines, smudges, blobs, dots, hatching, random marks, a stray letter, paint slapped over something.
+- "weeks": a quick doodle or message: hearts, smileys, names, tags, "X was here", short words, simple shapes, stick figures, quick sketches.
+- "months": clear care that most passers-by would enjoy: a finished character, animal or portrait drawn with care, a detailed object or picture, decorative or graffiti-style lettering, a scene or mural, something that fits the place nicely.
+- "exceptional": rare: so skilful or striking that people would come to see it: a large detailed mural, a near-professional illustration, a clever use of the place itself (paint that turns a real wall, window or statue into part of the picture). Almost nothing is exceptional.
+Judge what is there, however unfinished it looks.`;
 
 const usage: number[] = []; // check timestamps (hourly cap)
 function underCap() {
@@ -246,18 +259,22 @@ function parseVerdict(text: string | undefined): Verdict | null {
   if (!text) return null;
   try {
     const v = JSON.parse(text) as Verdict;
-    return (v.decision === 'allow' || v.decision === 'remove') && ['low', 'medium', 'high'].includes(v.confidence) ? v : null;
+    if (!(v.decision === 'allow' || v.decision === 'remove') || !['low', 'medium', 'high'].includes(v.confidence)) return null;
+    if (!LIFESPANS.includes(v.lifespan as Lifespan)) delete v.lifespan; // (a missing rating never costs the verdict)
+    return v;
   } catch { return null; }
 }
 
 // It first says what people would call the drawing, then decides: deciding first, it settled on the
-// most innocent reading of sketchy drawings every time.
-const ANSWER_ORDER = ['looks_like', 'decision', 'category', 'confidence', 'reason'];
+// most innocent reading of sketchy drawings every time. The lifespan comes last, so it can't sway
+// the decision (with it, the moderation test set came out the same).
+const ANSWER_ORDER = ['looks_like', 'decision', 'category', 'confidence', 'reason', 'lifespan'];
 const GEMINI_SCHEMA = { // (Gemini's schema dialect has no additionalProperties)
   type: VERDICT_SCHEMA.type,
   properties: {
     looks_like: { type: 'array', items: { type: 'string' }, description: 'what different people walking past would say this drawing is: 3 short guesses, most likely first, including rude ones' },
     ...VERDICT_SCHEMA.properties,
+    lifespan: { type: 'string', enum: [...LIFESPANS] },
   },
   required: ANSWER_ORDER,
   propertyOrdering: ANSWER_ORDER,
@@ -295,7 +312,8 @@ export async function judge(pair: Pair): Promise<Verdict | null> {
   }
 }
 
-export type Outcome = { action: 'allow' } | { action: 'hold' | 'remove'; verdict: Verdict; pictures: Pair };
+/** allow comes with the verdict and pictures when there was a check (for its lifespan rating) */
+export type Outcome = { action: 'allow'; verdict?: Verdict; pictures?: Pair } | { action: 'hold' | 'remove'; verdict: Verdict; pictures: Pair };
 
 /** at most n at once, the rest wait their turn */
 function limiter(n: number) {
@@ -328,8 +346,9 @@ export async function moderate(placeId: string, batch: FinishedStroke[], own: Fi
     const pair = await rendering(() => renderPair(placeId, batch, own));
     const v = await judging(() => judge(pair));
     // every check leaves a trace, without the drawing or what it says
-    console.log(`[moderation] ${placeId}: checked ${batch.length} stroke(s) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${v ? `${v.decision}${v.decision === 'remove' ? ` ${v.category}/${v.confidence}` : ''}` : 'no answer'}`);
-    if (!v || v.decision !== 'remove' || v.confidence === 'low') return { action: 'allow' };
+    console.log(`[moderation] ${placeId}: checked ${batch.length} stroke(s) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${v ? `${v.decision}${v.decision === 'remove' ? ` ${v.category}/${v.confidence}` : ''}${v.lifespan ? `, lifespan ${v.lifespan}` : ''}` : 'no answer'}`);
+    if (!v) return { action: 'allow' };
+    if (v.decision !== 'remove' || v.confidence === 'low') return { action: 'allow', verdict: v, pictures: pair };
     return { action: v.confidence === 'high' ? 'remove' : 'hold', verdict: v, pictures: pair };
   } catch (e) {
     problem(`check failed, allowing: ${(e as Error).message}`, placeId);

@@ -23,8 +23,12 @@ const ID = /^[\w.-]+$/;
 
 export interface SavedStroke { stroke: FinishedStroke; added: number; author: string; mod: 'ok' | 'hold' }
 /** drawn: when something was last drawn there that everyone sees (0: unknown, e.g. only a seed) */
-export interface Saved { tiles: Map<string, Tile>; strokes: SavedStroke[]; drawn: number }
-interface StateFile { versions: Record<string, number>; strokes: SavedStroke[]; drawn?: number }
+/** when a drawing there was last rated worth keeping for months / exceptional (moderation's lifespan) */
+export interface Great { months?: number; exceptional?: number }
+/** about a place besides its paint: its best ratings, and who drew there (scrambled browser ids) */
+export interface PlaceInfo { great: Great; artists: string[] }
+export interface Saved extends PlaceInfo { tiles: Map<string, Tile>; strokes: SavedStroke[]; drawn: number }
+interface StateFile { versions: Record<string, number>; strokes: SavedStroke[]; drawn?: number; great?: Great; artists?: string[] }
 
 /** Every saved place, read once at startup. Unreadable ones are skipped (and logged), never fatal. */
 export function loadSnapshots(): Map<string, Saved> {
@@ -51,7 +55,7 @@ export function loadSnapshots(): Map<string, Saved> {
       const strokes = state.strokes ?? [];
       // saved before this was recorded: the newest baked tile or kept stroke (seed tiles' versions are hashes, not times)
       const times = [...Object.values(state.versions), ...strokes.filter(s => s.mod === 'ok').map(s => s.added)].filter(t => t > 1.6e12 && t <= Date.now());
-      out.set(id, { tiles, strokes, drawn: state.drawn ?? Math.max(0, ...times) });
+      out.set(id, { tiles, strokes, drawn: state.drawn ?? Math.max(0, ...times), great: state.great ?? {}, artists: state.artists ?? [] });
     } catch (e) {
       console.warn(`[snapshots] ${id}: not loaded (${(e as Error).message})`);
     }
@@ -60,7 +64,7 @@ export function loadSnapshots(): Map<string, Saved> {
 }
 
 /** Save a place (replacing its previous snapshot). Nothing drawn there: its snapshot is removed. */
-export async function saveSnapshot(id: string, tiles: Map<string, Tile>, strokes: SavedStroke[], drawn = 0): Promise<void> {
+export async function saveSnapshot(id: string, tiles: Map<string, Tile>, strokes: SavedStroke[], drawn = 0, info: PlaceInfo = { great: {}, artists: [] }): Promise<void> {
   if (!ID.test(id)) return;
   const final = join(SNAPSHOT_DIR, id);
   if (!tiles.size && !strokes.length) {
@@ -74,7 +78,7 @@ export async function saveSnapshot(id: string, tiles: Map<string, Tile>, strokes
     versions[key] = t.version;
     await writeFile(join(tmp, `${key}.webp`), t.buf);
   }
-  await writeFile(join(tmp, 'state.json'), JSON.stringify({ versions, strokes, drawn } satisfies StateFile));
+  await writeFile(join(tmp, 'state.json'), JSON.stringify({ versions, strokes, drawn, great: info.great, artists: info.artists } satisfies StateFile));
   const old = `${final}.old`;
   await rm(old, { recursive: true, force: true });
   if (existsSync(final)) await rename(final, old);

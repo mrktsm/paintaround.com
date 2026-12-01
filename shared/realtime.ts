@@ -57,7 +57,8 @@ export interface CursorState {
 
 export type ClientMessage =
   /** color: preferred cursor colour (stable per device); the server keeps it unless taken */
-  | { t: 'join'; room: string; color?: string }
+  /** me: this browser's lasting random id (client deviceId.ts); the server keeps it only scrambled */
+  | { t: 'join'; room: string; color?: string; me?: string }
   | ({ t: 'cursor' } & CursorState)
   | { t: 'cursor_hide' }
   /** group: pieces of one stroke that cross surfaces share it, so the live line continues */

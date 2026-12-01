@@ -36,7 +36,7 @@ class RealtimeClient {
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
-      if (this.room) ws.send(JSON.stringify({ t: 'join', room: this.room, color: MY_COLOR } satisfies ClientMessage));
+      if (this.room) ws.send(JSON.stringify({ t: 'join', room: this.room, color: MY_COLOR, me: deviceId } satisfies ClientMessage));
     };
     ws.onmessage = (event) => {
       let msg: ServerMessage;
@@ -57,7 +57,7 @@ class RealtimeClient {
   join(room: string): void {
     this.joins++;
     this.room = room;
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'join', room, color: MY_COLOR } satisfies ClientMessage));
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'join', room, color: MY_COLOR, me: deviceId } satisfies ClientMessage));
     else this.connect();
   }
 

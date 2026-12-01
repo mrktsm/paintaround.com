@@ -22,7 +22,10 @@ const distance = ([ax, ay]: [number, number], [bx, by]: [number, number], scale:
   return Math.hypot(Math.min(dx, scale - dx), ay - by); // across the antimeridian
 };
 
-/** A random but fixed order of the places. */
+/** How much pull counts against a spot's other chances (a great drawing just rated pulls 1.5). */
+export const PULL_WEIGHT = 20;
+
+/** A random but fixed number per place and seed (0 to 2^32). */
 function rank(id: string, seed: number): number {
   let h = seed ^ 0x9e3779b9;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x85ebca6b) >>> 0;
@@ -39,13 +42,23 @@ function rank(id: string, seed: number): number {
  * them; a circle never pops out and gets taken back.
  */
 export class Clusters<T extends Spot> {
-  /** Busier spots first (neighbours within ~40 km, bucketed so similar ones tie), then the seed's order. */
+  /** Which spot gets a circle first: drawn by the seed's luck, weighted (see constructor). */
   private readonly ordered: T[];
   private readonly levels = new Map<number, T[]>();
 
-  constructor(spots: T[], seed: number) {
-    const busy = new Map(spots.map(s => [s.id, Math.floor(Math.log2(1 + spots.filter(o => km(s, o) < 40).length))]));
-    this.ordered = [...spots].sort((a, b) => busy.get(b.id)! - busy.get(a.id)! || rank(a.id, seed) - rank(b.id, seed));
+  /**
+   * pull: how much a spot should win its circle (great drawings, people drawing lately; 0 = nothing).
+   * Each spot's chance is weighted by how busy its area is (neighbours within ~40 km, doubling per
+   * step: circles sit on a city, not an outlier) times 1 + PULL_WEIGHT x pull, so a place with a great
+   * drawing wins its circle most visits and the others still get turns. The seed fixes the draw for a
+   * visit, so nothing changes while panning and zooming.
+   */
+  constructor(spots: T[], seed: number, pull: (spot: T) => number = () => 0) {
+    const weight = new Map(spots.map(s => [s.id,
+      2 ** Math.floor(Math.log2(1 + spots.filter(o => km(s, o) < 40).length)) * (1 + PULL_WEIGHT * Math.max(0, pull(s)))]));
+    // weighted random order: each spot draws u in (0, 1) and is ranked by u^(1/weight)
+    const key = new Map(spots.map(s => [s.id, ((rank(s.id, seed) + 0.5) / 2 ** 32) ** (1 / weight.get(s.id)!)]));
+    this.ordered = [...spots].sort((a, b) => key.get(b.id)! - key.get(a.id)!);
   }
 
   /** The zoom clusters are made for at this zoom. */

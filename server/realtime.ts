@@ -7,13 +7,13 @@
  * Run:  node server/realtime.ts           (Node 23.6+, types stripped natively)
  * Settings: .env.example
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { drawingsChanged, getPreview, previewManifest, schedulePreview } from './previews.ts';
 import { isPlace, placeNamed, placePage, sharePicture } from './share.ts';
 import { PaintLayer } from './layer.ts';
 import { seededPlaces, seedTiles } from './seeds.ts';
-import { loadSnapshots, saveSnapshot, SNAPSHOT_DIR, type SavedStroke } from './snapshots.ts';
+import { loadSnapshots, saveSnapshot, SNAPSHOT_DIR, type Great, type SavedStroke } from './snapshots.ts';
 import { alertFlagged, alertGood } from './alerts.ts';
 import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Verdict } from './moderation.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -35,6 +35,8 @@ interface Client {
   tokens: number;
   lastRefill: number;
   strokeTimes: number[];
+  /** this browser's lasting id, scrambled (it says it on join; not a person: anyone can make a new one) */
+  artist?: string;
 }
 
 interface Drawn { stroke: FinishedStroke; bytes: number; added: number; author: string; mod: 'pending' | 'ok' | 'hold' }
@@ -56,8 +58,14 @@ interface Room {
   touched: number;
   /** when the newest stroke everyone sees was drawn, also once it's baked into the layer (0: none yet) */
   drawn: number;
+  /** when a drawing here was last rated worth keeping for months / exceptional */
+  great: Great;
+  /** browsers that drew here (scrambled ids, newest last), for telling an artist's own shares from others' later */
+  artists: string[];
 }
 
+/** Browsers remembered per place as having drawn there (the most recent ones). */
+const MAX_ARTISTS = 200;
 /** Strokes older than this get flattened into the room's paint layer. */
 const FLATTEN_AFTER_MS = Number(process.env.FLATTEN_AFTER_MS ?? 3 * 60_000);
 /** Finished strokes each person may send a minute (raised only for local scripted painting). */
@@ -110,11 +118,13 @@ const SNAPSHOT_EVERY_MS = Number(process.env.SNAPSHOT_EVERY_MS ?? 60_000);
  * place's seed drawing (seeds.ts), otherwise empty. (A saved place has its seed baked in already.)
  */
 function newRoom(id: string): Room {
-  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now(), drawn: 0 };
+  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now(), drawn: 0, great: {}, artists: [] };
   const snapshot = saved.get(id);
   saved.delete(id); // used once: a room made again later (it emptied) starts fresh
   const tiles = snapshot?.tiles ?? seedTiles(id);
   room.drawn = snapshot?.drawn ?? 0;
+  room.great = { ...snapshot?.great };
+  room.artists = [...snapshot?.artists ?? []];
   if (tiles) room.layer.load(tiles);
   room.bytes += room.layer.bytes;
   for (const s of snapshot?.strokes ?? []) {
@@ -131,7 +141,8 @@ function newRoom(id: string): Room {
 const lastSaved = new Map<string, string>();
 const keptStrokes = (room: Room) => [...room.strokes.values()].filter((s): s is Drawn & { mod: 'ok' | 'hold' } => s.mod !== 'pending');
 const signature = (room: Room) =>
-  [...room.layer.tiles].map(([k, t]) => `${k}:${t.version}`).sort().join(',') + '|' + keptStrokes(room).map(s => `${s.stroke.id}:${s.mod}`).join(',');
+  [...room.layer.tiles].map(([k, t]) => `${k}:${t.version}`).sort().join(',') + '|' + keptStrokes(room).map(s => `${s.stroke.id}:${s.mod}`).join(',') +
+  `|${room.great.months ?? ''},${room.great.exceptional ?? ''},${room.artists.length},${room.artists.at(-1) ?? ''}`;
 /** Only its seed, untouched: nothing to save (a newer seed from the repo then takes effect on restart). */
 function onlySeed(room: Room): boolean {
   const seed = seedTiles(room.id);
@@ -152,7 +163,7 @@ async function saveChanged(): Promise<void> {
       const sig = onlySeed(room) ? '' : signature(room);
       if (lastSaved.get(room.id) === sig || (!lastSaved.has(room.id) && sig === '|')) continue;
       const strokes: SavedStroke[] = sig ? keptStrokes(room).map(s => ({ stroke: s.stroke, added: s.added, author: s.author, mod: s.mod })) : [];
-      await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes, sig ? drawnAt(room) : 0);
+      await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes, sig ? drawnAt(room) : 0, { great: room.great, artists: room.artists });
       lastSaved.set(room.id, sig);
     }
     // places whose room went away (nothing left there): their snapshot goes too
@@ -246,6 +257,7 @@ function handle(c: Client, raw: string) {
   try { m = JSON.parse(raw); } catch { return; }
   if (!m || typeof m !== 'object' || !allow(c)) return;
   if (m.t === 'join') {
+    if (typeof m.me === 'string' && /^[\w-]{16,64}$/.test(m.me)) c.artist = createHash('sha256').update(`paintaround:${m.me}`).digest('base64url').slice(0, 16);
     if (isStr(m.room, 128) && /^[\w.-]+$/.test(m.room)) join(c, m.room, typeof m.color === 'string' ? m.color : undefined);
     return;
   }
@@ -289,6 +301,9 @@ function handle(c: Client, raw: string) {
       if (old) { room.bytes -= old.bytes; totalBytes -= old.bytes; }
       room.strokes.delete(stroke.id); // re-insert = newest (redo)
       room.strokes.set(stroke.id, { stroke, bytes, added: now, author: from, mod: MODERATION_ON ? 'pending' : 'ok' });
+      if (c.artist && room.artists.at(-1) !== c.artist) {
+        room.artists = [...room.artists.filter(a => a !== c.artist), c.artist].slice(-MAX_ARTISTS);
+      }
       if (MODERATION_ON) scheduleModeration(room, from);
       room.bytes += bytes;
       totalBytes += bytes;
@@ -388,6 +403,7 @@ async function checkBatch(room: Room, author: string, batch: Drawn[]): Promise<v
       if (outcome.action === 'allow') {
         const good = outcome.verdict?.lifespan;
         if (outcome.pictures && (good === 'months' || good === 'exceptional')) {
+          room.great[good] = Date.now();
           void alertGood({ place: room.id, lifespan: good, strokes: strokes.size, looksLike: outcome.verdict?.looks_like ?? [], pictures: outcome.pictures });
         }
         continue;
@@ -490,6 +506,7 @@ setInterval(() => { for (const room of rooms.values()) void flatten(room); }, Ma
 // HTTP: previews with drawings (the site proxies /api/ here)
 //   GET /api/previews                 -> { [placeId]: version } for places whose preview has drawings
 //   GET /api/activity                 -> { [placeId]: ms } when each of those was last drawn in
+//   GET /api/highlights               -> { [placeId]: { months?, exceptional? } } when a drawing there was last rated that
 //   GET /api/previews/<id>/card|loading -> the JPEG
 //   GET /api/layer/<room>/<x_y>         -> a paint-layer tile (WebP)
 //   GET /api/share/<id>.jpg?at=u,v,zoom -> a shared link's picture (with &v=: the newest drawings get checked first)
@@ -529,6 +546,17 @@ const http = createServer((req, res) => {
     for (const id of Object.keys(previewManifest())) {
       const room = rooms.get(id), t = room ? drawnAt(room) : 0;
       if (t) out[id] = t;
+    }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(out));
+    return;
+  }
+  // when a drawing in each place on the map was last rated worth keeping (Explore leads with great drawings)
+  if (url.pathname === '/api/highlights') {
+    const out: Record<string, Great> = {};
+    for (const id of Object.keys(previewManifest())) {
+      const great = rooms.get(id)?.great;
+      if (great && (great.months || great.exceptional)) out[id] = great;
     }
     res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(out));

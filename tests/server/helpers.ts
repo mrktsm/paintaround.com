@@ -108,8 +108,8 @@ export async function relay(env: Record<string, string> = {}) {
     stop: async () => { proc.kill('SIGTERM'); await until('the relay stops', () => proc.exitCode !== null || proc.signalCode !== null); },
     /** Gone at once, without saving anything first (a crash, the power going out). */
     crash: async () => { proc.kill('SIGKILL'); await until('the relay is gone', () => proc.exitCode !== null || proc.signalCode !== null); },
-    /** Someone who opens a place. */
-    async person(room = PLACE, origin = ORIGIN) {
+    /** Someone who opens a place (me: their browser's lasting id). */
+    async person(room = PLACE, origin = ORIGIN, me?: string) {
       const ws = new WebSocket(`ws://127.0.0.1:${free.port}/ws`, { origin });
       const p = {
         ws,
@@ -129,7 +129,7 @@ export async function relay(env: Record<string, string> = {}) {
         if (m.t === 'erase') for (const id of m.ids) p.seen.delete(id);
       });
       await new Promise((ok, fail) => { ws.on('open', ok); ws.on('error', fail); });
-      p.send({ t: 'join', room });
+      p.send({ t: 'join', room, ...(me ? { me } : {}) });
       await until('they are in', () => p.welcome);
       return p;
     },

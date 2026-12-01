@@ -1,14 +1,20 @@
 import maplibregl from 'maplibre-gl';
 import { MAP_LOCATIONS, panoramaThumbnail, type MapLocation } from '../pool/catalog';
 import { cancelPanoramaPrefetch, prefetchPanorama, queuePanoramaPrefetch } from '../pool/panoramaImages';
+import { pull } from '../pool/activity';
 import { Clusters, CLUSTER_PX, type Cluster } from './clusters';
 import { fadeInWhenLoaded } from './fadeInWhenLoaded';
 
 /** Matches the .ex-pin appear/disappear transition in explore.css. */
 const FADE_MS = 280;
 
-/** Which place represents a cluster changes between visits (discovery) but stays put while panning and zooming. */
-const clusters = new Clusters(MAP_LOCATIONS, Math.floor(Math.random() * 2 ** 31));
+/**
+ * Which place represents a cluster changes between visits (discovery), places with great drawings or
+ * people drawing lately winning more often, but stays put while panning and zooming. Made when the
+ * circles are first shown, so what the server said about the places is in if it has answered by then.
+ */
+let made: Clusters<MapLocation> | null = null;
+const clusters = () => (made ??= new Clusters(MAP_LOCATIONS, Math.floor(Math.random() * 2 ** 31), l => pull(l.id)));
 
 /** Photo marker with a map-style place label below its white-ringed thumbnail. */
 function makePin(place: MapLocation, onOpen: (place: MapLocation) => void): HTMLElement {
@@ -83,7 +89,7 @@ export class PhotoPins {
     const level = Clusters.level(this.map.getZoom());
     if (level === this.level) return;
     this.level = level;
-    this.shown = clusters.at(level);
+    this.shown = clusters().at(level);
     this.prevOwner = this.owner;
     this.owner = new Map(this.shown.flatMap(c => c.group.map(g => [g.id, c.rep.id] as [string, string])));
   }

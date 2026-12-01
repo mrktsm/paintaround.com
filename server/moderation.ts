@@ -85,8 +85,8 @@ Also rate how long the drawing deserves to stay up (lifespan), the way a city tr
 - "days": no effort or meaning: scribbles, test lines, smudges, blobs, dots, hatching, random marks, a stray letter, paint slapped over something.
 - "weeks": a quick doodle or message: hearts, smileys, names, tags, "X was here", short words, simple shapes, stick figures, quick sketches.
 - "months": clear care that most passers-by would enjoy: a finished character, animal or portrait drawn with care, a detailed object or picture, decorative or graffiti-style lettering, a scene or mural, something that fits the place nicely.
-- "exceptional": rare: so skilful or striking that people would come to see it: a large detailed mural, a near-professional illustration, a clever use of the place itself (paint that turns a real wall, window or statue into part of the picture). Almost nothing is exceptional.
-Judge what is there, however unfinished it looks.`;
+- "exceptional": clearly hours of effort or real skill: many carefully painted parts, each shaded, outlined or detailed (a school of carefully painted fish, a character with shading and highlights), a large detailed mural, a near-professional illustration, a clever use of the place itself (paint that turns a real wall, window or statue into part of the picture). Effort counts as much as style: a piece someone obviously worked on for a long time is exceptional even if it's simple or cartoonish. Still rare: one tidy drawing, however nice, is "months".
+Judge what is there, however unfinished it looks, by its best part: scribbles around a great piece don't make it less.`;
 
 const usage: number[] = []; // check timestamps (hourly cap)
 function underCap() {

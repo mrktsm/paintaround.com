@@ -1,6 +1,10 @@
 const DEVICE_ID_KEY = 'streetview_device_id';
 
-/** A random id this browser keeps; only used to pick your cursor colour. */
+/**
+ * A random id this browser keeps: picks your cursor colour, and is sent when joining a place so the
+ * server can later tell whether a shared link was opened by someone who drew there (it keeps it only
+ * scrambled). It says nothing about the person; clearing the site's data makes a new one.
+ */
 function getOrCreateDeviceId(): string {
   let id = localStorage.getItem(DEVICE_ID_KEY);
   if (!id) {

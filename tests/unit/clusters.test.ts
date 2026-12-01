@@ -42,3 +42,21 @@ test('the order changes between visits but not within one', () => {
   assert.equal(reps(1), reps(1));
   assert.ok(new Set([1, 2, 3, 4, 5, 6].map(reps)).size > 1);
 });
+
+test('a place that pulls (great drawing, people drawing) wins its circle most visits; the others still get turns', () => {
+  const rome = spots.filter(s => s.id.startsWith('0-'));
+  const star = rome[17];
+  const winsAt = (pull: (s: Spot) => number) => {
+    const wins = new Map<string, number>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const rep = new Clusters(rome, seed, pull).at(4)[0].rep.id;
+      wins.set(rep, (wins.get(rep) ?? 0) + 1);
+    }
+    return wins;
+  };
+  const plain = winsAt(() => 0);
+  assert.ok((plain.get(star.id) ?? 0) < 30, 'without pull it is one of many');
+  const pulled = winsAt(s => (s === star ? 1.5 : 0));
+  assert.ok(pulled.get(star.id)! > 100, `with pull it wins most visits (${pulled.get(star.id)} of 200)`);
+  assert.ok(pulled.size > 3, 'others still win sometimes');
+});

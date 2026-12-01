@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import sharp from 'sharp';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { dab, fakeGemini, fakeNtfy, panoDir, relay, until, wait, PLACE } from './helpers.ts';
 
 const RED = '#ff2020', BLUE = '#2020ff', GREEN = '#20ff20';
@@ -48,6 +51,22 @@ test('a drawing rated exceptional sends an alert with its pictures; a doodle doe
   assert.match(ntfy.sent[0].title, /exceptional/);
   assert.match(ntfy.sent[0].message, /a mural/);
   assert.ok(ntfy.sent[0].bytes > 1000);
+});
+
+test('a place with a great drawing is in /api/highlights, also after a restart; artists are kept scrambled', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'snapshots-'));
+  const { r } = await setup(t, { SNAPSHOT_DIR: dir });
+  const me = 'browser-0123456789abcdef';
+  const a = await r.person(PLACE, undefined, me);
+  a.draw(await dab(0.2, 0.5, GREEN));
+  const highlights = async (relay = r) => await (await relay.get('/api/highlights')).json() as Record<string, { exceptional?: number }>;
+  await until('the place is a highlight', async () => (await highlights())[PLACE]?.exceptional);
+  await r.stop();
+  const state = readFileSync(join(dir, PLACE, 'state.json'), 'utf8');
+  assert.ok(!state.includes(me), 'the browser id is never saved as it is');
+  assert.equal((JSON.parse(state) as { artists: string[] }).artists.length, 1);
+  const again = await setup(t, { SNAPSHOT_DIR: dir });
+  await until('still a highlight after the restart', async () => (await highlights(again.r))[PLACE]?.exceptional);
 });
 
 test('a wrong removal can be restored, and only from the server itself', async t => {

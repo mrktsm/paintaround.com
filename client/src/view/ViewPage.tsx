@@ -13,12 +13,15 @@ import { share, shareLink } from './share';
 import Toolbar from './Toolbar';
 import type { Tool } from './tools';
 import { useLoadingPicture } from './useLoadingPicture';
-import { canDive, leavingPlace, placeArrived, takeHandover } from '../explore/dive';
+import { canDive, leavePlace, placeArrived, takeHandover } from '../explore/dive';
 import { useBrushSizes } from './useBrushSizes';
 import { usePanorama } from './usePanorama';
 import { usePointer } from './usePointer';
 import { useToolColors } from './useToolColors';
 import { useTutorial } from './useTutorial';
+
+/** leaving a place you dived into: the page turns into the map this far into the rise, ms */
+const LEAVE_MS = 650;
 
 /** A place: its photo, everyone's drawings on it, and the tools to draw with. */
 function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | null; landed?: Promise<void> }) {
@@ -45,20 +48,21 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
 
   const [leaving, setLeaving] = useState(false);
   const close = async () => {
-    // experiment: the map rises out of the place from where you're looking; the controls fade first
-    const v = viewer.current;
-    if (v && canDive(panorama.id)) {
-      setLeaving(true);
-      const [look] = await Promise.all([
-        Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]),
-        new Promise(r => setTimeout(r, 300)), // (the same pace as everything else in the handover)
-      ]);
-      if (look) leavingPlace(panorama.id, { u: look[0][0], v: look[0][1], zoom: look[1] });
-    }
     if (overlay.current) {
       pointer.endStroke();
       showOwnDrawing(panorama, overlay.current);
       overlay.current.leaveRealtime(); // (the drawings stay up until the map replaces the place)
+    }
+    // experiment: the map rises out of the place from where you're looking, at once, the controls
+    // still on show for a moment as it lifts off (the way they came in as it landed)
+    const v = viewer.current;
+    if (v && canDive(panorama.id)) {
+      const look = await Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]);
+      leavePlace(panorama.id, look && { u: look[0][0], v: look[0][1], zoom: look[1] });
+      // the map is drawn under it first, then the photo steps aside for it
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      setLeaving(true);
+      await new Promise(r => setTimeout(r, LEAVE_MS));
     }
     navigate('/', { state: { from: panorama.id } }); // the map reopens where this place is
   };

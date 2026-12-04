@@ -916,6 +916,8 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
    until the photo's up), and out before rising, at
    the same pace as the map's own going and coming (explore.css) */
 .app--dived .viewer-container:not(.loaded) { background-color: transparent !important; }
-.app--dived > :not(.viewer-container) { animation: fadeIn 0.3s ease both; }
+.app--dived > :not(.viewer-container) { animation: fadeIn 0.3s ease backwards; } /* (not "both": it would hold them, and the fade out as you leave would be a jump) */
 .app > :not(.viewer-container) { transition: opacity 0.3s ease; }
-.app--leaving > :not(.viewer-container) { opacity: 0 !important; pointer-events: none; }
+.app--leaving, .app--leaving * { pointer-events: none !important; }
+.app--leaving .viewer-container { opacity: 0 !important; } /* the rising map shows through */
+.app--leaving > :not(.viewer-container) { opacity: 0 !important; transition-delay: 0.2s; } /* a moment, then they go */

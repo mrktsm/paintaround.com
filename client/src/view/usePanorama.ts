@@ -38,12 +38,11 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
       revealFrame ??= requestAnimationFrame(() => { if (!disposed) void show(); });
     };
     const show = async () => {
-      if (at) {
-        // its picture has the drawings: swap it for the place once they're there too
-        await Promise.race([o.drawingsLoaded(), new Promise(r => setTimeout(r, WAIT_FOR_DRAWINGS_MS))]);
-        if (disposed) return;
-        o.show(false);
-      }
+      // the loading picture has the drawings: swap it for the place once they're there too, all at
+      // once (shown first and faded in after, the drawings vanished and came back on arrival)
+      await Promise.race([o.drawingsLoaded(), new Promise(r => setTimeout(r, WAIT_FOR_DRAWINGS_MS))]);
+      if (disposed) return;
+      o.show();
       setIsLoaded(true);
     };
 
@@ -68,14 +67,11 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
     });
     o.onHistoryChange = () => onHistoryChange(o);
     o.onReady = () => {
-      // Finished drawings are already lit pictures placed on the panorama: show them as they arrive.
-      // Only drawing new strokes needs the place's 3D data (~20 MB, normals computed after), so that
-      // waits for it; before, the drawings waited too and appeared seconds after they had arrived.
-      // (A shared link keeps its picture up until the drawings are there, then shows them in show().)
-      if (!at) o.show(true);
+      // Finished drawings are already lit pictures placed on the panorama: they're shown with the
+      // place (show() above). Only drawing new strokes needs the place's 3D data (~20 MB, normals
+      // computed after), so that waits for it.
       void loadDeepData(imageId).then(() => {
         if (disposed) return;
-        if (at) o.show(false);
         setIsReady(true);
       });
     };

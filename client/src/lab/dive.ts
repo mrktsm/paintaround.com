@@ -308,10 +308,16 @@ function place3(p: Pose): void {
   map.jumpTo(camera({ ...p, pitch: Math.min(p.pitch, MAP_PITCH) }));
   // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
   state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
-  state.curtains = 1 - smoothstep(6, 9, p.alt); // fill what the photo couldn't see (behind the fountain) on the way down
+  // fill what the photo couldn't see (behind the fountain): from above the spot it's a soft smear, far
+  // better than a hole; only from far off (where it'd be a spike) it isn't drawn
+  const away = Math.hypot(distanceTo(p), p.alt - EYE);
+  state.curtains = 1 - smoothstep(25, 45, away);
   fadeBuildings(p.alt);
   // matched to the satellite's colours while it's part of the map; the photo's own by street level
-  state.match = smoothstep(12, 90, p.alt);
+  // normalised to the map's look most of the way down, easing into the photo's own colours slowly
+  // (evenly in height as a ratio, like the fall) and only finishing as you land
+  const t = Math.min(1, Math.max(0, Math.log(p.alt / EYE) / Math.log(150 / EYE)));
+  state.match = Math.sqrt(t * t * t * (t * (t * 6 - 15) + 10)); // smootherstep, held up longer
   // only from well above: up close it punched see-through spots into the fountain
   state.offspot = smoothstep(12, 30, Math.hypot(distanceTo(p), p.alt - EYE));
   // the shell comes in as the camera comes down; the sky only near the ground (from above it'd be a dome)
@@ -393,13 +399,15 @@ function run(path: Path, from: number, to: number, ms: number, done?: () => void
 function dive(): void {
   landed = false;
   path = swoopFrom(currentPose());
-  run(path, 0, 1, DIVE_MS, () => { landed = true; look = ground(); });
+  // where it landed (its heading as the dive left it: ground() says 280° where the dive ended at -80°,
+  // and backing out turned the long way between them, a full circle)
+  run(path, 0, 1, DIVE_MS, () => { landed = true; look = path!.at(1); });
 }
 function back(): void {
   landed = false;
   // the same way back up (from wherever you're looking), ending where the dive started
   const p = path ?? swoopFrom({ ...ground(), alt: 1200, pitch: 0 });
-  const here = look ?? ground(), land = p.at(1);
+  const land = p.at(1), here0 = look ?? land, here = { ...here0, bearing: unwrap(here0.bearing, land.bearing) };
   const fromLook: Path = { at: (s) => (s < 0.97 ? p.at(s) : { ...land, bearing: mix(land.bearing, here.bearing, (s - 0.97) / 0.03), pitch: mix(land.pitch, here.pitch, (s - 0.97) / 0.03) }) };
   run(fromLook, 1, 0, DIVE_MS * 0.85, () => { state.opacity = 0; state.skyOpacity = 0; });
 }

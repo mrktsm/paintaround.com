@@ -32,10 +32,10 @@ export interface DivePlace { id: string; lng: number; lat: number; imageUrl: str
 
 // ── handing over between the map and the place ──
 
-let handover: { id: string; at: LookingAt; picture: string } | null = null;
+let handover: { id: string; at: LookingAt; picture: HTMLCanvasElement } | null = null;
 let backFrom: { id: string; at: LookingAt } | null = null;
 /** the place opening from a dive: where it landed looking, and that last frame (shown until the photo's up) */
-export function takeHandover(id: string | undefined): { at: LookingAt; picture: string } | null {
+export function takeHandover(id: string | undefined): { at: LookingAt; picture: HTMLCanvasElement } | null {
   const h = handover?.id === id ? handover : null;
   handover = null;
   return h;
@@ -219,7 +219,7 @@ export interface Dive {
   /** falls into the place; resolves on landing with where it's looking and that frame as a picture
    * (null: its photo or depth couldn't be had). `onStreet`: once the 3D street takes over from the map
    * (the map's pins and controls go with the map) */
-  dive(onStreet?: () => void): Promise<{ at: LookingAt; picture: string } | null>;
+  dive(onStreet?: () => void): Promise<{ at: LookingAt; picture: HTMLCanvasElement } | null>;
   /** rises back out from where you were looking in the place (else as it landed); `onMap` once it's
    * the map again */
   rise(onMap?: () => void): Promise<void>;
@@ -445,6 +445,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       // not in yet: it waits up high rather than show an empty square (on a slow line, at worst)
       const next = Math.min(1, t + dt / ms);
       if (shell || path.at(mix(from, to, easing(next))).alt > 300) t = next;
+      // the last of the easing is too slow to see: it looked landed a fifth of a second before it was
+      if (1 - easing(t) < 0.002) t = 1;
       const at = mix(from, to, easing(t));
       state.ends = smoothstep(0, 0.25, at); // the 3D comes and goes with the move
       place3(path.at(at));
@@ -460,9 +462,15 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const toAt = (p: Pose, zoom: number): LookingAt => ({ u: ((((p.bearing - heading + 180) / 360) % 1) + 1) % 1, v: Math.min(1, Math.max(0, 0.5 - (p.pitch - 90) / 180)), zoom });
   const fromAt = (at: LookingAt, near: number): Pose => ({ lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: unwrap(heading + at.u * 360 - 180, near), pitch: 90 - (at.v - 0.5) * 180 });
 
-  const snapshot = () => new Promise<string>(resolve => {
-    // read right after the frame is drawn (the canvas keeps no copy afterwards)
-    map.once('render', () => resolve(map.getCanvas().toDataURL('image/jpeg', 0.9)));
+  const snapshot = () => new Promise<HTMLCanvasElement>(resolve => {
+    // copied right after the frame is drawn (the canvas keeps no copy afterwards); a plain copy, not
+    // an encoded picture (a JPEG took 0.1 s)
+    map.once('render', () => {
+      const src = map.getCanvas(), copy = document.createElement('canvas');
+      copy.width = src.width; copy.height = src.height;
+      copy.getContext('2d')!.drawImage(src, 0, 0);
+      resolve(copy);
+    });
     map.triggerRepaint();
   });
 

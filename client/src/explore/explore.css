@@ -925,6 +925,6 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
 /* experiment: diving into a place. Nothing on the map is clickable meanwhile; its own things (panel,
    controls, pins) go with the map, once the 3D street takes over, and come back with it */
 .ex--diving, .ex--diving * { pointer-events: none !important; }
-.ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-ctrl, .ex-map__canvas .maplibregl-marker { transition: opacity 0.4s ease; }
+.ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-ctrl, .ex-map__canvas .maplibregl-marker { transition: opacity 0.3s ease; } /* the place's controls: the same pace */
 .ex--dive-street > *:not(.ex-map), .ex--dive-street .ex-map > *:not(.ex-map__canvas), .ex--dive-street .ex-map__canvas .maplibregl-ctrl,
 .ex--dive-street .ex-map__canvas .maplibregl-marker { opacity: 0 !important; }

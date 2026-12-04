@@ -912,7 +912,11 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   .panorama-credit { bottom: calc(var(--toolbar-h, 106px) + max(12px, env(safe-area-inset-bottom, 0px) - 8px) + 6px); }
 }
 
-/* experiment: arriving from a dive the controls fade in over the landing, and out before rising */
-.app--dived > :not(.viewer-container) { animation: fadeIn 0.2s ease-out both; }
-.app > :not(.viewer-container) { transition: opacity 0.2s ease; }
-.app--leaving > :not(.viewer-container) { opacity: 0 !important; pointer-events: none; }
+/* experiment: arriving from a dive the controls fade in over the landing, and out before rising, at
+   the same pace as the map's own going and coming (explore.css) */
+.dive-frame { position: absolute; inset: 0; }
+.dive-frame canvas { width: 100%; height: 100%; display: block; }
+.app--dived .viewer-container:not(.loaded) { background-color: transparent !important; }
+.app--dived > :not(.viewer-container):not(.dive-frame) { animation: fadeIn 0.3s ease both; }
+.app > :not(.viewer-container):not(.dive-frame) { transition: opacity 0.3s ease; }
+.app--leaving > :not(.viewer-container):not(.dive-frame) { opacity: 0 !important; pointer-events: none; }

@@ -107,14 +107,28 @@ test('tapping the picked pen again keeps it', async ({ browser }) => {
   await expect(p.locator('[aria-label="Undo"]')).toBeEnabled();
 });
 
-test('on a phone: two fingers turn a little faster than they move, and stop when they do', async ({ browser }) => {
+test('on a phone: the photo stays under two fingers looking around, and stops when they do', async ({ browser }) => {
   const p = await visit(browser, { alone: true, ...PHONE });
   const f = await fingers(p);
   const a = await looking(p);
   await f.swipe([[300, 360], [300, 450]], [-150, 0], { rest: 150 });
   await p.waitForTimeout(300);
-  expect(Math.abs(turned(a, await looking(p)) - 150 * 0.1153 * 1.3)).toBeLessThan(2); // held still before letting go: no glide
+  expect(Math.abs(turned(a, await looking(p)) - 17.1)).toBeLessThan(1); // 150 px across a 76° view, right of the middle // held still before letting go: no glide
   await expect(p.locator('[aria-label="Undo"]')).toBeDisabled();
+});
+
+test('on a phone: looking up, the photo still stays under the fingers', async ({ browser }) => {
+  const p = await visit(browser, { alone: true, ...PHONE });
+  const f = await fingers(p);
+  await f.swipe([[196, 250], [196, 340]], [0, 260], { rest: 150 }); // drag the photo down: look up
+  await p.waitForTimeout(300);
+  const a = await looking(p), pitch = (0.5 - a.v) * Math.PI;
+  expect(pitch * 180 / Math.PI).toBeGreaterThan(25);
+  // 150 px across the middle row; there a turn of the view moves the photo less than at the horizon
+  await f.swipe([[271, 345], [271, 435]], [-150, 0], { rest: 150 });
+  await p.waitForTimeout(300);
+  const focal = 390 / Math.tan((76.2 / 2) * Math.PI / 180), expected = 2 * Math.atan(75 / (focal * Math.cos(pitch))) * 180 / Math.PI;
+  expect(Math.abs(turned(a, await looking(p)) - expected)).toBeLessThan(1.5);
 });
 
 test('on a phone: two fingers either look around or zoom, decided once and kept', async ({ browser }) => {

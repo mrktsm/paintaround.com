@@ -30,6 +30,8 @@ const START_U = (place as { thumbnailView?: { u: number } }).thumbnailView?.u ??
 const DW = 2048, DH = 1024;
 const GW = POINTS ? 1024 : 512, GH = GW / 2;
 const SKY_M = 1500;
+/** ?soften=0 turns off softening stretched parts, to compare */
+const SOFTEN = Number(params.get('soften') ?? 1);
 /** nothing here is taller than this, metres */
 const ROOF_M = 32;
 
@@ -178,14 +180,26 @@ void main() {
 const FS = `#version 300 es
 precision highp float;
 in vec2 v_uv; in float v_far; in float v_sky; in float v_keep; in vec3 v_pos;
-uniform float u_satMix;
+uniform float u_satMix; uniform vec3 u_eyeF; uniform float u_curtain; uniform float u_soften;
 uniform sampler2D u_photo; uniform vec3 u_gain; uniform float u_match; uniform float u_opacity; uniform float u_skyOpacity; uniform float u_points; uniform vec2 u_fade;
 out vec4 color;
 void main() {
   if (u_points > 0.5) { vec2 q = gl_PointCoord * 2.0 - 1.0; if (dot(q, q) > 1.0) discard; }
   float a = v_sky > 0.5 ? u_skyOpacity : u_opacity * v_keep * (1.0 - smoothstep(u_fade.x, u_fade.y, v_far));
   if (a < 0.01) discard;
-  vec3 c = texture(u_photo, v_uv).rgb * u_gain;
+  // how far this view is from the photo's own line of sight to this point (1: the same): the
+  // further, the more a few pixels get spread over it; those parts are drawn softer (blurrier
+  // version of the photo) instead of as streaks, and the fill-in behind things fades out
+  float same = v_sky > 0.5 ? 1.0 : dot(normalize(v_pos - vec3(0.0, 0.0, ${EYE})), normalize(v_pos - u_eyeF));
+  float stretch = 1.0 - smoothstep(0.55, 0.93, same);
+  if (a < 0.003) discard;
+  vec3 c = texture(u_photo, v_uv, u_soften * 2.0 * stretch * stretch).rgb * u_gain;
+  // the fill-in (what's behind things, which the photo never saw) is mostly in shadow in real life:
+  // where it's stretched it's drawn as a soft, dark blur, neither a hole nor a streak
+  if (u_curtain > 0.5) {
+    float hidden = 1.0 - smoothstep(0.85, 0.99, same);
+    c = mix(c, texture(u_photo, v_uv, 6.0).rgb * u_gain * 0.6, hidden);
+  }
   // hazier and less saturated while it's part of the satellite map, like the map is
   c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.3 * u_match);
   // high up the square's floor is see-through: what shows is the live satellite map itself, so floor
@@ -229,7 +243,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       const sh = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
       prog = g.createProgram()!;
       g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot', 'u_gain', 'u_match', 'u_satMix']) loc[n] = g.getUniformLocation(prog, n);
+      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot', 'u_gain', 'u_match', 'u_satMix', 'u_eyeF', 'u_curtain', 'u_soften']) loc[n] = g.getUniformLocation(prog, n);
       vao = g.createVertexArray()!; g.bindVertexArray(vao);
       const attr = (name: string, data: Float32Array, n: number) => {
         const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
@@ -269,6 +283,8 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       const k = state.match, gain = satGround && photoGround ? satGround.map((c, i) => Math.min(1.15, Math.max(0.87, Math.sqrt(c / Math.max(1, photoGround![i]))))) : [1, 1, 1];
       g.uniform1f(loc.u_match, k);
       g.uniform1f(loc.u_satMix, state.satMix);
+      g.uniform3f(loc.u_eyeF, e[0] / e[3], e[1] / e[3], e[2] / e[3]);
+      g.uniform1f(loc.u_soften, SOFTEN); g.uniform1f(loc.u_curtain, 0);
       g.uniform3f(loc.u_gain, mix(1, gain[0], k), mix(1, gain[1], k), mix(1, gain[2], k));
       g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.uniform1i(loc.u_photo, 0);
       g.enable(g.DEPTH_TEST); g.depthFunc(g.LESS); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT);
@@ -278,7 +294,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       if (shell.index) {
         g.drawElements(g.TRIANGLES, shell.count, g.UNSIGNED_INT, 0);
         if (state.curtains > 0.01) {
-          g.uniform1f(loc.u_opacity, state.opacity * state.curtains);
+          g.uniform1f(loc.u_opacity, state.opacity * state.curtains); g.uniform1f(loc.u_curtain, 1);
           g.drawElements(g.TRIANGLES, shell.curtains, g.UNSIGNED_INT, shell.count * 4);
         }
       }

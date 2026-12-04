@@ -7,7 +7,7 @@ import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPrevie
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { canDive, loadDive, type Dive } from './dive';
+import { canDive, startDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -93,24 +93,20 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   // experiment: opening a place dives into it from the map (and leaving rises back out)
   const mapRef = useRef<maplibregl.Map | null>(null);
   const dive = useRef<Dive | null>(null);
-  const [diving, setDiving] = useState(false);
+  /** the map's own things (panel, controls, pins) go with the map: while it's the 3D street, hidden */
+  const onStreet = useCallback((street: boolean) => root.current?.classList.toggle('ex--dive-street', street), []);
   const open = useCallback(({ id }: { id: string }) => {
     prefetchPanorama(id);
     const m = mapRef.current, place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
     if (!m || !place || !at || !canDive(id) || dive.current) { navigate(placePath(id)); return; }
-    setDiving(true);
-    void (async () => {
-      try {
-        const d = await loadDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, thumbnailView: place.thumbnailView });
-        dive.current = d;
-        await d.dive();
-      } catch (e) {
-        console.warn('dive', e);
-        dive.current?.remove(); dive.current = null; setDiving(false);
-      }
+    const d = startDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, previewUrl: place.previewUrl, thumbnailView: place.thumbnailView });
+    dive.current = d;
+    root.current?.classList.add('ex--diving'); // nothing on the map is clickable meanwhile
+    void d.dive(() => onStreet(true)).then(landed => {
+      if (!landed) { d.remove(); dive.current = null; root.current?.classList.remove('ex--diving'); onStreet(false); } // couldn't: opens as usual
       navigate(placePath(id));
-    })();
-  }, [navigate]);
+    });
+  }, [navigate, onStreet]);
 
   // the panel's list fades out and the new one in right away; photos fill in as they load
   const swap = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -156,12 +152,14 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   useLayoutEffect(() => {
     const d = dive.current;
     if (!active || !d) return;
-    void (from === d.id ? d.rise() : Promise.resolve()).then(() => {
+    // they come back once it's the map again
+    void (from === d.id ? d.rise(() => onStreet(false)) : Promise.resolve()).then(() => {
       d.remove();
       dive.current = null;
-      setDiving(false);
+      root.current?.classList.remove('ex--diving');
+      onStreet(false);
     });
-  }, [active, from]);
+  }, [active, from, onStreet]);
 
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
@@ -175,7 +173,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   return (
     <div
       ref={root}
-      className={`ex ${IS_SATELLITE ? 'ex--satellite' : ''} ${DARK_UI ? 'ex--dark' : ''} ${panelOpen ? '' : 'is-panel-closed'} ${phone ? `ex--phone ex--sheet-${detent}` : ''} ${diving ? 'ex--diving' : ''}`}
+      className={`ex ${IS_SATELLITE ? 'ex--satellite' : ''} ${DARK_UI ? 'ex--dark' : ''} ${panelOpen ? '' : 'is-panel-closed'} ${phone ? `ex--phone ex--sheet-${detent}` : ''}`}
     >
       {phone
         ? <PhonePanel {...shared} detent={detent} onDetent={setDetent} onVisibleHeight={onVisibleHeight} />

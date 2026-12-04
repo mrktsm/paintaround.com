@@ -37,6 +37,9 @@ export interface Projection {
 
 interface StateService {
   currentTransform$?: Observable<PhotoTransform>;
+  currentState$?: Observable<{ state?: { alpha?: number } }>;
+  /** how fast transitions run, 0..10 (here only the first photo's fade-in: nothing else uses it) */
+  setSpeed?(speed: number): void;
   rotateBasicWithoutInertia(delta: [number, number]): void;
   setZoom(zoom: number): void;
 }
@@ -48,6 +51,33 @@ interface Internals {
 }
 
 const internals = (viewer: Viewer) => viewer as unknown as Internals;
+
+/**
+ * Resolves once the first photo has finished fading in. Mapillary fades it in from black over about
+ * 0.7 s even with transitions off (nothing to blend from; no option for it), and revealing the viewer
+ * before then dimmed whatever was under it, the loading picture, and flashed back. Sped up to its
+ * fastest (about 4 frames), so waiting for it costs next to nothing.
+ */
+export function photoFadedIn(viewer: Viewer, timeoutMs = 1500): Promise<void> {
+  return new Promise(resolve => {
+    const service = internals(viewer)._navigator.stateService;
+    service.setSpeed?.(10);
+    const state$ = service.currentState$;
+    if (!state$) return resolve();
+    let done = false;
+    const holder: { sub?: Subscription } = {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      queueMicrotask(() => holder.sub?.unsubscribe()); // (it can fire while subscribing)
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    holder.sub = state$.subscribe(frame => { if ((frame.state?.alpha ?? 1) >= 1) finish(); });
+    if (done) holder.sub.unsubscribe();
+  });
+}
 
 /**
  * Turn the camera by exactly this much of the panorama. (Its other ways of turning add momentum of their

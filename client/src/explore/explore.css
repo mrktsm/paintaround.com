@@ -922,11 +922,9 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
 .ex-cmenu__sub { font-size: 14px; color: var(--ex-text-2); }
 .ex-cmenu__row.is-current .ex-cmenu__name { color: var(--ex-blue); font-weight: 600; }
 
-/* experiment: diving into a place: everything but the map steps aside */
-.ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-marker, .ex-map__canvas .maplibregl-ctrl {
-  transition: opacity 0.35s ease;
-}
-.ex--diving > *:not(.ex-map), .ex--diving .ex-map > *:not(.ex-map__canvas), .ex--diving .ex-map__canvas .maplibregl-marker, .ex--diving .ex-map__canvas .maplibregl-ctrl {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
+/* experiment: diving into a place. Nothing on the map is clickable meanwhile; its own things (panel,
+   controls, pins) go with the map, once the 3D street takes over, and come back with it */
+.ex--diving, .ex--diving * { pointer-events: none !important; }
+.ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-ctrl, .ex-map__canvas .maplibregl-marker { transition: opacity 0.4s ease; }
+.ex--dive-street > *:not(.ex-map), .ex--dive-street .ex-map > *:not(.ex-map__canvas), .ex--dive-street .ex-map__canvas .maplibregl-ctrl,
+.ex--dive-street .ex-map__canvas .maplibregl-marker { opacity: 0 !important; }

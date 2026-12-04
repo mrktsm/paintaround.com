@@ -41,11 +41,16 @@ function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | n
     onLookAround: tutorial.dismiss,
   });
 
+  const [leaving, setLeaving] = useState(false);
   const close = async () => {
-    // experiment: the map rises out of the place from where you're looking
+    // experiment: the map rises out of the place from where you're looking; the controls fade first
     const v = viewer.current;
     if (v && canDive(panorama.id)) {
-      const look = await Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]);
+      setLeaving(true);
+      const [look] = await Promise.all([
+        Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]),
+        new Promise(r => setTimeout(r, 200)),
+      ]);
       if (look) leavingPlace(panorama.id, { u: look[0][0], v: look[0][1], zoom: look[1] });
     }
     if (overlay.current) {
@@ -57,7 +62,7 @@ function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | n
   };
 
   return (
-    <div className={`app${DARK_UI ? ' app--dark' : ''}`}>
+    <div className={`app${DARK_UI ? ' app--dark' : ''}${picture ? ' app--dived' : ''}${leaving ? ' app--leaving' : ''}`}>
       <div
         ref={container}
         className={`viewer-container drawing-active ${isLoaded ? 'loaded' : ''}`}

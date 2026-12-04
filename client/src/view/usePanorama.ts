@@ -7,6 +7,7 @@ import type { LookingAt } from '../../../shared/shareView';
 import type { Panorama } from '../pool/catalog';
 import { showOwnDrawing } from '../pool/localPreview';
 import { START_ZOOM } from '../../../shared/startView';
+import { photoFadedIn } from '../viewer/mapillaryInternals';
 
 /** Only the photo: the viewer's own controls are replaced by ours. */
 const COMPONENTS = {
@@ -40,7 +41,10 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
     const show = async () => {
       // the loading picture has the drawings: swap it for the place once they're there too, all at
       // once (shown first and faded in after, the drawings vanished and came back on arrival)
-      await Promise.race([o.drawingsLoaded(), new Promise(r => setTimeout(r, WAIT_FOR_DRAWINGS_MS))]);
+      await Promise.all([
+        Promise.race([o.drawingsLoaded(), new Promise(r => setTimeout(r, WAIT_FOR_DRAWINGS_MS))]),
+        photoFadedIn(v),
+      ]);
       if (disposed) return;
       o.show();
       setIsLoaded(true);

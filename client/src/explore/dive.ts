@@ -32,10 +32,20 @@ export interface DivePlace { id: string; lng: number; lat: number; imageUrl: str
 
 // ── handing over between the map and the place ──
 
-let handover: { id: string; at: LookingAt; picture: HTMLCanvasElement } | null = null;
+/** the place opens just before the dive lands (its controls come in as it does): where it'll be
+ * looking, and when it has landed (the place's photo only shows then, over the landing) */
+let handover: { id: string; at: LookingAt; landed: Promise<void> } | null = null;
+/** the map stays on show, under the place, until its photo is up */
+let mapKept = false;
+const keptListeners = new Set<() => void>();
+const setMapKept = (on: boolean) => { if (on !== mapKept) { mapKept = on; keptListeners.forEach(l => l()); } };
+export const mapKeptUnderPlace = (): boolean => mapKept;
+export function onMapKeptChange(listener: () => void): () => void { keptListeners.add(listener); return () => keptListeners.delete(listener); }
+/** the place's photo is up: the map can go */
+export function placeArrived(): void { setMapKept(false); }
 let backFrom: { id: string; at: LookingAt } | null = null;
 /** the place opening from a dive: where it landed looking, and that last frame (shown until the photo's up) */
-export function takeHandover(id: string | undefined): { at: LookingAt; picture: HTMLCanvasElement } | null {
+export function takeHandover(id: string | undefined): { at: LookingAt; landed: Promise<void> } | null {
   const h = handover?.id === id ? handover : null;
   handover = null;
   return h;
@@ -60,6 +70,8 @@ const ROOF_M = 32;
 /** metres up where tilting up to eye level starts */
 const TILT_M = 12;
 const DIVE_MS = 2800;
+/** the place (its controls) opens this long before landing, ms */
+const PLACE_MS = 750; // (the easing barely moves in its last third of a second: it has to be while it visibly lands)
 const RISE_MS = 2300;
 /** past this, at least near the ground, the map can't follow: we draw with our own camera */
 const MAP_PITCH = 84;
@@ -217,9 +229,10 @@ const STREET_M = 220;
 export interface Dive {
   readonly id: string;
   /** falls into the place; resolves on landing with where it's looking and that frame as a picture
-   * (null: its photo or depth couldn't be had). `onStreet`: once the 3D street takes over from the map
-   * (the map's pins and controls go with the map) */
-  dive(onStreet?: () => void): Promise<{ at: LookingAt; picture: HTMLCanvasElement } | null>;
+   * (false: its photo or depth couldn't be had). `onStreet`: once the 3D street takes over from the map
+   * (the map's pins and controls go with the map). `onPlace`: time to open the place, just before
+   * it lands (the map stays on show under it until its photo is up) */
+  dive(onStreet?: () => void, onPlace?: () => void): Promise<boolean>;
   /** rises back out from where you were looking in the place (else as it landed); `onMap` once it's
    * the map again */
   rise(onMap?: () => void): Promise<void>;
@@ -435,7 +448,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
 
   let anim = 0;
   /** false: stopped (the 3D couldn't be had) */
-  const run = (path: Path, from: number, to: number, ms: number, onStep?: (at: number) => void, easing = ease) => new Promise<boolean>(resolve => {
+  const run = (path: Path, from: number, to: number, ms: number, onStep?: (at: number, left: number) => void, easing = ease) => new Promise<boolean>(resolve => {
     cancelAnimationFrame(anim);
     let t = 0, last = performance.now();
     const step = (now: number) => {
@@ -450,7 +463,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const at = mix(from, to, easing(t));
       state.ends = smoothstep(0, 0.25, at); // the 3D comes and goes with the move
       place3(path.at(at));
-      onStep?.(at);
+      onStep?.(at, (1 - t) * ms);
       if (t < 1) anim = requestAnimationFrame(step); else resolve(true);
     };
     anim = requestAnimationFrame(step);
@@ -462,21 +475,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const toAt = (p: Pose, zoom: number): LookingAt => ({ u: ((((p.bearing - heading + 180) / 360) % 1) + 1) % 1, v: Math.min(1, Math.max(0, 0.5 - (p.pitch - 90) / 180)), zoom });
   const fromAt = (at: LookingAt, near: number): Pose => ({ lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: unwrap(heading + at.u * 360 - 180, near), pitch: 90 - (at.v - 0.5) * 180 });
 
-  const snapshot = () => new Promise<HTMLCanvasElement>(resolve => {
-    // copied right after the frame is drawn (the canvas keeps no copy afterwards); a plain copy, not
-    // an encoded picture (a JPEG took 0.1 s)
-    map.once('render', () => {
-      const src = map.getCanvas(), copy = document.createElement('canvas');
-      copy.width = src.width; copy.height = src.height;
-      copy.getContext('2d')!.drawImage(src, 0, 0);
-      resolve(copy);
-    });
-    map.triggerRepaint();
-  });
 
   return {
     id: place.id,
-    async dive(onStreet) {
+    async dive(onStreet, onPlace) {
       const start = currentPose();
       const startView = heading + (place.thumbnailView?.u ?? 0.5) * 360 - 180;
       path = swoopFrom(start, FACE_START ? startView : start.bearing);
@@ -485,15 +487,28 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       let street = false;
       const tell = () => { if (!street) { street = true; onStreet?.(); } };
       const p0 = path;
-      const ok = await run(p0, 0, 1, DIVE_MS + 400 * Math.max(0, Math.log10(start.alt / 1000)), at => { if (p0.at(at).alt < STREET_M) tell(); });
-      if (!ok) return null;
+      let landedNow: () => void = () => {};
+      const landedP = new Promise<void>(r => { landedNow = r; });
+      let opened = false;
+      const open = () => {
+        if (opened) return;
+        opened = true;
+        handover = { id: place.id, at: toAt(p0.at(1), START_ZOOM), landed: landedP };
+        setMapKept(true);
+        onPlace?.();
+      };
+      const ok = await run(p0, 0, 1, DIVE_MS + 400 * Math.max(0, Math.log10(start.alt / 1000)), (at, left) => {
+        if (p0.at(at).alt < STREET_M) tell();
+        if (left < PLACE_MS) open();
+      });
+      if (!ok) return false;
       tell();
       landed = path.at(1);
-      // the landing frame is the place's first: with the full photo (the place waits for it anyway)
+      // the landing is the place's first frame: with the full photo (the place waits for it anyway)
       if (!imgFull) await Promise.race([fullPhoto, new Promise(r => setTimeout(r, 4000))]);
-      const result = { at: toAt(landed, START_ZOOM), picture: await snapshot() };
-      handover = { id: place.id, ...result };
-      return result;
+      open();
+      landedNow();
+      return true;
     },
     async rise(onMap) {
       const at = takeBackFrom(place.id);
@@ -516,6 +531,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     },
     remove() {
       cancelAnimationFrame(anim);
+      setMapKept(false); // (left before the place's photo was up)
       if (map.getLayer(LAYER)) map.removeLayer(LAYER);
       showOverlays(true);
       map.setVerticalFieldOfView(before.fov);

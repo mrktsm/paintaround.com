@@ -1,4 +1,4 @@
-"""GPU batch: what each surface is, for paint (materials, roughness/metal, reflections, surface colour).
+"""GPU batch: what each surface is, for paint (surface types, reflections, surface colour).
 
 Usage: python batch_materials.py PANO_DIR OUT_DIR [--ids a,b,c] [--keep-views]
   PANO_DIR  holds <id>.jpg (4096 x 2048 equirect)
@@ -8,19 +8,20 @@ Same 14 cameras as batch_view_lighting.py (90 deg x 4:3): the models see ordinar
 panorama pixel leans on the camera that sees it least distorted (cos^4 x border feather, as
 merge_view_lighting.py does). Three models per camera:
 
-  - Marigold IID appearance (prs-eth/marigold-iid-appearance-v1-1): albedo, roughness, metallicity.
   - Marigold IID lighting (prs-eth/marigold-iid-lighting-v1-1): albedo, shading, residual. The
     residual is the light that is not diffuse (reflections in glass, highlights on metal and wet
     stone): kept as the fraction of each pixel's light it makes up.
   - Mask2Former, ADE20K semantic (facebook/mask2former-swin-large-ade-semantic): what each pixel is
     (wall, window, car, tree, person, ...), mapped to how paint behaves on it (CLASSES below).
 
-material.png (RGBA8):
-  R  roughness 0..255 (0 = mirror smooth)
-  G  metallicity 0..255
-  B  reflection: fraction of the pixel's light that is non-diffuse (residual / photo), 0..255
-  A  surface class (index into CLASSES), voted across cameras
-albedo.jpg: the surface's own colour (sRGB), averaged from both models' albedo.
+material.png (RGB8, no alpha: browsers premultiply alpha, which would mangle data stored there):
+  R  reflection: fraction of the pixel's light that is non-diffuse (residual / photo), 0..255
+  G  surface class (index into CLASSES), voted across cameras
+  B  0
+albedo.jpg: the surface's own colour (sRGB), from the lighting model.
+
+Tried and dropped (Dec 4, 2026): Marigold IID appearance (roughness, metallicity). Trained indoors,
+and paint had no use for it that the reflection didn't already cover.
 """
 import argparse
 import json
@@ -143,19 +144,15 @@ def main():
     ids = [i for i in args.ids.split(',') if i] or sorted(p.stem for p in args.pano_dir.glob('*.jpg'))
     device = 'cuda'
     t0 = time.perf_counter()
-    appearance = MarigoldIntrinsicsPipeline.from_pretrained(
-        'prs-eth/marigold-iid-appearance-v1-1', variant='fp16', torch_dtype=torch.float16).to(device)
     lighting = MarigoldIntrinsicsPipeline.from_pretrained(
         'prs-eth/marigold-iid-lighting-v1-1', variant='fp16', torch_dtype=torch.float16).to(device)
-    for p in (appearance, lighting):
-        p.set_progress_bar_config(disable=True)
+    lighting.set_progress_bar_config(disable=True)
     seg_name = 'facebook/mask2former-swin-large-ade-semantic'
     seg_proc = AutoImageProcessor.from_pretrained(seg_name)
     seg = Mask2FormerForUniversalSegmentation.from_pretrained(seg_name).to(device).eval().half()
     labels = seg.config.id2label
     to_class = np.array([class_of(labels[i]) for i in range(len(labels))], dtype='u1')
-    print(f'models loaded in {time.perf_counter() - t0:.0f}s; appearance targets '
-          f'{appearance.target_properties["target_names"]}, lighting {lighting.target_properties["target_names"]}', flush=True)
+    print(f'models loaded in {time.perf_counter() - t0:.0f}s; lighting targets {lighting.target_properties["target_names"]}', flush=True)
     mapping = {labels[i]: CLASSES[to_class[i]] for i in range(len(labels))}
 
     for n, pid in enumerate(ids, 1):
@@ -166,30 +163,26 @@ def main():
         started = time.perf_counter()
         photo = np.asarray(Image.open(args.pano_dir / f'{pid}.jpg').convert('RGB'))
         wsum = np.zeros((H, W), 'f4')
-        acc = np.zeros((H, W, 6), 'f4')  # roughness, metal, reflection, albedo rgb
+        acc = np.zeros((H, W, 4), 'f4')  # reflection, albedo rgb
         votes = np.zeros((H, W, len(CLASSES)), 'f4')
         for name, u, v in VIEWS:
             cam = camera_view(photo, u, v)
-            a = marigold(appearance, cam, device)
             li = marigold(lighting, cam, device)
-            # appearance: 'material' holds roughness (R) and metallicity (G), linear 0..1
-            mat = a.get('material')
-            rough, metal = (mat[..., 0], mat[..., 1]) if mat is not None else (a['roughness'][..., 0], a['metallicity'][..., 0])
             # reflection: residual's share of the pixel's light (both linear)
             lin = srgb_to_linear(cam.astype('f4') / 255).mean(-1)
             resid = np.clip(li['residual'], 0, None).mean(-1)
             refl = np.clip(resid / np.maximum(lin, 0.02), 0, 1)
-            albedo = (srgb_to_linear(np.clip(a['albedo'], 0, 1)) + np.clip(li['albedo'], 0, 1)) / 2  # (appearance albedo is sRGB)
+            albedo = np.clip(li['albedo'], 0, 1)  # linear
             with torch.inference_mode():
                 inp = seg_proc(images=Image.fromarray(cam), return_tensors='pt').to(device)
                 inp['pixel_values'] = inp['pixel_values'].half()
                 o = seg(**inp)
                 sem = seg_proc.post_process_semantic_segmentation(o, target_sizes=[cam.shape[:2]])[0].cpu().numpy()
             cls = to_class[sem]
-            view = np.dstack([rough, metal, refl, albedo]).astype('f4')
+            view = np.dstack([refl, albedo]).astype('f4')
             weight, px, py = PROJ[name]
             remap = lambda img, interp=cv2.INTER_LINEAR: cv2.remap(np.ascontiguousarray(img), px, py, interp, borderMode=cv2.BORDER_REPLICATE)
-            projected = np.dstack([remap(view[..., c]) for c in range(6)])
+            projected = np.dstack([remap(view[..., c]) for c in range(4)])
             acc += weight[..., None] * projected
             wsum += weight
             pc = remap(cls, cv2.INTER_NEAREST)
@@ -198,7 +191,7 @@ def main():
             if args.keep_views:
                 vd = out / 'views'; vd.mkdir(exist_ok=True)
                 Image.fromarray(cam).save(vd / f'{name}.jpg', quality=85)
-                Image.fromarray((np.dstack([rough, metal, refl]) * 255).clip(0, 255).astype('u1')).save(vd / f'{name}-pbr.png')
+                Image.fromarray((refl * 255).clip(0, 255).astype('u1')).save(vd / f'{name}-reflection.png')
                 Image.fromarray((np.array(CLASSES and [[0, 0, 0], [170, 150, 120], [90, 90, 90], [80, 200, 255], [220, 60, 60],
                                                         [40, 170, 60], [255, 0, 255], [150, 200, 255], [0, 80, 200],
                                                         [255, 170, 0], [140, 80, 30], [255, 255, 0]], 'u1'))[cls]).save(vd / f'{name}-class.png')
@@ -208,13 +201,17 @@ def main():
         empty = wsum < 1e-4
         cls[empty & (LAT > 0)] = CLASSES.index('sky')
         cls[empty & (LAT <= 0)] = CLASSES.index('ground')
-        rgba = np.dstack([(m[..., :3] * 255).round().clip(0, 255).astype('u1'), cls])
-        Image.fromarray(rgba, 'RGBA').save(out / 'material.png', optimize=True)
-        Image.fromarray((linear_to_srgb(m[..., 3:6]) * 255).round().astype('u1')).save(out / 'albedo.jpg', quality=90)
+        # reflection is only trusted on shiny things (the residual also takes in sunlight on plaster):
+        # zero elsewhere, which also halves the file
+        shiny = np.isin(cls, [CLASSES.index(c) for c in ('glass', 'metal', 'water', 'sign')])
+        refl8 = np.where(shiny, (m[..., 0] * 255).round().clip(0, 255), 0).astype('u1')
+        rgb = np.dstack([refl8, cls, np.zeros_like(cls)])
+        Image.fromarray(rgb, 'RGB').save(out / 'material.png', optimize=True)
+        Image.fromarray((linear_to_srgb(m[..., 1:4]) * 255).round().astype('u1')).save(out / 'albedo.jpg', quality=90)
         area = np.cos(LAT)
         share = {c: round(float((area * (cls == i)).sum() / area.sum()), 4) for i, c in enumerate(CLASSES)}
-        meta = dict(classes=CLASSES, class_share=share, views=[v[0] for v in VIEWS],
-                    models=['prs-eth/marigold-iid-appearance-v1-1', 'prs-eth/marigold-iid-lighting-v1-1', seg_name],
+        meta = dict(classes=CLASSES, class_share=share, views=[v[0] for v in VIEWS], layout='material.png: R reflection, G class',
+                    models=['prs-eth/marigold-iid-lighting-v1-1', seg_name],
                     steps=4, resolution=768, seconds=round(time.perf_counter() - started, 1))
         (out / 'materials.json').write_text(json.dumps(meta, indent=2) + '\n')
         print(f'[{n}/{len(ids)}] {pid} {meta["seconds"]}s ({time.perf_counter() - t0:.0f}s total)', flush=True)

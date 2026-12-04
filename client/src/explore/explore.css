@@ -2,7 +2,9 @@
 .ex {
   /* proportions measured from the reference: rail ~15%, panel ~29% of the window */
   --ex-rail-w: calc(72px + env(safe-area-inset-left, 0px)); /* collapsed, icon-only rail (clear of the notch in landscape) */
-  --ex-panel-w: clamp(360px, 29vw, 500px);
+  /* stops growing at the size it is on a 1440 px wide screen: on big monitors the panel (and its
+     pictures, which scale with it) kept getting bigger */
+  --ex-panel-w: clamp(360px, 29vw, 418px);
   /* frosted glass over the map (same idea as the street-view sidebar) */
   /* rail + panel share one material so they read as a single sidebar */
   --ex-bg-panel: rgba(250, 250, 251, 0.84);

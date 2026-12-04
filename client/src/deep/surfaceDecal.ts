@@ -78,13 +78,6 @@ function pixelIndex(u: number, v: number) {
   const y = Math.min(H - 1, Math.max(0, Math.floor(v * H)));
   return y * W + x;
 }
-function pointAt(data: DeepData, i: number, j: number): V3 {
-  i = Math.min(H - 1, Math.max(0, i));
-  j = ((j % W) + W) % W;
-  const d = dirFromBasic((j + 0.5) / W, (i + 0.5) / H);
-  const r = data.dist[i * W + j];
-  return [d[0] * r, d[1] * r, d[2] * r];
-}
 
 /**
  * Per-pixel surface normals from the depth map (half resolution), smoothed so that big surfaces
@@ -180,8 +173,10 @@ export class SurfaceDecal {
    */
   static create(data: DeepData, u: number, v: number, radPerScreenPx: number, worldPerPx?: number, exact = false): SurfaceDecal | null {
     if (v < 0.04 || v > 0.98) return null;
-    const i = Math.floor(v * H), j = Math.floor(u * W);
-    const P0 = pointAt(data, i, j);
+    // the exact point under the pointer (depth blended between pixels): snapped to the nearest depth
+    // pixel, the brush ring stuck in place, then hopped a pixel (on the ground, back and forth)
+    const r0 = sampleDist(data, u, v), dir0 = dirFromBasic(u, v);
+    const P0: V3 = [dir0[0] * r0, dir0[1] * r0, dir0[2] * r0];
     const d0 = Math.hypot(P0[0], P0[1], P0[2]);
     if (!(d0 > 0)) return null;
     // surface normal from the smoothed normal map (same source used for chaining/masking)

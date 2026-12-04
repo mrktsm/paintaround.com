@@ -182,6 +182,13 @@ async function cleanColours(strokes: FinishedStroke[]): Promise<FinishedStroke[]
 const NEAR_PX = 200;
 const MAX_GROUPS = 6;
 
+/** Latitude (radians, absolute) nearest a pole where two boxes sit side by side: rows both span, or the gap between them. */
+function polarLat(a: Box, b: Box) {
+  const lo = Math.max(a.top, b.top), hi = Math.min(a.top + a.h, b.top + b.h);
+  const rows = lo <= hi ? [lo, hi] : [hi, lo]; // (no overlap: the gap's edges)
+  return Math.max(...rows.map(y => Math.abs(0.5 - y / H) * Math.PI));
+}
+
 /** Split a batch into separate drawings: strokes far apart on the panorama (across the seam counts as near). */
 export async function splitDrawings(batch: FinishedStroke[]): Promise<FinishedStroke[][]> {
   const at = await Promise.all(batch.map(paintBox));
@@ -192,7 +199,9 @@ export async function splitDrawings(batch: FinishedStroke[]): Promise<FinishedSt
       const a = at[i], b = at[j];
       const gapY = Math.max(a.top, b.top) - Math.min(a.top + a.h, b.top + b.h);
       const gapX = Math.min(...[-W, 0, W].map(d => Math.max(a.left, b.left + d) - Math.min(a.left + a.w, b.left + d + b.w)));
-      if (Math.max(gapX, gapY) < near) parent[root(i)] = root(j);
+      // across, the panorama is stretched towards the top and bottom (all of a row near the bottom is
+      // a small circle on the ground), so a gap across counts for less there
+      if (Math.max(gapX * Math.cos(polarLat(a, b)), gapY) < near) parent[root(i)] = root(j);
     }
     const groups = new Map<number, FinishedStroke[]>();
     batch.forEach((s, i) => { const r = root(i); groups.set(r, [...(groups.get(r) ?? []), s]); });
@@ -242,18 +251,100 @@ export async function renderPair(placeId: string, batch: FinishedStroke[], own: 
   for (let i = 0; i < ink.length; i += 16) if (ink[i + 3] > 128) { sum += 0.2126 * ink[i] + 0.7152 * ink[i + 1] + 0.0722 * ink[i + 2]; n++; }
   const lum = n ? sum / n : 128;
   const bg = lum < 110 ? { r: 255, g: 255, b: 255 } : lum > 170 ? { r: 24, g: 24, b: 24 } : { r: 236, g: 236, b: 236 };
-  const paintAlone = await toB64(sharp({ create: { width: W, height: H, channels: 3, background: bg } }).composite(batchOverlays));
+  const alone = sharp({ create: { width: W, height: H, channels: 3, background: bg } }).composite(batchOverlays);
   // 2) in context: the place faded back (grey, lighter, low contrast, slightly soft) so only the
   //    strokes keep their colour
   const photo = await sharp(`${PANO_DIR}${placeId}.jpg`).resize(W, H, { fit: 'fill' })
     .grayscale().linear(0.45, 140).blur(1.2).toColourspace('srgb').toBuffer();
-  const inContext = await toB64(sharp(photo).composite([
+  const context = sharp(photo).composite([
     ...await strokeOverlays(clean.slice(batch.length), W, H),
     ...batchOverlays,
-  ]));
-  return { paintAlone, inContext };
+  ]);
+  // Seen the way people see it: through a camera pointed at the drawing. Cut straight out of the
+  // panorama, paint on the ground or the sky is stretched out of shape (a drawing on the ground
+  // under the camera came out as a wave, and nothing drawn there was ever caught).
+  const view = viewOf(ink);
+  if (!view) return { paintAlone: await toB64(alone), inContext: await toB64(context) }; // too wide for one view
+  const look = async (img: sharp.Sharp) => {
+    // (flattened first: sharp applies composite last, so .raw() straight away would drop the paint)
+    const raw = await sharp(await img.png({ compressionLevel: 1 }).toBuffer()).removeAlpha().raw().toBuffer();
+    return (await sharp(project(raw, view), { raw: { width: view.width, height: view.height, channels: 3 } })
+      .jpeg({ quality: 85 }).toBuffer()).toString('base64');
+  };
+  return { paintAlone: await look(alone), inContext: await look(context) };
 }
 export type Pair = Awaited<ReturnType<typeof renderPair>>;
+
+/** the longest side of a picture sent to Gemini */
+const VIEW_PX = 768;
+/** beyond this off the camera's axis (in tangent units, about 63°) a view bends too much: cut from the panorama instead */
+const MAX_TAN = 2;
+
+type V3 = [number, number, number];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** the direction of a point on the panorama: u, v in [0, 1); x right, y up, z ahead at u = 0.5 */
+function dirOf(u: number, v: number): V3 {
+  const lon = (u - 0.5) * 2 * Math.PI, lat = (0.5 - v) * Math.PI;
+  return [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+}
+
+export interface View { right: V3; up: V3; fwd: V3; x0: number; y0: number; scale: number; width: number; height: number }
+
+/**
+ * A camera that frames the paint in `ink` (W x H RGBA): aimed at its middle, level with the horizon,
+ * padded like the panorama crop. Null when the
+ * paint spreads too wide for one view.
+ */
+export function viewOf(ink: Buffer): View | null {
+  const pts: V3[] = [];
+  const sum: V3 = [0, 0, 0];
+  const step = 4;
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
+    if (ink[(y * W + x) * 4 + 3] < 32) continue;
+    const d = dirOf((x + 0.5) / W, (y + 0.5) / H), area = Math.sqrt(1 - d[1] * d[1]); // rows near the poles cover less
+    pts.push(d);
+    for (let k = 0; k < 3; k++) sum[k] += d[k] * area;
+  }
+  const len = Math.hypot(...sum);
+  if (!pts.length || len < 1e-9) return null;
+  const fwd = sum.map(c => c / len) as V3;
+  const yaw = Math.atan2(fwd[0], fwd[2]);
+  const right: V3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const up: V3 = [fwd[1] * right[2] - fwd[2] * right[1], fwd[2] * right[0] - fwd[0] * right[2], fwd[0] * right[1] - fwd[1] * right[0]]; // fwd x right
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const d of pts) {
+    const z = dot(d, fwd);
+    if (z < 1 / Math.hypot(1, MAX_TAN)) return null;
+    const tx = dot(d, right) / z, ty = dot(d, up) / z;
+    if (Math.abs(tx) > MAX_TAN || Math.abs(ty) > MAX_TAN) return null;
+    x0 = Math.min(x0, tx); x1 = Math.max(x1, tx); y0 = Math.min(y0, ty); y1 = Math.max(y1, ty);
+  }
+  // pad like the panorama crop: a fifth of the longest side, and never smaller than a few degrees
+  const pad = Math.max(x1 - x0, y1 - y0) * 0.2 + 0.03;
+  x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+  const scale = VIEW_PX / Math.max(x1 - x0, y1 - y0);
+  return { right, up, fwd, x0, y0: y1, scale, width: Math.max(1, Math.round((x1 - x0) * scale)), height: Math.max(1, Math.round((y1 - y0) * scale)) };
+}
+
+/** Render a W x H RGB panorama through a view (bilinear, wrapping across the seam). */
+export function project(raw: Buffer, view: View): Buffer {
+  const { right, up, fwd, x0, y0, scale, width, height } = view;
+  const out = Buffer.alloc(width * height * 3);
+  for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+    const tx = x0 + (i + 0.5) / scale, ty = y0 - (j + 0.5) / scale;
+    const d = [0, 1, 2].map(k => fwd[k] + tx * right[k] + ty * up[k]);
+    const lon = Math.atan2(d[0], d[2]), lat = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+    const fx = (lon / (2 * Math.PI) + 0.5) * W - 0.5, fy = Math.min(H - 1, Math.max(0, (0.5 - lat / Math.PI) * H - 0.5));
+    const xa = Math.floor(fx), ya = Math.floor(fy), ax = fx - xa, ay = fy - ya;
+    const xs = [((xa % W) + W) % W, (((xa + 1) % W) + W) % W], ys = [ya, Math.min(H - 1, ya + 1)];
+    for (let c = 0; c < 3; c++) {
+      const at = (x: number, y: number) => raw[(y * W + x) * 3 + c];
+      const top = at(xs[0], ys[0]) * (1 - ax) + at(xs[1], ys[0]) * ax, bottom = at(xs[0], ys[1]) * (1 - ax) + at(xs[1], ys[1]) * ax;
+      out[(j * width + i) * 3 + c] = Math.round(top * (1 - ay) + bottom * ay);
+    }
+  }
+  return out;
+}
 
 function parseVerdict(text: string | undefined): Verdict | null {
   if (!text) return null;

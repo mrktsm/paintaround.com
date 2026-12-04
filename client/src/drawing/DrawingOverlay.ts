@@ -124,6 +124,11 @@ export class DrawingOverlay {
     this.canvas.height = rect.height;
   }
 
+  /** The point of the panorama (basic coordinates) under a spot on the screen, as last rendered. */
+  toPanorama(x: number, y: number): [number, number] | null {
+    return this.scene.toPanorama(x, y);
+  }
+
   setViewer(viewer: Viewer): void {
     this.viewer = viewer;
     const readFov = async () => { this.fov = await viewer.getFieldOfView(); };

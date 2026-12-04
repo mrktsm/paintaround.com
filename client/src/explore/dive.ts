@@ -23,8 +23,18 @@ const face = new URLSearchParams(location.search).get('face');
 if (face === 'start' || face === 'map') { try { localStorage.setItem(FACE_KEY, face); } catch { /* private mode */ } }
 const FACE_START = (() => { try { return localStorage.getItem(FACE_KEY) === 'start'; } catch { return false; } })();
 
-/** compass bearing of each photo's middle, degrees (measured against the satellite's streets) */
-const HEADINGS: Record<string, number> = { 'ph-quattro_canti': 190 };
+/** compass bearing of each photo's middle, degrees: the photo's ground seen from above lined up with
+ * the satellite's (edge directions scored every 5 degrees, the best checked by eye). Only places with
+ * the camera's own GPS: elsewhere the 3D wouldn't land where the photo was taken. */
+const HEADINGS: Record<string, number> = {
+  'ph-quattro_canti': 190,
+  'ph-palermo_square': 95,
+  'ph-piazza_bologni': 5,
+  'ph-palermo_sidewalk': 325,
+  'ph-urban_alley_01': 345,
+  'ph-stone_alley_02': 145,
+  'ph-stone_alley_03': 200,
+};
 
 export const canDive = (id: string): boolean => ON && id in HEADINGS;
 

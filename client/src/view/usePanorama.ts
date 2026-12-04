@@ -46,8 +46,6 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
       setIsLoaded(true);
     };
 
-    // alongside the photo: the view can appear right away, drawing waits until its lighting is there
-    void loadDeepData(imageId);
     const v = new Viewer({
       dataProvider: new PanoramaDataProvider(),
       container: container.current,
@@ -58,25 +56,33 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
     const o = new DrawingOverlay(container.current);
     viewer.current = v;
     overlay.current = o;
+    // the drawings download alongside the photo (joined once the photo was in, they arrived about
+    // 1.5 s after it)
+    o.subscribeToRealtime(imageId);
+    /** The photo is in: the 3D data (20 MB) downloads after it, not alongside (sharing the line,
+     * the 2 MB photo took 2 s instead of 0.6 at 30 Mbit/s). */
+    let photoIn: () => void = () => {};
+    const photo = new Promise<void>(resolve => { photoIn = resolve; });
     v.on('load', () => { rendered = true; reveal(); });
     v.on('image', (event) => {
       if (disposed || !event?.image?.id) return;
       const id = String(event.image.id);
       o.setImageId(id);
-      o.subscribeToRealtime(id);
+      if (id !== imageId) o.subscribeToRealtime(id);
     });
     o.onHistoryChange = () => onHistoryChange(o);
     o.onReady = () => {
       // Finished drawings are already lit pictures placed on the panorama: they're shown with the
       // place (show() above). Only drawing new strokes needs the place's 3D data (~20 MB, normals
       // computed after), so that waits for it.
-      void loadDeepData(imageId).then(() => {
+      void photo.then(() => loadDeepData(imageId)).then(() => {
         if (disposed) return;
         setIsReady(true);
       });
     };
     o.setViewer(v);
     void v.moveTo(imageId).then(() => {
+      photoIn();
       if (disposed) return;
       // same camera the loading picture was rendered with
       v.setCenter(at ? [at.u, at.v] : [panorama.thumbnailView?.u ?? 0.75, panorama.thumbnailView?.v ?? 0.5]);

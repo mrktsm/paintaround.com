@@ -98,6 +98,7 @@ export class PhotoPins {
     this.regroup();
     const m = this.map;
     const { clientWidth: W, clientHeight: H } = m.getContainer();
+    if (!W || !H) return; // hidden behind a place: everything would count as off screen and fade away
     const refLng = m.getCenter().lng;
     const keep = new Set<string>();
     for (const { rep } of this.shown) {

@@ -11,6 +11,8 @@ interface Options {
   city: string;
   /** The place you came back from: the map opens there. */
   from?: string;
+  /** Shown (not waiting hidden behind a place). */
+  active: boolean;
   onOpen(place: MapLocation): void;
   /** You moved the map to another city. False: the panel stays where it is. */
   onCity(city: string): boolean;
@@ -129,6 +131,22 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       map.current = null;
     };
   }, [container]);
+
+  // back from a place: the map is as you left it, sized to the window as it is now; if you went on
+  // from there (to a place off this map), it opens on where you came back from
+  const { active } = options;
+  useEffect(() => {
+    const m = map.current;
+    if (!active || !m) return;
+    m.resize();
+    const from = MAP_LOCATIONS.find(l => l.id === latest.current.from);
+    if (!from) return;
+    const p = project(m, from, m.getCenter().lng), { clientWidth: W, clientHeight: H } = m.getContainer();
+    if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) {
+      m.jumpTo({ center: [from.lng, from.lat], zoom: Math.max(m.getZoom(), 15) });
+      m.easeTo({ center: [from.lng, from.lat], offset: latest.current.offset(), duration: 0 });
+    }
+  }, [active]);
 
   // you picked another city: fly there
   useEffect(() => {

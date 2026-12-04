@@ -107,6 +107,22 @@ test('coming back from a place shows the map where it is, and the address is the
   await expect(p.locator('.ex-city__btn')).toContainText('Palermo');
 });
 
+test('leaving a place goes back to the same map, pins and all, not a new empty one', async ({ browser }) => {
+  const p = await explore(browser);
+  await p.addInitScript(() => localStorage.setItem('tutorialSeen', '1'));
+  await p.evaluate(() => { (window as unknown as { __before: Map }).__before = window.__map; });
+  const before = { at: await middle(p), pins: await p.locator('.ex-pin.is-shown').count() };
+  await p.locator('.ex-card').first().click();
+  await expect(p.locator('.viewer-container.loaded')).toBeVisible({ timeout: 20_000 });
+  await expect(p.locator('.ex')).toBeHidden();
+  await p.locator('.view-close').click();
+  // at once: no waiting for tiles or pins to come in again
+  expect(await p.evaluate(() => window.__map === (window as unknown as { __before: Map }).__before)).toBe(true);
+  expect(await p.locator('.ex-pin.is-shown').count()).toBe(before.pins);
+  expect(await p.evaluate(() => window.__map.areTilesLoaded())).toBe(true);
+  expect(far(await middle(p), before.at)).toBeLessThan(1e-6);
+});
+
 test('on a phone: the sheet, search and the city list', async ({ browser }) => {
   const p = await explore(browser, '/', PHONE);
   // the place is in the middle of the map that's visible above the sheet

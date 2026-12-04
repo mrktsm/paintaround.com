@@ -34,17 +34,23 @@ class RealtimeClient {
     if (this.ws || typeof WebSocket === 'undefined') return;
     const ws = new WebSocket(this.url());
     this.ws = ws;
+    // a socket closed while still connecting (leaving and coming straight back) reports in late:
+    // it must not touch the new one (its close used to clear it, and a reconnect then opened a
+    // second connection: the same person twice in the room)
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.retry = 0;
       if (this.room) ws.send(JSON.stringify({ t: 'join', room: this.room, color: MY_COLOR, me: deviceId } satisfies ClientMessage));
     };
     ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
       let msg: ServerMessage;
       try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.t === 'welcome') this.me = msg.you;
       for (const l of this.listeners) l(msg);
     };
     ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.ws = null;
       this.me = null;
       if (!this.room) return;

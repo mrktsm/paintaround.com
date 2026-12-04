@@ -24,22 +24,26 @@ function firstCity(from: string | undefined): string {
   return livelyCity() || CITIES.find(c => c.startsWith('Rome')) || CITIES[0];
 }
 
-/** Places with drawings show them in their photos: ask which ones now, then every 30 s. */
-function useDrawnPreviews(): void {
+/** Places with drawings show them in their photos: ask which ones now (and on coming back), then every 30 s. */
+function useDrawnPreviews(active: boolean): void {
   const [, setRevision] = useState(0);
   useEffect(() => {
     const off = onDrawnPreviewsChange(() => {
       setRevision(r => r + 1);
       refreshPinPhotos();
     });
+    if (!active) return off;
     void refreshDrawnPreviews(true);
     const timer = setInterval(() => { if (!document.hidden) void refreshDrawnPreviews(); }, 30_000);
     return () => { off(); clearInterval(timer); };
-  }, []);
+  }, [active]);
 }
 
-/** The home page: a full-screen map with every place on it, and a panel to browse and search them. */
-export default function ExplorePage() {
+/**
+ * The home page: a full-screen map with every place on it, and a panel to browse and search them.
+ * `active`: false while it waits hidden behind a place.
+ */
+export default function ExplorePage({ active = true }: { active?: boolean }) {
   const navigate = useNavigate();
   const phone = useIsPhone();
   const root = useRef<HTMLDivElement>(null);
@@ -75,9 +79,14 @@ export default function ExplorePage() {
     placeControls();
   }, [placeControls]);
   useLayoutEffect(placeControls, [placeControls, phone]); // the sheet is there before the map is
-  const [visited] = useState(() => placesById(readVisited()));
+  const [visited, setVisited] = useState(() => placesById(readVisited()));
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) { // back from a place: you've just been to one
+    setWasActive(active);
+    if (active) setVisited(placesById(readVisited()));
+  }
   const search = useSearch();
-  useDrawnPreviews();
+  useDrawnPreviews(active);
 
   const open = useCallback(({ id }: { id: string }) => {
     prefetchPanorama(id);
@@ -112,6 +121,7 @@ export default function ExplorePage() {
   const { map, bearing } = useExploreMap(mapEl, {
     city,
     from,
+    active,
     onOpen: open,
     onCity: followCity,
     onUserMove: () => { arriving.current = false; },
@@ -124,10 +134,10 @@ export default function ExplorePage() {
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
   useEffect(() => {
-    if (!heroId || !panelOpen) return;
+    if (!heroId || !panelOpen || !active) return;
     const timer = setTimeout(() => prefetchPanorama(heroId), 600);
     return () => clearTimeout(timer);
-  }, [heroId, panelOpen]);
+  }, [heroId, panelOpen, active]);
 
   const shared = { city, visited, search, scroll, onCity: pickCity, onOpen: open };
   return (

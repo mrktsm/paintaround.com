@@ -20,6 +20,8 @@ interface Options {
   onUserMove?(): void;
   /** True while the city is the one picked for you on arrival (the map opens on its freshest drawing). */
   arriving?(): boolean;
+  /** True while something else drives the camera (diving into a place): coming back leaves it be. */
+  holdCamera?(): boolean;
   /** Where the middle of the visible map is (beside the panel, above the sheet), from the map's middle. */
   offset(): [number, number];
 }
@@ -140,7 +142,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     if (!active || !m) return;
     m.resize();
     const from = MAP_LOCATIONS.find(l => l.id === latest.current.from);
-    if (!from) return;
+    if (!from || latest.current.holdCamera?.()) return;
     const p = project(m, from, m.getCenter().lng), { clientWidth: W, clientHeight: H } = m.getContainer();
     if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) {
       m.jumpTo({ center: [from.lng, from.lat], zoom: Math.max(m.getZoom(), 15) });

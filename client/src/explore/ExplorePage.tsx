@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import type maplibregl from 'maplibre-gl';
 import { loadActivity } from '../pool/activity';
-import { MAP_LOCATIONS, placePath } from '../pool/catalog';
+import { MAP_LOCATIONS, PANORAMA_BY_ID, placePath } from '../pool/catalog';
 import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPreviews';
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
+import { canDive, loadDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -88,9 +90,26 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   const search = useSearch();
   useDrawnPreviews(active);
 
+  // experiment: opening a place dives into it from the map (and leaving rises back out)
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const dive = useRef<Dive | null>(null);
+  const [diving, setDiving] = useState(false);
   const open = useCallback(({ id }: { id: string }) => {
     prefetchPanorama(id);
-    navigate(placePath(id));
+    const m = mapRef.current, place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
+    if (!m || !place || !at || !canDive(id) || dive.current) { navigate(placePath(id)); return; }
+    setDiving(true);
+    void (async () => {
+      try {
+        const d = await loadDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, thumbnailView: place.thumbnailView });
+        dive.current = d;
+        await d.dive();
+      } catch (e) {
+        console.warn('dive', e);
+        dive.current?.remove(); dive.current = null; setDiving(false);
+      }
+      navigate(placePath(id));
+    })();
   }, [navigate]);
 
   // the panel's list fades out and the new one in right away; photos fill in as they load
@@ -125,11 +144,24 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     onOpen: open,
     onCity: followCity,
     onUserMove: () => { arriving.current = false; },
+    holdCamera: () => dive.current !== null,
     arriving: () => arriving.current,
     offset: () => phone
       ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
       : [(side.current?.getBoundingClientRect().right ?? 0) / 2, 0],
   });
+
+  useEffect(() => { mapRef.current = map.current; });
+  // back from a place you dived into: rise out of it, then the map is yours again
+  useLayoutEffect(() => {
+    const d = dive.current;
+    if (!active || !d) return;
+    void (from === d.id ? d.rise() : Promise.resolve()).then(() => {
+      d.remove();
+      dive.current = null;
+      setDiving(false);
+    });
+  }, [active, from]);
 
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
@@ -143,7 +175,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   return (
     <div
       ref={root}
-      className={`ex ${IS_SATELLITE ? 'ex--satellite' : ''} ${DARK_UI ? 'ex--dark' : ''} ${panelOpen ? '' : 'is-panel-closed'} ${phone ? `ex--phone ex--sheet-${detent}` : ''}`}
+      className={`ex ${IS_SATELLITE ? 'ex--satellite' : ''} ${DARK_UI ? 'ex--dark' : ''} ${panelOpen ? '' : 'is-panel-closed'} ${phone ? `ex--phone ex--sheet-${detent}` : ''} ${diving ? 'ex--diving' : ''}`}
     >
       {phone
         ? <PhonePanel {...shared} detent={detent} onDetent={setDetent} onVisibleHeight={onVisibleHeight} />

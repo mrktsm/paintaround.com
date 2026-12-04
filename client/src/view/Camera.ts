@@ -9,7 +9,7 @@ interface Gesture {
   last: Point;
   moves: Move[];
   touch: boolean;
-  /** Unknown until the viewer has said so: the view doesn't move before that. */
+  /** (only used before the photo is shown, when the spot under the finger can't be read yet) */
   fov: number | null;
   /** The distance between the two fingers of a pinch. */
   pinch: number | null;
@@ -23,15 +23,15 @@ interface Gesture {
   from: { at: Point; pinch: number };
 }
 
-/** px two fingers move (together, or apart) before it's decided whether they look around or zoom */
-const DECIDE_PX = 12;
-/** looking around, spreading the fingers this much (of the screen's short side) more still turns into zooming */
-const SWITCH_TO_ZOOM = 0.22;
+/**
+ * Deciding between looking around and zooming (tldraw's numbers): fingers spreading or closing by
+ * ZOOM_PX zoom (checked first), the middle moving PAN_PX looks around, and while looking around,
+ * spreading by SWITCH_PX from the start still turns it into zooming. Zooming stays zooming.
+ */
+const DECIDE = { ZOOM_PX: 24, PAN_PX: 16, SWITCH_PX: 64 };
 
 /** How much of its speed the view keeps per millisecond after letting go: fingers flick it far, like scrolling. */
 const GLIDE = { touch: 0.9972, mouse: 0.993 };
-/** Phones show a narrow part of the view, so following the fingers exactly turns slowly. */
-const TOUCH_GAIN = 1.3;
 const MAX_ZOOM = 3;
 
 const middle = ([a, b]: Point[]): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -53,12 +53,17 @@ export class Camera {
    */
   private wheelKind: 'trackpad' | 'wheel' | null = null;
   private lastWheel = 0;
+  /** the last field of view the viewer reported, so a gesture can start moving right away */
+  private knownFov: number | null = null;
   private readonly container: HTMLElement;
   private readonly viewer: () => Viewer | null;
+  /** the point of the panorama under a spot on the screen (null when it can't be told yet) */
+  private readonly toPanorama: (x: number, y: number) => [number, number] | null;
 
-  constructor(container: HTMLElement, viewer: () => Viewer | null) {
+  constructor(container: HTMLElement, viewer: () => Viewer | null, toPanorama: (x: number, y: number) => [number, number] | null = () => null) {
     this.container = container;
     this.viewer = viewer;
+    this.toPanorama = toPanorama;
   }
 
   get dragging(): boolean {
@@ -76,37 +81,37 @@ export class Camera {
     this.stop();
     const two = points.length > 1;
     const at = two ? middle(points) : points[0], pinch = two ? distance(points) : null;
-    const g: Gesture = { last: at, moves: [], touch, fov: null, pinch, mode: two ? null : 'pan', from: { at, pinch: pinch ?? 0 } };
+    const g: Gesture = { last: at, moves: [], touch, fov: this.knownFov, pinch, mode: two ? null : 'pan', from: { at, pinch: pinch ?? 0 } };
     this.gesture = g;
     void Promise.all([viewer.getFieldOfView(), viewer.getZoom()]).then(([fov, zoom]) => {
       this.zoom = zoom;
-      g.fov = fov;
+      this.knownFov = g.fov = fov;
     });
   }
 
   move(points: Point[]): void {
     const g = this.gesture, viewer = this.viewer();
-    if (!g || g.fov === null || !viewer) return;
+    if (!g || !viewer) return;
     if (g.pinch !== null && points.length < 2) return;
-    const at = g.pinch === null ? points[0] : middle(points), gain = g.touch ? TOUCH_GAIN : 1;
-    const dist = g.pinch === null ? 0 : distance(points), { width, height } = this.size();
+    const at = g.pinch === null ? points[0] : middle(points);
+    const dist = g.pinch === null ? 0 : distance(points);
     if (g.mode === null) {
       const travel = Math.hypot(at.x - g.from.at.x, at.y - g.from.at.y), spread = Math.abs(dist - g.from.pinch);
-      if (Math.max(travel, spread) < DECIDE_PX) return;
-      g.mode = spread > travel ? 'zoom' : 'pan';
-      g.from.pinch = dist;
-    } else if (g.mode === 'pan' && g.pinch !== null && Math.abs(dist - g.from.pinch) > SWITCH_TO_ZOOM * Math.min(width, height)) {
+      if (spread > DECIDE.ZOOM_PX) g.mode = 'zoom';
+      else if (travel > DECIDE.PAN_PX) g.mode = 'pan';
+      else return; // (it catches up once decided)
+    } else if (g.mode === 'pan' && g.pinch !== null && Math.abs(dist - g.from.pinch) > DECIDE.SWITCH_PX) {
       g.mode = 'zoom'; // clearly pinching after all
       g.pinch = dist;
     }
-    const { dx, dy } = this.turn((at.x - g.last.x) * gain, (at.y - g.last.y) * gain, g.fov);
-    rotateBy(viewer, -dx, -dy);
-    g.moves.push({ dx: -dx, dy: -dy, time: performance.now() });
+    const { dx, dy } = this.grab(g.last, at, g.fov ?? 90);
+    rotateBy(viewer, dx, dy);
+    g.moves.push({ dx, dy, time: performance.now() });
     if (g.moves.length > 20) g.moves.shift();
     g.last = at;
     if (g.pinch === null) return;
     // zoom is in powers of two: the photo between the fingers stays between them
-    if (g.mode === 'zoom') this.zoomTo(viewer, (this.zoom ?? 0) + Math.log2(dist / Math.max(1, g.pinch)));
+    if (g.mode === 'zoom' && this.zoom !== null) this.zoomTo(viewer, this.zoom + Math.log2(dist / Math.max(1, g.pinch)));
     g.pinch = dist;
   }
 
@@ -216,6 +221,21 @@ export class Camera {
     if (looksLike) this.wheelKind = 'trackpad'; // a wheel never sends these
     else this.wheelKind ??= 'wheel';
     return this.wheelKind === 'trackpad';
+  }
+
+  /**
+   * How far to turn so the photo under `from` ends up under `to`: the spot that was grabbed stays
+   * under the finger, also looking up or down and near the screen's edges. Both points are read with
+   * the same (last rendered) camera, so a turn that hasn't been drawn yet doesn't throw it off.
+   */
+  private grab(from: Point, to: Point, fov: number): { dx: number; dy: number } {
+    const a = this.toPanorama(from.x, from.y), b = a && this.toPanorama(to.x, to.y);
+    if (a && b) {
+      const du = a[0] - b[0];
+      return { dx: du - Math.round(du), dy: a[1] - b[1] }; // (the short way across the seam)
+    }
+    const { dx, dy } = this.turn(to.x - from.x, to.y - from.y, fov); // before the photo is shown
+    return { dx: -dx, dy: -dy };
   }
 
   /** Screen px -> how much of the panorama that is (it spans 360° × 180°), in the middle of the screen. */

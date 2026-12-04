@@ -44,8 +44,7 @@ function View({ panorama, at }: { panorama: Panorama; at: LookingAt | null }) {
     if (overlay.current) {
       pointer.endStroke();
       showOwnDrawing(panorama, overlay.current);
-      overlay.current.leaveRealtime();
-      void overlay.current.fadeOut();
+      overlay.current.leaveRealtime(); // (the drawings stay up until the map replaces the place)
     }
     navigate('/', { state: { from: panorama.id } }); // the map reopens where this place is
   };

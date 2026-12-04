@@ -748,6 +748,10 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
 /* dark pens on dark glass: a slightly stronger contact shadow keeps their edges readable */
 .app--dark .pen-tip { filter: drop-shadow(1px 0 0.6px rgba(0, 0, 0, 0.45)) drop-shadow(3px 0 6px rgba(0, 0, 0, 0.3)); }
 .app--dark .pen-btn.active .pen-tip { filter: drop-shadow(1px 0 0.8px rgba(0, 0, 0, 0.45)) drop-shadow(5px 0 9px rgba(0, 0, 0, 0.35)); }
+/* (without this the light hover shadow above wins on hover, more specific, and the shadow all but vanished) */
+@media (hover: hover) {
+  .app--dark .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.8px rgba(0, 0, 0, 0.45)) drop-shadow(4px 0 8px rgba(0, 0, 0, 0.33)); }
+}
 .app--dark .tool-btn { color: rgba(235, 235, 245, 0.8); }
 .app--dark .tool-btn.active { background: rgba(255, 255, 255, 0.15); color: #fff; }
 
@@ -819,6 +823,8 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   .app--dark .pen-tip { filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.35)) drop-shadow(0 -1px 5px rgba(0, 0, 0, 0.22)); }
   .pen-btn.active .pen-tip,
   .app--dark .pen-btn.active .pen-tip { filter: drop-shadow(0 0 0.8px rgba(0, 0, 0, 0.35)) drop-shadow(0 -2px 8px rgba(0, 0, 0, 0.28)); }
+  .pen-btn:not(.active):hover .pen-tip,
+  .app--dark .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(0 0 0.8px rgba(0, 0, 0, 0.35)) drop-shadow(0 -1.5px 6.5px rgba(0, 0, 0, 0.25)); }
   .color-option { box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.25), 0 3px 8px rgba(0, 0, 0, 0.2); }
   .color-option.selected { box-shadow: inset 0 0 0 2px #fff, 0 1px 1.5px rgba(0, 0, 0, 0.25), 0 3px 8px rgba(0, 0, 0, 0.2); }
   /* undo/redo float over the photo on their own: same 40px disc as the close (x) button */

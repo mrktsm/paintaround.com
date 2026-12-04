@@ -347,6 +347,8 @@ uniform vec4 u_toolRect;     // crop rect in decal px: x0, y0, w, h
 uniform vec2 u_regionSize;   // region size in panorama px
 uniform vec2 u_regionOrigin; // region origin (col j0 unwrapped, row i0)
 uniform vec2 u_panoSize;
+uniform sampler2D u_relief;  // R16F full panorama: brightness against its surroundings (grooves < 1)
+uniform vec2 u_reliefTool;   // how much the tool skips grooves, and pools in them (0, 0: neither)
 
 vec3 paintToLinear(vec3 rgb) {
     return mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
@@ -383,9 +385,12 @@ void main() {
     vec3 s = texture(u_surface, pp / u_panoSize).rgb; // bilinear, same as CPU sampleSurface
     vec3 rgb = c.rgb / c.a;
     // the light the paint reflects: never quite zero, even for black (see paintReflectance)
-    vec3 lin = (${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * s;
+    // paint sitting in the wall: as grooveOf / reliefCoverage in deep/paintSurface (the bake)
+    float groove = clamp((1.0 - texture(u_relief, pp / u_panoSize).r) * 4.0, 0.0, 1.0);
+    float cover = clamp(1.0 - u_reliefTool.x * pow(groove, 0.8) * (1.4 - 0.6 * c.a), 0.0, 1.0);
+    vec3 lin = (${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * s * (1.0 - u_reliefTool.y * groove);
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
-    float a = c.a * smoothstep(0.5, 1.0, wsum);
+    float a = c.a * smoothstep(0.5, 1.0, wsum) * cover;
     fragColor = vec4(rgb * a, a);
 }
 `;
@@ -429,6 +434,8 @@ export interface DeepStrokeDraw {
     texCoords: Float32Array;     // region-local [0,1]
     layer: DecalLayer;           // the tool's drawing (decal space); only its dirty part is uploaded
     surface: Float32Array;       // full panorama paint multiplier, interleaved RGB
+    /** paint sitting in the wall (deep/paintSurface): the surface's relief, and the tool's */
+    relief?: { map: Float32Array; dry: number; pool: number } | null;
     panoW: number;
     panoH: number;
 }
@@ -527,6 +534,8 @@ export class WebGLDrawingRenderer {
     private deepLocs: Record<string, WebGLUniformLocation | null> = {};
     private demTextures = new WeakMap<object, WebGLTexture>();
     private surfaceTextures = new WeakMap<Float32Array, WebGLTexture>();
+    private reliefTextures = new WeakMap<Float32Array, WebGLTexture>();
+    private flatRelief: WebGLTexture | null = null;
     private toolTextures = new Map<object, { tex: WebGLTexture; gen: number }>();
     private lastProjection: GPUProjectionUniforms | null = null;
 
@@ -773,7 +782,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefTool']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -1201,6 +1210,29 @@ export class WebGLDrawingRenderer {
             gl.bindTexture(gl.TEXTURE_2D, surf);
         }
 
+        // relief map: once per panorama (without one, a flat 1x1: no grooves)
+        gl.activeTexture(gl.TEXTURE3);
+        const rmap = d.relief?.map;
+        let rel = rmap ? this.reliefTextures.get(rmap) : this.flatRelief;
+        if (!rel) {
+            rel = gl.createTexture()!;
+            gl.bindTexture(gl.TEXTURE_2D, rel);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+            if (rmap) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, d.panoW, d.panoH, 0, gl.RED, gl.FLOAT, rmap);
+                this.reliefTextures.set(rmap, rel);
+            } else {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([1]));
+                this.flatRelief = rel;
+            }
+        } else {
+            gl.bindTexture(gl.TEXTURE_2D, rel);
+        }
+
         // tool drawing: one texture per stroke; only the part painted since the last frame is uploaded
         gl.activeTexture(gl.TEXTURE0);
         let tt = this.toolTextures.get(d.key);
@@ -1241,6 +1273,8 @@ export class WebGLDrawingRenderer {
         gl.uniform1i(L.u_tool, 0);
         gl.uniform1i(L.u_dem, 1);
         gl.uniform1i(L.u_surface, 2);
+        gl.uniform1i(L.u_relief, 3);
+        gl.uniform2f(L.u_reliefTool, d.relief?.dry ?? 0, d.relief?.pool ?? 0);
         gl.uniform4f(L.u_toolRect, layer.x0, layer.y0, layer.w, layer.h);
         gl.uniform2f(L.u_regionSize, d.regionW, d.regionH);
         gl.uniform2f(L.u_regionOrigin, d.regionOrigin[0], d.regionOrigin[1]);

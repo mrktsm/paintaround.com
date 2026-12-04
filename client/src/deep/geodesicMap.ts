@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { sampleSurface, paintReflectance } from './paintSurface';
+import { grooveOf, reliefCoverage, sampleRelief, sampleSurface, paintReflectance } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -572,6 +572,8 @@ export class GeodesicMap {
     src: ImageData, // the tool drawing for `rect` only (top-left = rect.x0, rect.y0)
     rect: { x0: number; y0: number; w: number; h: number },
     surface: Float32Array | null,
+    /** paint sitting in the wall (see paintSurface): the surface's relief, and the tool's */
+    relief: { map: Float32Array; dry: number; pool: number } | null = null,
     ss = 2,
   ): BakedPiece | null {
     // which region pixels map into the tool's drawn rectangle?
@@ -634,14 +636,22 @@ export class GeodesicMap {
         }
         if (ca < 0.5) continue;
         let R = cr / ca, G = cg / ca, B = cbb / ca;
+        let cover = 1;
         if (surface) {
           // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
-          sampleSurface(surface, (this.j0 + rx + 0.5) / W, (this.i0 + ry + 0.5) / H, shade);
-          R = srgb8(lin8(R) * shade[0]); G = srgb8(lin8(G) * shade[1]); B = srgb8(lin8(B) * shade[2]);
+          const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
+          sampleSurface(surface, u, v, shade);
+          let k = 1;
+          if (relief && (relief.dry || relief.pool)) {
+            const groove = grooveOf(sampleRelief(relief.map, u, v));
+            cover = reliefCoverage(groove, ca / 255, relief.dry);
+            k = 1 - relief.pool * groove;
+          }
+          R = srgb8(lin8(R) * shade[0] * k); G = srgb8(lin8(G) * shade[1] * k); B = srgb8(lin8(B) * shade[2] * k);
         }
         const edge = Math.min(1, (sw - 0.5) * 2);
         const q = (oy * ow + ox) * 4;
-        o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge;
+        o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge * cover;
       }
     }
     octx.putImageData(img, 0, 0);

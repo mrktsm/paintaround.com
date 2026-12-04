@@ -161,9 +161,10 @@ function ownMatrix(p: Pose, fov: number, aspect: number): M4 {
 const VS = `#version 300 es
 in vec3 a_pos; in vec2 a_uv; in float a_size; in float a_seen;
 uniform mat4 u_mvp; uniform vec3 u_eye; uniform float u_pxPerRad;
-out vec2 v_uv; out float v_far; out float v_sky; out float v_keep;
+out vec2 v_uv; out float v_far; out float v_sky; out float v_keep; out vec3 v_pos;
 uniform float u_offspot;
 void main() {
+  v_pos = a_pos;
   // away from the photo's spot, what it saw edge-on fades out
   v_keep = mix(1.0, smoothstep(0.12, 0.35, a_seen), u_offspot);
   gl_Position = u_mvp * vec4(a_pos, 1.0);
@@ -176,7 +177,8 @@ void main() {
 }`;
 const FS = `#version 300 es
 precision highp float;
-in vec2 v_uv; in float v_far; in float v_sky; in float v_keep;
+in vec2 v_uv; in float v_far; in float v_sky; in float v_keep; in vec3 v_pos;
+uniform float u_satMix;
 uniform sampler2D u_photo; uniform vec3 u_gain; uniform float u_match; uniform float u_opacity; uniform float u_skyOpacity; uniform float u_points; uniform vec2 u_fade;
 out vec4 color;
 void main() {
@@ -186,10 +188,14 @@ void main() {
   vec3 c = texture(u_photo, v_uv).rgb * u_gain;
   // hazier and less saturated while it's part of the satellite map, like the map is
   c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.3 * u_match);
+  // high up the square's floor is see-through: what shows is the live satellite map itself, so floor
+  // and map are one picture (a copy of it never quite matched); it turns into the photo coming down
+  if (v_sky < 0.5) a *= 1.0 - u_satMix * (1.0 - smoothstep(0.4, 2.5, v_pos.z));
+  if (a < 0.003) discard;
   color = vec4(clamp(c, 0.0, 1.0) * a, a);
 }`;
 
-const state: { opacity: number; skyOpacity: number; fade: number; curtains: number; offspot: number; match: number; own: Pose | null } = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, match: 1, own: null };
+const state: { opacity: number; skyOpacity: number; fade: number; curtains: number; offspot: number; match: number; satMix: number; alt: number; ends: number; own: Pose | null } = { ends: 1, opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, match: 1, satMix: 1, alt: 1e4, own: null };
 
 /** average colour of the photo's ground near the spot (looking down), and of the satellite under the place */
 let photoGround: number[] | null = null, satGround: number[] | null = null;
@@ -223,7 +229,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       const sh = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
       prog = g.createProgram()!;
       g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot', 'u_gain', 'u_match']) loc[n] = g.getUniformLocation(prog, n);
+      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot', 'u_gain', 'u_match', 'u_satMix']) loc[n] = g.getUniformLocation(prog, n);
       vao = g.createVertexArray()!; g.bindVertexArray(vao);
       const attr = (name: string, data: Float32Array, n: number) => {
         const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
@@ -246,8 +252,8 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       img.src = place.imageUrl;
     },
     render(gl, args) {
-      if (state.opacity < 0.01 && state.skyOpacity < 0.01) return;
       const g = gl as WebGL2RenderingContext;
+      if (state.opacity < 0.01 && state.skyOpacity < 0.01) return;
       const mvp = state.own ? ownMatrix(state.own, args.fov, g.drawingBufferWidth / g.drawingBufferHeight) : mul(args.defaultProjectionData.mainMatrix, model());
       const inv = invert(mvp), e = [0, 0, 0, 0];
       for (let r = 0; r < 4; r++) e[r] = inv[8 + r] * -1; // the eye: clip (0,0,-1,0) back in shell metres
@@ -262,6 +268,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       if (!satGround && state.opacity > 0.01) satGround = readMapColour(g, map);
       const k = state.match, gain = satGround && photoGround ? satGround.map((c, i) => Math.min(1.15, Math.max(0.87, Math.sqrt(c / Math.max(1, photoGround![i]))))) : [1, 1, 1];
       g.uniform1f(loc.u_match, k);
+      g.uniform1f(loc.u_satMix, state.satMix);
       g.uniform3f(loc.u_gain, mix(1, gain[0], k), mix(1, gain[1], k), mix(1, gain[2], k));
       g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.uniform1i(loc.u_photo, 0);
       g.enable(g.DEPTH_TEST); g.depthFunc(g.LESS); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT);
@@ -318,10 +325,14 @@ function place3(p: Pose): void {
   // (evenly in height as a ratio, like the fall) and only finishing as you land
   const t = Math.min(1, Math.max(0, Math.log(p.alt / EYE) / Math.log(150 / EYE)));
   state.match = Math.sqrt(t * t * t * (t * (t * 6 - 15) + 10)); // smootherstep, held up longer
+  state.alt = p.alt;
+  // the ground: the satellite picture high up, the photo by street level, evenly in height as a ratio
+  const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
+  state.satMix = g * g * (3 - 2 * g);
   // only from well above: up close it punched see-through spots into the fountain
   state.offspot = smoothstep(12, 30, Math.hypot(distanceTo(p), p.alt - EYE));
   // the shell comes in as the camera comes down; the sky only near the ground (from above it'd be a dome)
-  state.opacity = 1 - smoothstep(120, 260, p.alt);
+  state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
   state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
   info();
 }
@@ -355,7 +366,9 @@ let landed = false;
  */
 interface Path { at(s: number): Pose }
 function swoopFrom(start: Pose): Path {
-  const fb = finalBearing();
+  // lands facing whichever way the map faces (no turning on the way down); ?face=start for the
+  // place's starting view instead
+  const fb = params.get('face') === 'start' ? finalBearing() : start.bearing;
   const d0 = distanceTo(start);
   // the camera's direction as seen from the place, unwrapped so it turns the short way
   const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * Math.cos(CENTER[1] * Math.PI / 180), start.lat - CENTER[1]) * 180 / Math.PI : fb + 180 + SWING;
@@ -391,7 +404,9 @@ function run(path: Path, from: number, to: number, ms: number, done?: () => void
   const t0 = performance.now();
   const step = (now: number) => {
     const t = Math.min(1, (now - t0) / ms);
-    place3(path.at(mix(from, to, ease(t))));
+    const at = mix(from, to, ease(t));
+    state.ends = smoothstep(0, 0.25, at); // the 3D comes and goes with the move, never switched off in one frame
+    place3(path.at(at));
     if (t < 1) anim = requestAnimationFrame(step); else done?.();
   };
   anim = requestAnimationFrame(step);
@@ -405,11 +420,14 @@ function dive(): void {
 }
 function back(): void {
   landed = false;
-  // the same way back up (from wherever you're looking), ending where the dive started
-  const p = path ?? swoopFrom({ ...ground(), alt: 1200, pitch: 0 });
-  const land = p.at(1), here0 = look ?? land, here = { ...here0, bearing: unwrap(here0.bearing, land.bearing) };
-  const fromLook: Path = { at: (s) => (s < 0.97 ? p.at(s) : { ...land, bearing: mix(land.bearing, here.bearing, (s - 0.97) / 0.03), pitch: mix(land.pitch, here.pitch, (s - 0.97) / 0.03) }) };
-  run(fromLook, 1, 0, DIVE_MS * 0.85, () => { state.opacity = 0; state.skyOpacity = 0; });
+  // straight up from wherever you're looking: the same heading all the way (no turning back to how
+  // you landed), tilting down to the map as it rises, to the height the dive started from
+  const here = look ?? path?.at(1) ?? ground();
+  const top = path?.at(0) ?? { ...ground(), alt: 1200, pitch: 0 };
+  const up = swoopFrom({ lng: top.lng, lat: top.lat, alt: top.alt, bearing: here.bearing, pitch: 0 });
+  // where you were looking (it can be up or down after dragging) eases into the path's own tilt
+  const fromHere: Path = { at: (s) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
+  run(fromHere, 1, 0, DIVE_MS * 0.85);
 }
 
 // landed: drag to look around from where the photo was taken

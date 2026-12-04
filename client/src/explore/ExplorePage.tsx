@@ -7,7 +7,7 @@ import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPrevie
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { canDive, startDive, type Dive } from './dive';
+import { canDive, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -151,17 +151,28 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
 
   useEffect(() => { mapRef.current = map.current; });
   // back from a place you dived into: rise out of it, then the map is yours again
-  useLayoutEffect(() => {
+  const rising = useRef(false);
+  const rise = useCallback((id: string | undefined) => {
     const d = dive.current;
-    if (!active || !d) return;
-    // they come back once it's the map again
-    void (from === d.id ? d.rise(() => onStreet(false)) : Promise.resolve()).then(() => {
+    if (!d || rising.current) return;
+    rising.current = true;
+    // the map's things come back once it's the map again
+    void (id === d.id ? d.rise(() => onStreet(false)) : Promise.resolve()).then(() => {
       d.remove();
       dive.current = null;
+      rising.current = false;
       root.current?.classList.remove('ex--diving');
       onStreet(false);
     });
-  }, [active, from, onStreet]);
+  }, [onStreet]);
+  // the place asks as you leave it: rising starts at once, under its controls
+  useEffect(() => onLeavePlace(rise), [rise]);
+  // back on the map (else left some other way, the browser's back: rising from as it landed)
+  useLayoutEffect(() => {
+    if (!active) return;
+    placeArrived(); // (the map is the page now)
+    rise(from);
+  }, [active, from, rise]);
 
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;

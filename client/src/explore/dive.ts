@@ -51,7 +51,15 @@ export function takeHandover(id: string | undefined): { at: LookingAt; landed: P
   return h;
 }
 /** leaving a place: where you were looking, so rising out starts there */
-export function leavingPlace(id: string, at: LookingAt): void { backFrom = { id, at }; }
+/** leaving a place you dived into: the map comes back under it (drawn at where you're looking) and
+ * starts rising at once, while the place's controls are still on show (they go a moment later) */
+export function leavePlace(id: string, at: LookingAt | null): void {
+  if (at) backFrom = { id, at };
+  setMapKept(true);
+  riseListeners.forEach(l => l(id));
+}
+const riseListeners = new Set<(id: string) => void>();
+export function onLeavePlace(listener: (id: string) => void): () => void { riseListeners.add(listener); return () => riseListeners.delete(listener); }
 function takeBackFrom(id: string): LookingAt | null {
   const b = backFrom?.id === id ? backFrom.at : null;
   backFrom = null;

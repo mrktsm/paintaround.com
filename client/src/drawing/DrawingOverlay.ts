@@ -315,25 +315,10 @@ export class DrawingOverlay {
     return this.renderer.preview(view, ss);
   }
 
-  /** Show the drawings; at once, or fading in. */
-  show(fade: boolean): void {
-    for (const c of this.layers) {
-      c.style.transition = fade ? "opacity 0.4s ease-in-out" : "none";
-      c.style.opacity = "1";
-    }
+  /** Show the drawings (all at once: fading them in or out broke the feeling of being there). */
+  show(): void {
+    for (const c of this.layers) c.style.opacity = "1";
     this.scene.redraw();
-  }
-
-  /** Resolves once it's gone. */
-  fadeOut(): Promise<void> {
-    for (const c of this.layers) {
-      c.style.transition = "opacity 0.4s ease-out";
-      c.style.opacity = "0";
-    }
-    return new Promise((resolve) => {
-      this.canvas.addEventListener("transitionend", () => resolve(), { once: true });
-      setTimeout(resolve, 500); // in case it never comes
-    });
   }
 
   dispose(): void {

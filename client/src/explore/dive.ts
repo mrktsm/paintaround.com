@@ -171,13 +171,18 @@ function mul(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
 }
 const VS = `#version 300 es
 in vec3 a_pos; in vec2 a_uv; in float a_seen;
-uniform mat4 u_mvp; uniform float u_offspot;
+uniform mat4 u_mvp; uniform float u_offspot; uniform float u_round;
 out vec2 v_uv; out float v_far; out float v_sky; out float v_keep; out vec3 v_pos;
 void main() {
   v_pos = a_pos;
   // away from the photo's spot, what it saw edge-on fades out
   v_keep = mix(1.0, smoothstep(0.12, 0.35, a_seen), u_offspot);
-  gl_Position = u_mvp * vec4(a_pos, 1.0);
+  // at the photo's spot it's drawn as a plain sphere around it, as the viewer draws the photo: from
+  // there the depth can't be seen anyway, and a triangle across a depth jump (a lamp post close by
+  // against the square behind) bends the photo inside it, a jump at the handover
+  vec3 eye = vec3(0.0, 0.0, ${EYE}), ray = a_pos - eye;
+  vec3 p = length(a_pos) > ${SKY_M * 0.9}.0 ? a_pos : eye + mix(ray, normalize(ray) * 30.0, u_round);
+  gl_Position = u_mvp * vec4(p, 1.0);
   v_uv = a_uv;
   v_sky = length(a_pos) > ${SKY_M * 0.9}.0 ? 1.0 : 0.0;
   // the sky at the very back: never cut off by the map's far plane (short, that close to the ground)
@@ -270,7 +275,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     readyAt = performance.now();
   }, (e) => { console.warn('dive', e); failed = true; });
 
-  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null };
+  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null };
 
   const mercator = MercatorCoordinate.fromLngLat(CENTER, 0), metre = mercator.meterInMercatorCoordinateUnits();
   const h = heading * Math.PI / 180, ch = Math.cos(h), sh = Math.sin(h);
@@ -315,7 +320,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const compile = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
       prog = g.createProgram()!;
       g.attachShader(prog, compile(g.VERTEX_SHADER, VS)); g.attachShader(prog, compile(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-      for (const n of ['u_mvp', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_fade', 'u_offspot', 'u_gain', 'u_match', 'u_satMix']) loc[n] = g.getUniformLocation(prog, n);
+      for (const n of ['u_mvp', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_fade', 'u_offspot', 'u_round', 'u_gain', 'u_match', 'u_satMix']) loc[n] = g.getUniformLocation(prog, n);
       vao = g.createVertexArray()!; g.bindVertexArray(vao);
       const attr = (name: string, data: Float32Array, n: number) => {
         const b = g.createBuffer()!; bufs.push(b); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
@@ -355,7 +360,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       g.uniformMatrix4fv(loc.u_mvp, false, new Float32Array(mvp));
       g.uniform1f(loc.u_opacity, opacity); g.uniform1f(loc.u_skyOpacity, skyOpacity);
       g.uniform2f(loc.u_fade, state.fade, state.fade * 2);
-      g.uniform1f(loc.u_offspot, state.offspot);
+      g.uniform1f(loc.u_offspot, state.offspot); g.uniform1f(loc.u_round, state.round);
       // the satellite under the place, measured once from what the map just drew there
       if (!satGround && opacity > 0.01) satGround = readMapColour(g);
       const k = state.match, gain = satGround ? satGround.map((c, i) => Math.min(1.15, Math.max(0.87, Math.sqrt(c / Math.max(1, photoGround[i]))))) : [1, 1, 1];
@@ -427,6 +432,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
     state.satMix = g * g * (3 - 2 * g);
     state.offspot = smoothstep(12, 30, away);
+    state.round = 1 - smoothstep(0.2, 4, away); // (the last few metres: it barely moves by then)
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
     showOverlays(p.alt > 400);

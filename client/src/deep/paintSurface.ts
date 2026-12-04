@@ -107,63 +107,114 @@ const reliefFlag = typeof location === 'undefined' ? null : new URLSearchParams(
 if (reliefFlag !== null) { try { if (reliefFlag === '0') localStorage.removeItem(RELIEF_KEY); else localStorage.setItem(RELIEF_KEY, '1'); } catch { /* private mode */ } }
 export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KEY) === '1'; } catch { return false; } })();
 
-/** How much each tool skips the grooves (0: fills them), and how much it pools in them (darker). */
-export const TOOL_RELIEF: Record<string, { dry: number; pool: number }> = {
-  crayon: { dry: 0.95, pool: 0 },
-  pencil: { dry: 0.75, pool: 0 },
-  marker: { dry: 0.35, pool: 0 },
-  fountainPen: { dry: 0.3, pool: 0 },
-  watercolor: { dry: 0.1, pool: 0.35 },
+/** How each tool meets the surface: `dry` skips grooves and cracks, `pool` collects (darker) in them,
+ * `tooth` is a dry medium that, lifting off at a stroke's edge, only catches the raised grain. */
+export interface ToolRelief { dry: number; pool: number; tooth: number }
+const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0 };
+export const TOOL_RELIEF: Record<string, ToolRelief> = {
+  crayon: { dry: 0.95, pool: 0, tooth: 0.6 },
+  pencil: { dry: 0.75, pool: 0, tooth: 0.45 },
+  marker: { dry: 0.35, pool: 0, tooth: 0 },
+  fountainPen: { dry: 0.3, pool: 0, tooth: 0 },
+  watercolor: { dry: 0.1, pool: 0.35, tooth: 0 },
 };
-export function toolRelief(tool: string | undefined): { dry: number; pool: number } {
-  return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? { dry: 0, pool: 0 } : { dry: 0, pool: 0 };
+export function toolRelief(tool: string | undefined): ToolRelief {
+  return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
 }
 
-/** Each point's brightness against the average around it (below 1: a groove, a crack, a joint). */
-const reliefs = new WeakMap<Float32Array, Float32Array>();
-const RELIEF_R = 4;
-export function reliefOf(surface: Float32Array): Float32Array {
-  let rel = reliefs.get(surface);
-  if (rel) return rel;
-  const W = SURFACE_W, H = SURFACE_H, L = new Float32Array(W * H);
-  for (let p = 0; p < W * H; p++) L[p] = (surface[p * 3] + surface[p * 3 + 1] + surface[p * 3 + 2]) / 3;
-  // box blur: rows (wrapping), then columns (clamped)
-  const tmp = new Float32Array(W * H), n = 2 * RELIEF_R + 1;
-  for (let y = 0; y < H; y++) {
-    let acc = 0;
-    for (let k = -RELIEF_R; k <= RELIEF_R; k++) acc += L[y * W + ((k + W) % W)];
-    for (let x = 0; x < W; x++) {
-      tmp[y * W + x] = acc / n;
-      acc += L[y * W + ((x + RELIEF_R + 1) % W)] - L[y * W + ((x - RELIEF_R + W) % W)];
+/**
+ * The surface's relief, at the photo's own resolution: per pixel two bytes, groove (0..255: how deep a
+ * thin dark line it sits in, darker than the stone on both sides: a black top-hat, which ignores the
+ * edge of a shadow) and grain (128 +/- 127: brighter or darker than right around it).
+ */
+export interface Relief { w: number; h: number; data: Uint8Array }
+const reliefs = new WeakMap<Float32Array, Relief>();
+const reliefJobs = new Map<string, Promise<Relief | null>>();
+/** The relief for this place's surface map, once worked out (strokes before then go without). */
+export const reliefFor = (surface: Float32Array): Relief | null => reliefs.get(surface) ?? null;
+/** Work out a place's relief from its photo (once; ~half a second, the first time you paint there). */
+export function loadRelief(imageId: string, photoUrl: string, surface: Float32Array): void {
+  if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return;
+  const job = computeRelief(photoUrl).then(r => { if (r) reliefs.set(surface, r); return r; }, () => null);
+  reliefJobs.set(imageId, job);
+}
+
+const GROOVE_SCALE = 0.6, GRAIN_SCALE = 0.15, R = 3;
+async function computeRelief(url: string): Promise<Relief | null> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const w = img.naturalWidth, h = img.naturalHeight, n = w * h;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(img, 0, 0);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  const lut = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const L = new Float32Array(n);
+  for (let p = 0; p < n; p++) L[p] = Math.log(Math.max(1e-3, 0.2126 * lut[px[p * 4]] + 0.7152 * lut[px[p * 4 + 1]] + 0.0722 * lut[px[p * 4 + 2]]));
+  // closing (max then min over a 7x7 square, separable; wraps around in x)
+  const pass = (src: Float32Array, horizontal: boolean, max: boolean): Float32Array => {
+    const out = new Float32Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let m = src[y * w + x];
+      for (let k = -R; k <= R; k++) {
+        const v = horizontal ? src[y * w + ((x + k + w) % w)] : src[Math.min(h - 1, Math.max(0, y + k)) * w + x];
+        if (max ? v > m : v < m) m = v;
+      }
+      out[y * w + x] = m;
     }
+    return out;
+  };
+  const closed = pass(pass(pass(pass(L, true, true), false, true), true, false), false, false);
+  // a small blur (three 3x3 box passes, about a 1.4 px gaussian) for the grain
+  const box = (src: Float32Array): Float32Array => {
+    const t = new Float32Array(n), out = new Float32Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) t[y * w + x] = (src[y * w + ((x - 1 + w) % w)] + src[y * w + x] + src[y * w + ((x + 1) % w)]) / 3;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = (t[Math.max(0, y - 1) * w + x] + t[y * w + x] + t[Math.min(h - 1, y + 1) * w + x]) / 3;
+    return out;
+  };
+  const blur = box(box(box(L)));
+  const data = new Uint8Array(n * 2);
+  for (let p = 0; p < n; p++) {
+    data[p * 2] = Math.round(Math.min(1, Math.max(0, (closed[p] - L[p]) / GROOVE_SCALE)) * 255);
+    data[p * 2 + 1] = Math.round(128 + Math.min(1, Math.max(-1, (L[p] - blur[p]) / GRAIN_SCALE)) * 127);
   }
-  rel = new Float32Array(W * H);
-  for (let x = 0; x < W; x++) {
-    let acc = 0;
-    for (let k = -RELIEF_R; k <= RELIEF_R; k++) acc += tmp[Math.min(H - 1, Math.max(0, k)) * W + x];
-    for (let y = 0; y < H; y++) {
-      rel[y * W + x] = Math.min(2, L[y * W + x] / Math.max(1e-4, acc / n));
-      acc += tmp[Math.min(H - 1, y + RELIEF_R + 1) * W + x] - tmp[Math.max(0, y - RELIEF_R) * W + x];
-    }
-  }
-  reliefs.set(surface, rel);
-  return rel;
+  return { w, h, data };
 }
 
-/** Bilinear sample of the relief map (as sampleSurface; the GPU's LINEAR filtering). */
-export function sampleRelief(rel: Float32Array, u: number, v: number): number {
-  const x = u * SURFACE_W - 0.5;
-  const y = Math.min(SURFACE_H - 1, Math.max(0, v * SURFACE_H - 0.5));
-  const xf = Math.floor(x), yf = Math.floor(y);
-  const fx = x - xf, fy = y - yf;
-  const x0 = ((xf % SURFACE_W) + SURFACE_W) % SURFACE_W, x1 = (x0 + 1) % SURFACE_W;
-  const y0 = yf, y1 = Math.min(SURFACE_H - 1, yf + 1);
-  return rel[y0 * SURFACE_W + x0] * (1 - fx) * (1 - fy) + rel[y0 * SURFACE_W + x1] * fx * (1 - fy)
-    + rel[y1 * SURFACE_W + x0] * (1 - fx) * fy + rel[y1 * SURFACE_W + x1] * fx * fy;
+/** Bilinear sample of the relief (the GPU's LINEAR filtering): groove 0..1, grain -1..1. */
+export function sampleRelief(r: Relief, u: number, v: number, out: Float32Array): Float32Array {
+  const x = u * r.w - 0.5, y = Math.min(r.h - 1, Math.max(0, v * r.h - 0.5));
+  const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
+  const x0 = ((xf % r.w) + r.w) % r.w, x1 = (x0 + 1) % r.w, y1 = Math.min(r.h - 1, yf + 1);
+  const a = (yf * r.w + x0) * 2, b = (yf * r.w + x1) * 2, c = (y1 * r.w + x0) * 2, d = (y1 * r.w + x1) * 2;
+  const w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy), w10 = (1 - fx) * fy, w11 = fx * fy;
+  out[0] = (r.data[a] * w00 + r.data[b] * w01 + r.data[c] * w10 + r.data[d] * w11) / 255;
+  out[1] = ((r.data[a + 1] * w00 + r.data[b + 1] * w01 + r.data[c + 1] * w10 + r.data[d + 1] * w11) / 255 * 255 - 128) / 127;
+  return out;
 }
 
-/** How deep a groove this is, 0 (flat or raised) to 1. The GPU does the same (see the deep shader). */
-export const grooveOf = (relief: number): number => Math.min(1, Math.max(0, (1 - relief) * 4));
-/** How much of the paint stays here: thin paint (the stroke's soft edge) skips grooves more. */
-export const reliefCoverage = (groove: number, alpha: number, dry: number): number =>
-  Math.min(1, Math.max(0, 1 - dry * groove ** 0.8 * (1.4 - 0.6 * alpha)));
+/** A fixed grain per photo pixel, -1..1-ish (the same integer hash as the deep shader's). */
+export function pixelNoise(x: number, y: number): number {
+  let hsh = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) >>> 0;
+  hsh = Math.imul(hsh ^ (hsh >>> 13), 1274126177) >>> 0;
+  hsh = (hsh ^ (hsh >>> 16)) >>> 0;
+  return ((hsh & 65535) / 65535 - 0.5) * 3.46;
+}
+/** How strong the camera's grain is on paint (relative), so it looks taken by the same camera. */
+export const PAINT_GRAIN = 0.02;
+
+/**
+ * Paint meeting the surface (the GPU does the same, see the deep shader): how much of it stays
+ * (coverage) and how much darker it is (pooling), from the groove, the grain, the tool's own alpha
+ * there (its pressure: solid in a stroke's middle, lifting at its edge), and the tool.
+ */
+export function paintMeetsSurface(groove: number, grain: number, alpha: number, t: ToolRelief): { cover: number; k: number } {
+  let cover = Math.min(1, Math.max(0, 1 - t.dry * groove ** 0.8 * (1.4 - 0.6 * alpha)));
+  if (t.tooth) {
+    const height = 0.5 + 0.35 * grain, thresh = (1 - Math.min(1, alpha * 1.4)) ** 1.5 * t.tooth;
+    cover *= Math.min(1, Math.max(0, (height - thresh + 0.08) / 0.16));
+  }
+  return { cover, k: 1 - t.pool * groove };
+}

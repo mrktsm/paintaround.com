@@ -177,16 +177,41 @@ void main() {
 const FS = `#version 300 es
 precision highp float;
 in vec2 v_uv; in float v_far; in float v_sky; in float v_keep;
-uniform sampler2D u_photo; uniform float u_opacity; uniform float u_skyOpacity; uniform float u_points; uniform vec2 u_fade;
+uniform sampler2D u_photo; uniform vec3 u_gain; uniform float u_match; uniform float u_opacity; uniform float u_skyOpacity; uniform float u_points; uniform vec2 u_fade;
 out vec4 color;
 void main() {
   if (u_points > 0.5) { vec2 q = gl_PointCoord * 2.0 - 1.0; if (dot(q, q) > 1.0) discard; }
   float a = v_sky > 0.5 ? u_skyOpacity : u_opacity * v_keep * (1.0 - smoothstep(u_fade.x, u_fade.y, v_far));
   if (a < 0.01) discard;
-  color = vec4(texture(u_photo, v_uv).rgb * a, a);
+  vec3 c = texture(u_photo, v_uv).rgb * u_gain;
+  // hazier and less saturated while it's part of the satellite map, like the map is
+  c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.3 * u_match);
+  color = vec4(clamp(c, 0.0, 1.0) * a, a);
 }`;
 
-const state: { opacity: number; skyOpacity: number; fade: number; curtains: number; offspot: number; own: Pose | null } = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, own: null };
+const state: { opacity: number; skyOpacity: number; fade: number; curtains: number; offspot: number; match: number; own: Pose | null } = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, match: 1, own: null };
+
+/** average colour of the photo's ground near the spot (looking down), and of the satellite under the place */
+let photoGround: number[] | null = null, satGround: number[] | null = null;
+function groundColour(img: HTMLImageElement): number[] {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d')!; g.drawImage(img, 0, 0, 256, 128);
+  const d = g.getImageData(0, 64, 256, 64).data; // everything below the horizon
+  const sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+  return sum.map(v => v / (d.length / 4));
+}
+function readMapColour(g: WebGL2RenderingContext, m: maplibregl.Map): number[] | null {
+  // the neighbourhood around the place (not just the spot: the crossroads itself is in shadow)
+  const p = m.project(CENTER), dpr = g.drawingBufferWidth / m.getCanvas().clientWidth, R = Math.round(Math.min(g.drawingBufferWidth, g.drawingBufferHeight) * 0.3);
+  const x = Math.round(p.x * dpr) - R, y = Math.round(g.drawingBufferHeight - p.y * dpr) - R;
+  if (x < 0 || y < 0 || x + 2 * R > g.drawingBufferWidth || y + 2 * R > g.drawingBufferHeight) return null;
+  const px = new Uint8Array(4 * R * R * 4);
+  g.readPixels(x, y, 2 * R, 2 * R, g.RGBA, g.UNSIGNED_BYTE, px);
+  const sum = [0, 0, 0];
+  for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
+  return sum.map(v => v / (px.length / 4));
+}
 
 function shellLayer(shell: Shell): CustomLayerInterface {
   let prog: WebGLProgram, vao: WebGLVertexArrayObject, tex: WebGLTexture;
@@ -198,7 +223,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       const sh = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
       prog = g.createProgram()!;
       g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot']) loc[n] = g.getUniformLocation(prog, n);
+      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade', 'u_offspot', 'u_gain', 'u_match']) loc[n] = g.getUniformLocation(prog, n);
       vao = g.createVertexArray()!; g.bindVertexArray(vao);
       const attr = (name: string, data: Float32Array, n: number) => {
         const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
@@ -210,6 +235,7 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       tex = g.createTexture()!;
       const img = new Image();
       img.onload = () => {
+        photoGround = groundColour(img);
         g.bindTexture(g.TEXTURE_2D, tex);
         g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img);
         g.generateMipmap(g.TEXTURE_2D);
@@ -232,6 +258,11 @@ function shellLayer(shell: Shell): CustomLayerInterface {
       g.uniform1f(loc.u_opacity, state.opacity); g.uniform1f(loc.u_skyOpacity, state.skyOpacity); g.uniform1f(loc.u_points, POINTS ? 1 : 0);
       g.uniform2f(loc.u_fade, state.fade, state.fade * 2);
       g.uniform1f(loc.u_offspot, state.offspot);
+      // the satellite under the place, measured once from what the map just drew there
+      if (!satGround && state.opacity > 0.01) satGround = readMapColour(g, map);
+      const k = state.match, gain = satGround && photoGround ? satGround.map((c, i) => Math.min(1.15, Math.max(0.87, Math.sqrt(c / Math.max(1, photoGround![i]))))) : [1, 1, 1];
+      g.uniform1f(loc.u_match, k);
+      g.uniform3f(loc.u_gain, mix(1, gain[0], k), mix(1, gain[1], k), mix(1, gain[2], k));
       g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.uniform1i(loc.u_photo, 0);
       g.enable(g.DEPTH_TEST); g.depthFunc(g.LESS); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT);
       g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
@@ -277,9 +308,12 @@ function place3(p: Pose): void {
   map.jumpTo(camera({ ...p, pitch: Math.min(p.pitch, MAP_PITCH) }));
   // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
   state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
-  state.curtains = 1 - smoothstep(2.2, 4, p.alt);
+  state.curtains = 1 - smoothstep(6, 9, p.alt); // fill what the photo couldn't see (behind the fountain) on the way down
   fadeBuildings(p.alt);
-  state.offspot = smoothstep(2.5, 8, Math.hypot(distanceTo(p), p.alt - EYE));
+  // matched to the satellite's colours while it's part of the map; the photo's own by street level
+  state.match = smoothstep(12, 90, p.alt);
+  // only from well above: up close it punched see-through spots into the fountain
+  state.offspot = smoothstep(12, 30, Math.hypot(distanceTo(p), p.alt - EYE));
   // the shell comes in as the camera comes down; the sky only near the ground (from above it'd be a dome)
   state.opacity = 1 - smoothstep(120, 260, p.alt);
   state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
@@ -394,11 +428,11 @@ addEventListener('keydown', e => {
 });
 document.getElementById('dive')!.onclick = dive;
 document.getElementById('out')!.onclick = back;
-(window as unknown as { __dive: unknown }).__dive = { dive, back, place3, above, ground, state, clearance, swoop: () => swoopFrom(currentPose()), setHeading: (h: number) => { heading = h; map.triggerRepaint(); } };
+(window as unknown as { __dive: unknown }).__dive = { dive, back, place3, above, ground, state, clearance, colours: () => ({ photoGround, satGround }), swoop: () => swoopFrom(currentPose()), setHeading: (h: number) => { heading = h; map.triggerRepaint(); } };
 
 /** the city's buildings in 3D for the flight (OpenStreetMap heights), gone by the time the photo takes over */
 function addBuildings(): void {
-  if (params.get('buildings') === 'off') return;
+  if (params.get('buildings') !== 'on') return;
   map.addSource('ofm', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
   map.addLayer({
     id: 'buildings', type: 'fill-extrusion', source: 'ofm', 'source-layer': 'building', minzoom: 14,

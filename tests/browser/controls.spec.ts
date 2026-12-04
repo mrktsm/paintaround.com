@@ -117,6 +117,35 @@ test('on a phone: two fingers turn a little faster than they move, and stop when
   await expect(p.locator('[aria-label="Undo"]')).toBeDisabled();
 });
 
+test('on a phone: two fingers either look around or zoom, decided once and kept', async ({ browser }) => {
+  const p = await visit(browser, { alone: true, ...PHONE });
+  const c = await p.context().newCDPSession(p);
+  const send = (type: string, at: Finger[]) => c.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) } as never);
+  /** two fingers, each moving from its start by its own step per frame */
+  const gesture = async (from: [Finger, Finger], step: (k: number) => [Finger, Finger], steps = 15) => {
+    await send('touchStart', [from[0]]);
+    await send('touchStart', from);
+    for (let k = 1; k <= steps; k++) { await send('touchMove', step(k)); await p.waitForTimeout(16); }
+    await p.waitForTimeout(150);
+    await send('touchEnd', []);
+    await p.waitForTimeout(300);
+  };
+  const a = await looking(p);
+  // looking around while the fingers drift apart (40 px over a 150 px swipe): no zoom
+  await gesture([[300, 360], [300, 450]], k => [[300 - 10 * k, 360 - 1.3 * k], [300 - 10 * k, 450 + 1.3 * k]]);
+  const b = await looking(p);
+  expect(turned(a, b)).toBeGreaterThan(15);
+  expect(Math.abs(b.zoom - a.zoom)).toBeLessThan(0.01);
+  // spreading the fingers to twice as far apart zooms in twice as far (one step), without turning much
+  await gesture([[196, 350], [196, 450]], k => [[196, 350 - (50 * k) / 15], [196, 450 + (50 * k) / 15]]);
+  const z = await looking(p);
+  expect(Math.abs(z.zoom - b.zoom - 1)).toBeLessThan(0.08);
+  expect(turned(b, z)).toBeLessThan(1);
+  // a pinch with one finger still is a pinch too: back out
+  await gesture([[150, 300], [250, 500]], k => [[150, 300], [250 - (50 * k) / 15, 500 - (100 * k) / 15]]);
+  expect((await looking(p)).zoom).toBeLessThan(z.zoom - 0.6);
+});
+
 test('on a phone: a flick glides far, and a touch stops it', async ({ browser }) => {
   const p = await visit(browser, { alone: true, ...PHONE });
   const f = await fingers(p);

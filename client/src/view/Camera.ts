@@ -13,7 +13,20 @@ interface Gesture {
   fov: number | null;
   /** The distance between the two fingers of a pinch. */
   pinch: number | null;
+  /**
+   * Two fingers either look around or zoom, decided once they've moved a little (like Freeform):
+   * looking around, fingers drifting apart never zoom; zooming follows the fingers exactly.
+   * Null until decided (nothing moves meanwhile; it catches up once decided).
+   */
+  mode: 'pan' | 'zoom' | null;
+  /** where the two fingers started (the middle, and how far apart), or the spread when it locked to pan */
+  from: { at: Point; pinch: number };
 }
+
+/** px two fingers move (together, or apart) before it's decided whether they look around or zoom */
+const DECIDE_PX = 12;
+/** looking around, spreading the fingers this much (of the screen's short side) more still turns into zooming */
+const SWITCH_TO_ZOOM = 0.22;
 
 /** How much of its speed the view keeps per millisecond after letting go: fingers flick it far, like scrolling. */
 const GLIDE = { touch: 0.9972, mouse: 0.993 };
@@ -62,7 +75,8 @@ export class Camera {
     if (!viewer) return;
     this.stop();
     const two = points.length > 1;
-    const g: Gesture = { last: two ? middle(points) : points[0], moves: [], touch, fov: null, pinch: two ? distance(points) : null };
+    const at = two ? middle(points) : points[0], pinch = two ? distance(points) : null;
+    const g: Gesture = { last: at, moves: [], touch, fov: null, pinch, mode: two ? null : 'pan', from: { at, pinch: pinch ?? 0 } };
     this.gesture = g;
     void Promise.all([viewer.getFieldOfView(), viewer.getZoom()]).then(([fov, zoom]) => {
       this.zoom = zoom;
@@ -75,15 +89,24 @@ export class Camera {
     if (!g || g.fov === null || !viewer) return;
     if (g.pinch !== null && points.length < 2) return;
     const at = g.pinch === null ? points[0] : middle(points), gain = g.touch ? TOUCH_GAIN : 1;
+    const dist = g.pinch === null ? 0 : distance(points), { width, height } = this.size();
+    if (g.mode === null) {
+      const travel = Math.hypot(at.x - g.from.at.x, at.y - g.from.at.y), spread = Math.abs(dist - g.from.pinch);
+      if (Math.max(travel, spread) < DECIDE_PX) return;
+      g.mode = spread > travel ? 'zoom' : 'pan';
+      g.from.pinch = dist;
+    } else if (g.mode === 'pan' && g.pinch !== null && Math.abs(dist - g.from.pinch) > SWITCH_TO_ZOOM * Math.min(width, height)) {
+      g.mode = 'zoom'; // clearly pinching after all
+      g.pinch = dist;
+    }
     const { dx, dy } = this.turn((at.x - g.last.x) * gain, (at.y - g.last.y) * gain, g.fov);
     rotateBy(viewer, -dx, -dy);
     g.moves.push({ dx: -dx, dy: -dy, time: performance.now() });
     if (g.moves.length > 20) g.moves.shift();
     g.last = at;
     if (g.pinch === null) return;
-    // a third of Mapillary's own zoom speed, so drifting fingers while panning barely zoom
-    const dist = distance(points), { width, height } = this.size();
-    this.zoomTo(viewer, (this.zoom ?? 0) + (0.8 * (dist - g.pinch)) / Math.min(width, height));
+    // zoom is in powers of two: the photo between the fingers stays between them
+    if (g.mode === 'zoom') this.zoomTo(viewer, (this.zoom ?? 0) + Math.log2(dist / Math.max(1, g.pinch)));
     g.pinch = dist;
   }
 

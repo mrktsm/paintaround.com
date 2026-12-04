@@ -921,3 +921,12 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
 .ex-cmenu__row--city { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; }
 .ex-cmenu__sub { font-size: 14px; color: var(--ex-text-2); }
 .ex-cmenu__row.is-current .ex-cmenu__name { color: var(--ex-blue); font-weight: 600; }
+
+/* experiment: diving into a place: everything but the map steps aside */
+.ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-marker, .ex-map__canvas .maplibregl-ctrl {
+  transition: opacity 0.35s ease;
+}
+.ex--diving > *:not(.ex-map), .ex--diving .ex-map > *:not(.ex-map__canvas), .ex--diving .ex-map__canvas .maplibregl-marker, .ex--diving .ex-map__canvas .maplibregl-ctrl {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

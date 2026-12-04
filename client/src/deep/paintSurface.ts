@@ -95,3 +95,75 @@ export function sampleSurface(surface: Float32Array, u: number, v: number, out: 
   for (let k = 0; k < 3; k++) out[k] = surface[a + k] * w00 + surface[b + k] * w01 + surface[c + k] * w10 + surface[d + k] * w11;
   return out;
 }
+
+/**
+ * Experiment (?relief=1, remembered; ?relief=0 to stop): paint sits in the wall. Real paint doesn't
+ * reach into every groove: a crayon or a pencil only catches the raised parts of stone and paving,
+ * a marker skips the deepest cracks, watercolour runs into them and dries darker there. Where the
+ * grooves are comes from the surface map itself (its texture: each point against its surroundings).
+ */
+const RELIEF_KEY = 'paintaround-paint-relief';
+const reliefFlag = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('relief');
+if (reliefFlag !== null) { try { if (reliefFlag === '0') localStorage.removeItem(RELIEF_KEY); else localStorage.setItem(RELIEF_KEY, '1'); } catch { /* private mode */ } }
+export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KEY) === '1'; } catch { return false; } })();
+
+/** How much each tool skips the grooves (0: fills them), and how much it pools in them (darker). */
+export const TOOL_RELIEF: Record<string, { dry: number; pool: number }> = {
+  crayon: { dry: 0.95, pool: 0 },
+  pencil: { dry: 0.75, pool: 0 },
+  marker: { dry: 0.35, pool: 0 },
+  fountainPen: { dry: 0.3, pool: 0 },
+  watercolor: { dry: 0.1, pool: 0.35 },
+};
+export function toolRelief(tool: string | undefined): { dry: number; pool: number } {
+  return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? { dry: 0, pool: 0 } : { dry: 0, pool: 0 };
+}
+
+/** Each point's brightness against the average around it (below 1: a groove, a crack, a joint). */
+const reliefs = new WeakMap<Float32Array, Float32Array>();
+const RELIEF_R = 4;
+export function reliefOf(surface: Float32Array): Float32Array {
+  let rel = reliefs.get(surface);
+  if (rel) return rel;
+  const W = SURFACE_W, H = SURFACE_H, L = new Float32Array(W * H);
+  for (let p = 0; p < W * H; p++) L[p] = (surface[p * 3] + surface[p * 3 + 1] + surface[p * 3 + 2]) / 3;
+  // box blur: rows (wrapping), then columns (clamped)
+  const tmp = new Float32Array(W * H), n = 2 * RELIEF_R + 1;
+  for (let y = 0; y < H; y++) {
+    let acc = 0;
+    for (let k = -RELIEF_R; k <= RELIEF_R; k++) acc += L[y * W + ((k + W) % W)];
+    for (let x = 0; x < W; x++) {
+      tmp[y * W + x] = acc / n;
+      acc += L[y * W + ((x + RELIEF_R + 1) % W)] - L[y * W + ((x - RELIEF_R + W) % W)];
+    }
+  }
+  rel = new Float32Array(W * H);
+  for (let x = 0; x < W; x++) {
+    let acc = 0;
+    for (let k = -RELIEF_R; k <= RELIEF_R; k++) acc += tmp[Math.min(H - 1, Math.max(0, k)) * W + x];
+    for (let y = 0; y < H; y++) {
+      rel[y * W + x] = Math.min(2, L[y * W + x] / Math.max(1e-4, acc / n));
+      acc += tmp[Math.min(H - 1, y + RELIEF_R + 1) * W + x] - tmp[Math.max(0, y - RELIEF_R) * W + x];
+    }
+  }
+  reliefs.set(surface, rel);
+  return rel;
+}
+
+/** Bilinear sample of the relief map (as sampleSurface; the GPU's LINEAR filtering). */
+export function sampleRelief(rel: Float32Array, u: number, v: number): number {
+  const x = u * SURFACE_W - 0.5;
+  const y = Math.min(SURFACE_H - 1, Math.max(0, v * SURFACE_H - 0.5));
+  const xf = Math.floor(x), yf = Math.floor(y);
+  const fx = x - xf, fy = y - yf;
+  const x0 = ((xf % SURFACE_W) + SURFACE_W) % SURFACE_W, x1 = (x0 + 1) % SURFACE_W;
+  const y0 = yf, y1 = Math.min(SURFACE_H - 1, yf + 1);
+  return rel[y0 * SURFACE_W + x0] * (1 - fx) * (1 - fy) + rel[y0 * SURFACE_W + x1] * fx * (1 - fy)
+    + rel[y1 * SURFACE_W + x0] * (1 - fx) * fy + rel[y1 * SURFACE_W + x1] * fx * fy;
+}
+
+/** How deep a groove this is, 0 (flat or raised) to 1. The GPU does the same (see the deep shader). */
+export const grooveOf = (relief: number): number => Math.min(1, Math.max(0, (1 - relief) * 4));
+/** How much of the paint stays here: thin paint (the stroke's soft edge) skips grooves more. */
+export const reliefCoverage = (groove: number, alpha: number, dry: number): number =>
+  Math.min(1, Math.max(0, 1 - dry * groove ** 0.8 * (1.4 - 0.6 * alpha)));

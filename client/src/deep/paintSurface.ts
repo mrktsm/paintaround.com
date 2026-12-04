@@ -122,30 +122,7 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
   watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1 },
 };
 
-/**
- * What the surface is (research/deep-brush/batch_materials.py, its order), and how paint behaves on it:
- *   porous  how much its grooves and grain show in the paint (stone 1; glass and metal are smooth: crisp)
- *   stick   how much paint stays at all (people walking by don't get painted)
- *   patchy  leaves: paint lands on the leaves, not the gaps between them
- *   mirror  how far to trust the reflection map here. Only shiny things: the lighting model's
- *           "residual" also takes in plain sunlight on plaster, which isn't a reflection at all
- */
-export const SURFACES = ['other', 'stone', 'ground', 'glass', 'metal', 'plant', 'person', 'sky', 'water', 'fabric', 'wood', 'sign'] as const;
-export interface Substrate { porous: number; stick: number; patchy: number; mirror: number }
-export const SUBSTRATE: Substrate[] = [
-  { porous: 1, stick: 1, patchy: 0, mirror: 0 }, // other: as stone
-  { porous: 1, stick: 1, patchy: 0, mirror: 0 }, // stone, plaster, brick
-  { porous: 1, stick: 1, patchy: 0, mirror: 0 }, // ground: paving, asphalt
-  { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // glass
-  { porous: 0.15, stick: 1, patchy: 0, mirror: 1 }, // metal: cars, poles, railings
-  { porous: 0.6, stick: 1, patchy: 1, mirror: 0 }, // plants
-  { porous: 0, stick: 0, patchy: 0, mirror: 0 }, // people: paint goes behind them
-  { porous: 0, stick: 1, patchy: 0, mirror: 0 }, // sky
-  { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // water
-  { porous: 1.2, stick: 1, patchy: 0, mirror: 0 }, // fabric: awnings soak it up
-  { porous: 0.7, stick: 1, patchy: 0, mirror: 0 }, // wood: doors, benches
-  { porous: 0.2, stick: 1, patchy: 0, mirror: 0.5 }, // signs: painted, smooth
-];
+export { SURFACES, SUBSTRATE, type Substrate } from './relief';
 export function toolRelief(tool: string | undefined): ToolRelief {
   return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
 }
@@ -162,146 +139,58 @@ export function toolRelief(tool: string | undefined): ToolRelief {
  *   stick       0..255: how much paint stays. 0 on people (paint goes behind them, the edge snapped
  *               to the photo), patchy on leaves, 255 elsewhere
  */
-export interface Relief { w: number; h: number; data: Uint8Array }
+import type { Material, Relief } from './relief';
+import { computeReliefGpu } from './reliefGpu';
+export type { Relief } from './relief';
 const reliefs = new WeakMap<Float32Array, Relief>();
 const reliefJobs = new Map<string, Promise<Relief | null>>();
 /** The relief for this place's surface map, once worked out (strokes before then go without). */
 export const reliefFor = (surface: Float32Array): Relief | null => reliefs.get(surface) ?? null;
-/** Work out a place's relief from its photo (once; ~half a second, the first time you paint there). */
+/** Work out a place's relief from its photo, once: on the GPU (well under a second), or where it
+ * can't, in a worker (seconds on a phone; painting goes on meanwhile, without it). */
+let worker: Worker | null = null;
+let nextJob = 0;
+const waiting = new Map<number, (r: Relief | null) => void>();
+function inWorker(photoUrl: string, materialUrl: string): Promise<Relief | null> {
+  if (!worker) {
+    worker = new Worker(new URL('./reliefWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ id: number; relief: Relief | null }>) => { waiting.get(e.data.id)?.(e.data.relief); waiting.delete(e.data.id); };
+  }
+  const id = nextJob++;
+  const abs = (u: string) => new URL(u, location.href).href;
+  worker.postMessage({ id, photoUrl: abs(photoUrl), materialUrl: abs(materialUrl) });
+  return new Promise((resolve) => waiting.set(id, resolve));
+}
+async function onGpu(photoUrl: string, materialUrl: string): Promise<Relief | null> {
+  // decoded off the page (createImageBitmap), so handing it to the GPU doesn't decode it there
+  const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))).then((b) => createImageBitmap(b));
+  const [bmp, mat] = await Promise.all([photo, readMaterial(materialUrl)]);
+  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat); } finally { bmp.close(); }
+}
 export function loadRelief(imageId: string, photoUrl: string, surface: Float32Array): void {
   if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return;
-  const job = computeRelief(photoUrl, `/deep-layers/${imageId}/material.png`).then(r => { if (r) reliefs.set(surface, r); return r; }, () => null);
+  const started = performance.now(), materialUrl = `/deep-layers/${imageId}/material.png`;
+  let where = 'GPU';
+  const job = onGpu(photoUrl, materialUrl).catch(() => null)
+    .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
+    .then((r) => {
+      if (r) reliefs.set(surface, r);
+      console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
+      return r;
+    });
   reliefJobs.set(imageId, job);
 }
 
-const GROOVE_SCALE = 0.6, GRAIN_SCALE = 0.15, R = 3;
-async function computeRelief(url: string, materialUrl: string): Promise<Relief | null> {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const w = img.naturalWidth, h = img.naturalHeight, n = w * h;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(img, 0, 0);
-  const px = ctx.getImageData(0, 0, w, h).data;
-  const lut = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-  const L = new Float32Array(n);
-  for (let p = 0; p < n; p++) L[p] = Math.log(Math.max(1e-3, 0.2126 * lut[px[p * 4]] + 0.7152 * lut[px[p * 4 + 1]] + 0.0722 * lut[px[p * 4 + 2]]));
-  // closing (max then min over a 7x7 square, separable; wraps around in x)
-  const pass = (src: Float32Array, horizontal: boolean, max: boolean): Float32Array => {
-    const out = new Float32Array(n);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let m = src[y * w + x];
-      for (let k = -R; k <= R; k++) {
-        const v = horizontal ? src[y * w + ((x + k + w) % w)] : src[Math.min(h - 1, Math.max(0, y + k)) * w + x];
-        if (max ? v > m : v < m) m = v;
-      }
-      out[y * w + x] = m;
-    }
-    return out;
-  };
-  const closed = pass(pass(pass(pass(L, true, true), false, true), true, false), false, false);
-  // a small blur (three 3x3 box passes, about a 1.4 px gaussian) for the grain
-  const box = (src: Float32Array): Float32Array => {
-    const t = new Float32Array(n), out = new Float32Array(n);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) t[y * w + x] = (src[y * w + ((x - 1 + w) % w)] + src[y * w + x] + src[y * w + ((x + 1) % w)]) / 3;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = (t[Math.max(0, y - 1) * w + x] + t[y * w + x] + t[Math.min(h - 1, y + 1) * w + x]) / 3;
-    return out;
-  };
-  const blur = box(box(box(L)));
-  const mat = await readMaterial(materialUrl);
-  const data = new Uint8Array(n * 4);
-  const stick = new Float32Array(n), person = new Uint8Array(n);
-  let people = false;
-  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) {
-    let sub = SUBSTRATE[0], reflection = 0;
-    if (mat) {
-      const mx = Math.min(mat.w - 1, Math.floor(x * mat.w / w)), my = Math.min(mat.h - 1, Math.floor(y * mat.h / h));
-      const q = (my * mat.w + mx) * 4;
-      sub = SUBSTRATE[mat.px[q + 3]] ?? SUBSTRATE[0];
-      reflection = mat.px[q + 2] / 255;
-    }
-    const groove = Math.min(1, Math.max(0, (closed[p] - L[p]) / GROOVE_SCALE)) * sub.porous;
-    const grain = Math.min(1, Math.max(-1, (L[p] - blur[p]) / GRAIN_SCALE));
-    const smooth = Math.min(1, sub.porous);
-    // leaves: paint lands on the (lighter) leaves, not the gaps between them
-    const patch = 1 - sub.patchy * (1 - Math.min(1, Math.max(0, (grain + 0.25) / 0.3)));
-    stick[p] = sub.stick * patch;
-    if (sub.stick < 1) { people = true; person[p] = 1; }
-    data[p * 4] = Math.round(Math.min(1, groove) * 255);
-    data[p * 4 + 1] = Math.round(128 + (smooth * grain + (1 - smooth)) * 127);
-    data[p * 4 + 2] = Math.round(reflection * sub.mirror * 255);
-  }
-  if (people) snapToPhoto(stick, person, L, w, h);
-  for (let p = 0; p < n; p++) data[p * 4 + 3] = Math.round(Math.min(1, Math.max(0, stick[p])) * 255);
-  return { w, h, data };
-}
-
-/**
- * The people mask comes at half the photo's resolution, blocky: snap its edges to the photo with a
- * guided filter (He et al. 2010), so paint stops at a person's real outline. Only near people.
- */
-function snapToPhoto(mask: Float32Array, person: Uint8Array, L: Float32Array, w: number, h: number): void {
-  const T = 64, r = 6, eps = 0.002;
-  for (let ty = 0; ty < h; ty += T) for (let tx = 0; tx < w; tx += T) {
-    let any = false;
-    for (let y = ty; y < Math.min(h, ty + T) && !any; y++) for (let x = tx; x < Math.min(w, tx + T); x++) if (person[y * w + x]) { any = true; break; }
-    if (!any) continue;
-    // the tile plus a margin: filter there, write back the tile
-    const x0 = Math.max(0, tx - 2 * r), y0 = Math.max(0, ty - 2 * r), x1 = Math.min(w, tx + T + 2 * r), y1 = Math.min(h, ty + T + 2 * r);
-    const bw = x1 - x0, bh = y1 - y0, m = bw * bh;
-    const I = new Float32Array(m), P = new Float32Array(m);
-    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { I[y * bw + x] = L[(y0 + y) * w + x0 + x] / 4; P[y * bw + x] = mask[(y0 + y) * w + x0 + x]; }
-    const mean = (a: Float32Array) => boxMean(a, bw, bh, r);
-    const mI = mean(I), mP = mean(P);
-    const II = I.map((v) => v * v), IP = I.map((v, i) => v * P[i]);
-    const mII = mean(II), mIP = mean(IP);
-    const A = new Float32Array(m), B = new Float32Array(m);
-    for (let i = 0; i < m; i++) { const varI = mII[i] - mI[i] * mI[i]; A[i] = (mIP[i] - mI[i] * mP[i]) / (varI + eps); B[i] = mP[i] - A[i] * mI[i]; }
-    const mA = mean(A), mB = mean(B);
-    for (let y = ty; y < Math.min(h, ty + T); y++) for (let x = tx; x < Math.min(w, tx + T); x++) {
-      const i = (y - y0) * bw + (x - x0);
-      // sharpened back: the filter finds where the edge is, it shouldn't leave it see-through
-      const f = Math.min(1, Math.max(0, (mA[i] * I[i] + mB[i] - 0.3) / 0.4));
-      mask[y * w + x] = f * f * (3 - 2 * f);
-    }
-  }
-}
-
-function boxMean(a: Float32Array, w: number, h: number, r: number): Float32Array {
-  const t = new Float32Array(w * h), out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    let acc = 0, cnt = 0;
-    for (let x = -r; x < w + r; x++) {
-      if (x + r < w && x + r >= 0) { acc += a[y * w + x + r]; cnt++; }
-      if (x - r - 1 >= 0 && x - r - 1 < w) { acc -= a[y * w + x - r - 1]; cnt--; }
-      if (x >= 0 && x < w) t[y * w + x] = acc / cnt;
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let acc = 0, cnt = 0;
-    for (let y = -r; y < h + r; y++) {
-      if (y + r < h && y + r >= 0) { acc += t[(y + r) * w + x]; cnt++; }
-      if (y - r - 1 >= 0 && y - r - 1 < h) { acc -= t[(y - r - 1) * w + x]; cnt--; }
-      if (y >= 0 && y < h) out[y * w + x] = acc / cnt;
-    }
-  }
-  return out;
-}
-
-/** The place's material.png (2048 x 1024 RGBA: roughness, metal, reflection, surface), unfiltered. */
-async function readMaterial(url: string): Promise<{ w: number; h: number; px: Uint8Array } | null> {
+/** The place's material.png (R reflection, G surface; no alpha, which browsers would premultiply). */
+async function readMaterial(url: string): Promise<Material | null> {
   try {
     const r = await fetch(url);
-    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('png')) return null;
-    // createImageBitmap without colour or alpha changes: the bytes are data, not a picture
+    if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('image/')) return null;
     const bmp = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const c = new OffscreenCanvas(bmp.width, bmp.height);
     const ctx = c.getContext('2d', { willReadFrequently: true })!;
     ctx.drawImage(bmp, 0, 0);
-    const px = new Uint8Array(ctx.getImageData(0, 0, bmp.width, bmp.height).data.buffer);
-    return { w: bmp.width, h: bmp.height, px };
+    return { w: bmp.width, h: bmp.height, px: ctx.getImageData(0, 0, bmp.width, bmp.height).data };
   } catch { return null; }
 }
 

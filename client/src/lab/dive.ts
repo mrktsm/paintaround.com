@@ -280,9 +280,6 @@ function place3(p: Pose): void {
   state.curtains = 1 - smoothstep(2.2, 4, p.alt);
   fadeBuildings(p.alt);
   state.offspot = smoothstep(2.5, 8, Math.hypot(distanceTo(p), p.alt - EYE));
-  // motion blur stand-in for the drop: peaks halfway down
-  const q = p.alt < HOLD_M ? Math.sin(Math.PI * Math.min(1, Math.log(HOLD_M / p.alt) / Math.log(HOLD_M / EYE))) : 0;
-  map.getCanvas().style.filter = q > 0.02 ? `blur(${(q * 7).toFixed(1)}px) brightness(${(1 + q * 0.15).toFixed(2)})` : '';
   // the shell comes in as the camera comes down; the sky only near the ground (from above it'd be a dome)
   state.opacity = 1 - smoothstep(120, 260, p.alt);
   state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
@@ -325,25 +322,21 @@ function swoopFrom(start: Pose): Path {
   let to = fb + 180;
   while (to - from > 180) to -= 360;
   while (to - from < -180) to += 360;
-  const lnA = Math.log(start.alt), lnH = Math.log(HOLD_M), lnB = Math.log(EYE);
+  const lnA = Math.log(start.alt), lnB = Math.log(EYE);
   return {
     at(s) {
-      // smooth descent to above the square, then a quick drop (blurred) the last HOLD_M: a shell made
-      // from one photo holds up from above the roofs and at the photo's spot, not in between
-      const drop = smoothstep(DROP_AT, 1, s);
-      const alt = s < DROP_AT ? Math.exp(mix(lnA, lnH, s / DROP_AT)) : Math.exp(mix(lnH, lnB, (s - DROP_AT) / (1 - DROP_AT)));
-      const around = mix(from, to, ease(Math.min(1, s / 0.55)));
-      const r = Math.min(mix(d0, APPROACH_M, smoothstep(0, 0.3, s)), APPROACH_M * smoothstep(HOLD_M * 0.9, 120, alt)) * (1 - drop);
-      const [lng, lat] = offset(around, r);
-      // looking down into the square while high; levelling out to the starting view during the drop
-      const look = Math.atan2(r, alt) * 180 / Math.PI;
-      const pitch = mix(Math.max(look, 35 * smoothstep(0, 0.5, s)), 90, drop);
-      const b0 = around + 180;
-      return { lng, lat, alt, bearing: mix(b0, unwrap(fb, b0), smoothstep(0.55, 1, s)), pitch: Math.min(90, pitch) };
+      // straight down onto the spot, looking down, at a steady rate (height as a ratio); tilting up to
+      // the starting view only at the very end
+      const alt = Math.exp(mix(lnA, lnB, s));
+      const r = d0 * (1 - ease(Math.min(1, s / 0.25))); // only if the map wasn't over it: centred first
+      const [lng, lat] = offset(from, r);
+      const tilt = smoothstep(TILT_AT, 1, s);
+      // turned (gently, while high) to face the starting view, so the tilt up lands on it
+      return { lng, lat, alt, bearing: mix(start.bearing, unwrap(fb, start.bearing), ease(Math.min(1, s / 0.6))), pitch: 90 * tilt };
     },
   };
 }
-const HOLD_M = 40, DROP_AT = 0.86;
+const TILT_AT = Number(params.get('tilt') ?? 0.6);
 /** this angle, turned by whole turns to be nearest `near` (so it never spins the long way) */
 const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 360;
 function currentPose(): Pose {

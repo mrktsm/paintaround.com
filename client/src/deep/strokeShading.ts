@@ -16,10 +16,11 @@
  */
 
 import { loadPaintSurface, sampleSurface, paintReflectance } from './paintSurface';
+import { PANORAMA_BY_ID } from '../pool/catalog';
 
 /** Load the surface multiplier for a panorama, or null if none has been precomputed. Cached. */
 export function loadShading(imageId: string): Promise<Float32Array | null> {
-  return loadPaintSurface(imageId);
+  return loadPaintSurface(imageId, PANORAMA_BY_ID.get(imageId)?.imageUrl);
 }
 
 // sRGB <-> linear lookups for 8-bit values

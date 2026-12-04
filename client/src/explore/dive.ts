@@ -10,6 +10,8 @@
  */
 import maplibregl, { MercatorCoordinate, type CustomLayerInterface } from 'maplibre-gl';
 import { START_ZOOM } from '../../../shared/startView';
+import { PAINT_LAYER } from '../../../shared/realtime';
+import { drawingsVersion } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
 
 const KEY = 'paintaround-dive';
@@ -191,7 +193,8 @@ void main() {
   // there the depth can't be seen anyway, and a triangle across a depth jump (a lamp post close by
   // against the square behind) bends the photo inside it, a jump at the handover
   vec3 eye = vec3(0.0, 0.0, ${EYE}), ray = a_pos - eye;
-  vec3 p = length(a_pos) > ${SKY_M * 0.9}.0 ? a_pos : eye + mix(ray, normalize(ray) * 30.0, u_round);
+  // (the sky too: a triangle from a rooftop to the sky far behind bends it the same way)
+  vec3 p = eye + mix(ray, normalize(ray) * 30.0, u_round);
   gl_Position = u_mvp * vec4(p, 1.0);
   v_uv = a_uv;
   v_sky = length(a_pos) > ${SKY_M * 0.9}.0 ? 1.0 : 0.0;
@@ -226,6 +229,37 @@ const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** this angle, turned by whole turns to be nearest `near` (so it never spins the long way) */
 const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 360;
+
+/** The place's paint layer (older strokes, flattened by the server into tiles over the whole photo):
+ * the tiles it has, where they go. None if it has no drawings. */
+async function loadPaint(id: string): Promise<{ x: number; y: number; bitmap: ImageBitmap }[]> {
+  const v = drawingsVersion(id);
+  if (!v) return [];
+  const { width: LW, height: LH, tile: T } = PAINT_LAYER;
+  const keys: [number, number][] = [];
+  for (let y = 0; y < LH / T; y++) for (let x = 0; x < LW / T; x++) keys.push([x, y]);
+  const tiles = await Promise.all(keys.map(async ([x, y]) => {
+    try {
+      const res = await fetch(`/api/layer/${encodeURIComponent(id)}/${x}_${y}?v=${v}`);
+      if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) return null; // (no paint there)
+      return { x, y, bitmap: await createImageBitmap(await res.blob()) };
+    } catch { return null; }
+  }));
+  return tiles.filter(t => t !== null);
+}
+
+/** the photo with its paint on, as the place shows it */
+function withPaint(photo: HTMLImageElement, paint: { x: number; y: number; bitmap: ImageBitmap }[]): TexImageSource {
+  if (!paint.length) return photo;
+  const c = document.createElement('canvas');
+  c.width = photo.naturalWidth; c.height = photo.naturalHeight;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(photo, 0, 0);
+  const { width: LW, height: LH, tile: T } = PAINT_LAYER;
+  const sx = c.width / LW, sy = c.height / LH;
+  for (const { x, y, bitmap } of paint) ctx.drawImage(bitmap, x * T * sx, y * T * sy, T * sx, T * sy);
+  return c;
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -273,12 +307,16 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const CENTER: [number, number] = [place.lng, place.lat];
   let shell: Shell | null = null, failed = false, readyAt = 0;
   /** the photo on the 3D: the small one first, the full one once it's in */
-  let img: HTMLImageElement | null = null, imgFull = false, texDirty = false;
+  let img: TexImageSource | null = null, imgFull = false, texDirty = false;
+  /** the photo on show, and the paint on it (once in) */
+  let base: HTMLImageElement | null = null, paint: Awaited<ReturnType<typeof loadPaint>> = [];
+  const show = (photo: HTMLImageElement) => { base = photo; img = withPaint(photo, paint); texDirty = true; map.triggerRepaint(); };
+  const painted = loadPaint(place.id).then(p => { paint = p; if (base && p.length) show(base); }, () => {});
   let photoGround = [128, 128, 128];
   let satGround: number[] | null = null;
-  const fullPhoto = loadImage(place.imageUrl).then(full => { img = full; imgFull = true; texDirty = true; map.triggerRepaint(); }, () => {});
+  const fullPhoto = loadImage(place.imageUrl).then(full => { imgFull = true; show(full); }, () => {});
   void Promise.all([buildShell(place.id), loadImage(place.previewUrl ?? place.imageUrl)]).then(([s, small]) => {
-    if (!img) { img = small; texDirty = true; }
+    if (!img) show(small);
     photoGround = groundColour(small);
     shell = s;
     map.addLayer(layer);
@@ -530,6 +568,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       landed = path.at(1);
       // the landing is the place's first frame: with the full photo (the place waits for it anyway)
       if (!imgFull) await Promise.race([fullPhoto, new Promise(r => setTimeout(r, 4000))]);
+      await Promise.race([painted, new Promise(r => setTimeout(r, 1000))]); // (its paint too, if it's coming)
       open();
       landedNow();
       return true;

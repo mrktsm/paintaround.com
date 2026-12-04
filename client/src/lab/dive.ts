@@ -1,0 +1,324 @@
+/**
+ * Prototype: dive from the satellite map into a place, GTA style. The place's photo is pushed out
+ * by its depth into a 3D shell drawn inside the map (a custom layer, same camera), so the map can
+ * fly down into it; at eye level, from the spot the photo was taken, the shell is the photo.
+ *
+ * /dive.html            the shell as a mesh (triangles across depth jumps dropped)
+ * /dive.html?mode=points the shell as soft splats (one per pixel, nothing joined)
+ * [ and ]                turn the shell to line it up with the satellite (photos don't say where north is)
+ */
+import maplibregl, { MercatorCoordinate, type CustomLayerInterface } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { MAP_STYLE } from '../explore/mapStyles';
+import pool from '../../../shared/panorama-pool.json';
+
+const params = new URLSearchParams(location.search);
+const ID = params.get('place') ?? 'ph-quattro_canti';
+const POINTS = params.get('mode') === 'points';
+const place = pool.items.find(p => p.id === ID)!;
+const CENTER: [number, number] = [place.longitude!, place.latitude!];
+/** how high the camera was (tripod), metres: the depth is scaled so the ground below is this far */
+const EYE = 1.7;
+/** measured: the shell's ground lands on the satellite's streets best at this heading */
+const DEFAULT_HEADING: Record<string, number> = { 'ph-quattro_canti': 190 };
+let heading = Number(params.get('heading') ?? localStorage.getItem(`dive-heading-${ID}`) ?? DEFAULT_HEADING[ID] ?? 0); // degrees: compass bearing of the photo's middle
+/** the view you land in: the place's own starting view */
+const START_U = (place as { thumbnailView?: { u: number } }).thumbnailView?.u ?? 0.75;
+
+// ── the shell ──
+
+const DW = 2048, DH = 1024;
+const GW = POINTS ? 1024 : 512, GH = GW / 2;
+const SKY_M = 1500;
+/** nothing here is taller than this, metres */
+const ROOF_M = 32;
+
+/** index: surfaces first, then `curtains` (triangles across depth jumps: only drawn near the ground,
+ * where they hide what the photo couldn't see, and from where the photo was taken they're invisible) */
+interface Shell { pos: Float32Array; uv: Float32Array; size: Float32Array; index: Uint32Array | null; count: number; curtains: number }
+
+async function buildShell(): Promise<Shell> {
+  const dist = new Float32Array(await (await fetch(`/deep-layers/${ID}/distance.f32`)).arrayBuffer());
+  const at = (u: number, v: number) => dist[Math.min(DH - 1, Math.floor(v * DH)) * DW + (Math.floor(u * DW) % DW)];
+  // scale: the ground straight below is EYE away
+  const below: number[] = [];
+  for (let y = Math.floor(DH * 0.97); y < DH; y++) for (let x = 0; x < DW; x += 8) if (dist[y * DW + x] > 0) below.push(dist[y * DW + x]);
+  below.sort((a, b) => a - b);
+  const k = EYE / below[below.length >> 1];
+  const n = (GW + 1) * (GH + 1);
+  const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), size = new Float32Array(n), r = new Float32Array(n);
+  for (let j = 0; j <= GH; j++) for (let i = 0; i <= GW; i++) {
+    const p = j * (GW + 1) + i, u = i / GW, v = j / GH;
+    const d0 = at(u, Math.min(v, 0.9999));
+    const lon = u * 2 * Math.PI - Math.PI, lat = Math.PI / 2 - v * Math.PI, c = Math.cos(lat);
+    // far above any roof here (depth noise where buildings meet the sky): part of the sky
+    const d = d0 > 0 && Math.sin(lat) * d0 * k + EYE > ROOF_M ? 0 : d0;
+    const range = d > 0 ? d * k : SKY_M;
+    pos.set([c * Math.sin(lon) * range, c * Math.cos(lon) * range, Math.sin(lat) * range + EYE], p * 3);
+    uv.set([u, v], p * 2);
+    r[p] = d > 0 ? range : -1;
+    size[p] = range * Math.max((2 * Math.PI / GW) * Math.max(c, 0.05), Math.PI / GH); // world size of one grid cell there
+  }
+  if (POINTS) return { pos, uv, size, index: null, count: n, curtains: 0 };
+  const idx: number[] = [], jumps: number[] = [];
+  const ok = (a: number, b: number, c2: number) => {
+    const s = [r[a], r[b], r[c2]];
+    if (s.every(x => x < 0)) return true; // sky
+    if (s.some(x => x < 0)) return false; // sky against something: a jump
+    return Math.max(...s) / Math.min(...s) < 1.25; // depth jump: a curtain, not a surface
+  };
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const a = j * (GW + 1) + i, b = a + 1, c2 = a + GW + 1, d = c2 + 1;
+    (ok(a, c2, b) ? idx : jumps).push(a, c2, b);
+    (ok(b, c2, d) ? idx : jumps).push(b, c2, d);
+  }
+  return { pos, uv, size, index: new Uint32Array([...idx, ...jumps]), count: idx.length, curtains: jumps.length };
+}
+
+// ── matrices (doubles, so metres stay exact at Earth scale) ──
+
+type M4 = Float64Array;
+function mul(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
+  const o = new Float64Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+function invert(m: ArrayLike<number>): M4 {
+  const [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = Array.from(m);
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+  return new Float64Array([
+    (a11 * b11 - a12 * b10 + a13 * b09) * det, (a02 * b10 - a01 * b11 - a03 * b09) * det, (a31 * b05 - a32 * b04 + a33 * b03) * det, (a22 * b04 - a21 * b05 - a23 * b03) * det,
+    (a12 * b08 - a10 * b11 - a13 * b07) * det, (a00 * b11 - a02 * b08 + a03 * b07) * det, (a32 * b02 - a30 * b05 - a33 * b01) * det, (a20 * b05 - a22 * b02 + a23 * b01) * det,
+    (a10 * b10 - a11 * b08 + a13 * b06) * det, (a01 * b08 - a00 * b10 - a03 * b06) * det, (a30 * b04 - a31 * b02 + a33 * b00) * det, (a21 * b02 - a20 * b04 - a23 * b00) * det,
+    (a11 * b07 - a10 * b09 - a12 * b06) * det, (a00 * b09 - a01 * b07 + a02 * b06) * det, (a31 * b01 - a30 * b03 - a32 * b00) * det, (a20 * b03 - a21 * b01 + a22 * b00) * det,
+  ]);
+}
+/** shell metres (x east-ish, y north-ish, z up, turned by heading) -> mercator */
+function model(): M4 {
+  const c = MercatorCoordinate.fromLngLat(CENTER, 0), s = c.meterInMercatorCoordinateUnits();
+  const h = heading * Math.PI / 180, ch = Math.cos(h), sh = Math.sin(h);
+  // east = x cos h + y sin h, north = y cos h - x sin h; mercator y points south
+  return new Float64Array([ch * s, sh * s, 0, 0, sh * s, -ch * s, 0, 0, 0, 0, s, 0, c.x, c.y, 0, 1]);
+}
+
+/** Our own camera (MapLibre can't look past ~84° that low: it lifts the camera instead): the same
+ * pose as a view-projection from shell metres. */
+function ownMatrix(p: Pose, fov: number, aspect: number): M4 {
+  const s = MercatorCoordinate.fromLngLat(CENTER, 0).meterInMercatorCoordinateUnits();
+  const c0 = MercatorCoordinate.fromLngLat(CENTER, 0), c1 = MercatorCoordinate.fromLngLat([p.lng, p.lat], 0);
+  const E = [(c1.x - c0.x) / s, -(c1.y - c0.y) / s, p.alt]; // ENU metres from the place
+  const b = p.bearing * Math.PI / 180, t = p.pitch * Math.PI / 180;
+  const f = [Math.sin(b) * Math.sin(t), Math.cos(b) * Math.sin(t), -Math.cos(t)];
+  const u = [Math.sin(b) * Math.cos(t), Math.cos(b) * Math.cos(t), Math.sin(t)];
+  const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  const dot = (a: number[], v: number[]) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+  const view = new Float64Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -dot(r, E), -dot(u, E), dot(f, E), 1]);
+  const n = 0.05, fa = 6000, k = 1 / Math.tan(fov / 2);
+  const proj = new Float64Array([k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, (2 * fa * n) / (n - fa), 0]);
+  const h = heading * Math.PI / 180, ch = Math.cos(h), sh = Math.sin(h);
+  const enu = new Float64Array([ch, -sh, 0, 0, sh, ch, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); // shell -> ENU
+  return mul(proj, mul(view, enu));
+}
+
+// ── drawing it in the map ──
+
+const VS = `#version 300 es
+in vec3 a_pos; in vec2 a_uv; in float a_size;
+uniform mat4 u_mvp; uniform vec3 u_eye; uniform float u_pxPerRad;
+out vec2 v_uv; out float v_far; out float v_sky;
+void main() {
+  gl_Position = u_mvp * vec4(a_pos, 1.0);
+  v_uv = a_uv;
+  v_sky = length(a_pos) > ${SKY_M * 0.9}.0 ? 1.0 : 0.0;
+  // the sky at the very back: never cut off by the map's far plane (short, that close to the ground)
+  if (v_sky > 0.5) gl_Position.z = 0.9999 * gl_Position.w;
+  v_far = length(a_pos.xy);
+  gl_PointSize = clamp(1.6 * a_size / max(distance(a_pos, u_eye), 0.01) * u_pxPerRad, 1.0, 48.0);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec2 v_uv; in float v_far; in float v_sky;
+uniform sampler2D u_photo; uniform float u_opacity; uniform float u_skyOpacity; uniform float u_points; uniform vec2 u_fade;
+out vec4 color;
+void main() {
+  if (u_points > 0.5) { vec2 q = gl_PointCoord * 2.0 - 1.0; if (dot(q, q) > 1.0) discard; }
+  float a = v_sky > 0.5 ? u_skyOpacity : u_opacity * (1.0 - smoothstep(u_fade.x, u_fade.y, v_far));
+  if (a < 0.01) discard;
+  color = vec4(texture(u_photo, v_uv).rgb * a, a);
+}`;
+
+const state: { opacity: number; skyOpacity: number; fade: number; curtains: number; own: Pose | null } = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, own: null };
+
+function shellLayer(shell: Shell): CustomLayerInterface {
+  let prog: WebGLProgram, vao: WebGLVertexArrayObject, tex: WebGLTexture;
+  const loc: Record<string, WebGLUniformLocation | null> = {};
+  return {
+    id: 'shell', type: 'custom', renderingMode: '3d',
+    onAdd(map, gl) {
+      const g = gl as WebGL2RenderingContext;
+      const sh = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
+      prog = g.createProgram()!;
+      g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
+      for (const n of ['u_mvp', 'u_eye', 'u_pxPerRad', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_points', 'u_fade']) loc[n] = g.getUniformLocation(prog, n);
+      vao = g.createVertexArray()!; g.bindVertexArray(vao);
+      const attr = (name: string, data: Float32Array, n: number) => {
+        const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
+        const l = g.getAttribLocation(prog, name); g.enableVertexAttribArray(l); g.vertexAttribPointer(l, n, g.FLOAT, false, 0, 0);
+      };
+      attr('a_pos', shell.pos, 3); attr('a_uv', shell.uv, 2); attr('a_size', shell.size, 1);
+      if (shell.index) { const b = g.createBuffer(); g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, b); g.bufferData(g.ELEMENT_ARRAY_BUFFER, shell.index, g.STATIC_DRAW); }
+      g.bindVertexArray(null);
+      tex = g.createTexture()!;
+      const img = new Image();
+      img.onload = () => {
+        g.bindTexture(g.TEXTURE_2D, tex);
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img);
+        g.generateMipmap(g.TEXTURE_2D);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT);
+        map.triggerRepaint();
+      };
+      img.src = place.imageUrl;
+    },
+    render(gl, args) {
+      if (state.opacity < 0.01 && state.skyOpacity < 0.01) return;
+      const g = gl as WebGL2RenderingContext;
+      const mvp = state.own ? ownMatrix(state.own, args.fov, g.drawingBufferWidth / g.drawingBufferHeight) : mul(args.defaultProjectionData.mainMatrix, model());
+      const inv = invert(mvp), e = [0, 0, 0, 0];
+      for (let r = 0; r < 4; r++) e[r] = inv[8 + r] * -1; // the eye: clip (0,0,-1,0) back in shell metres
+      g.useProgram(prog);
+      g.uniformMatrix4fv(loc.u_mvp, false, new Float32Array(mvp));
+      g.uniform3f(loc.u_eye, e[0] / e[3], e[1] / e[3], e[2] / e[3]);
+      g.uniform1f(loc.u_pxPerRad, g.drawingBufferHeight / 2 / Math.tan(args.fov / 2));
+      g.uniform1f(loc.u_opacity, state.opacity); g.uniform1f(loc.u_skyOpacity, state.skyOpacity); g.uniform1f(loc.u_points, POINTS ? 1 : 0);
+      g.uniform2f(loc.u_fade, state.fade, state.fade * 2);
+      g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.uniform1i(loc.u_photo, 0);
+      g.enable(g.DEPTH_TEST); g.depthFunc(g.LESS); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT);
+      g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+      g.disable(g.CULL_FACE);
+      g.bindVertexArray(vao);
+      if (shell.index) {
+        g.drawElements(g.TRIANGLES, shell.count, g.UNSIGNED_INT, 0);
+        if (state.curtains > 0.01) {
+          g.uniform1f(loc.u_opacity, state.opacity * state.curtains);
+          g.drawElements(g.TRIANGLES, shell.curtains, g.UNSIGNED_INT, shell.count * 4);
+        }
+      }
+      else g.drawArrays(g.POINTS, 0, shell.count);
+      g.bindVertexArray(null);
+    },
+  };
+}
+
+// ── the camera ──
+
+interface Pose { lng: number; lat: number; alt: number; bearing: number; pitch: number }
+const map = new maplibregl.Map({
+  container: 'map', style: MAP_STYLE as maplibregl.StyleSpecification, center: CENTER, zoom: 15.5,
+  maxZoom: 24, maxPitch: 85, attributionControl: false, fadeDuration: 0,
+});
+(window as unknown as { __map: maplibregl.Map }).__map = map;
+const finalBearing = () => heading + (START_U * 360 - 180);
+/** a point `m` metres from the place along `bearing` */
+function offset(bearing: number, m: number): [number, number] {
+  const b = bearing * Math.PI / 180, dLat = (m * Math.cos(b)) / 111_320, dLng = (m * Math.sin(b)) / (111_320 * Math.cos(CENTER[1] * Math.PI / 180));
+  return [CENTER[0] + dLng, CENTER[1] + dLat];
+}
+/** map camera options for a camera here (MapLibre's own, minus `elevation`: jumpTo crashes on it without terrain) */
+function camera(p: Pose): maplibregl.CameraOptions {
+  const { elevation, ...rest } = map.calculateCameraOptionsFromCameraLngLatAltRotation([p.lng, p.lat], p.alt, p.bearing, p.pitch);
+  void elevation;
+  return { ...rest, roll: 0 };
+}
+/** past this, at least near the ground, the map can't follow: we draw with our own camera */
+const MAP_PITCH = 84;
+function place3(p: Pose): void {
+  state.own = p.pitch > MAP_PITCH ? p : null;
+  map.jumpTo(camera({ ...p, pitch: Math.min(p.pitch, MAP_PITCH) }));
+  // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
+  state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
+  state.curtains = 1 - smoothstep(4, 10, p.alt);
+  // the shell comes in as the camera comes down; the sky only near the ground (from above it'd be a dome)
+  state.opacity = 1 - smoothstep(120, 260, p.alt);
+  state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
+  info();
+}
+const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+function above(): Pose {
+  const b = finalBearing(), [lng, lat] = offset(b + 180, 140);
+  return { lng, lat, alt: 180, bearing: b, pitch: 48 };
+}
+function ground(): Pose { return { lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: finalBearing(), pitch: 90 }; }
+
+let anim = 0;
+function animate(from: Pose, to: Pose, ms: number, done?: () => void): void {
+  cancelAnimationFrame(anim);
+  const t0 = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - t0) / ms), e = ease(t);
+    // height in log space: the fall speeds up near the ground like a real drop, without overshooting it
+    const alt = Math.exp(mix(Math.log(from.alt), Math.log(to.alt), e));
+    // look ahead down the street as you come down, level only at the end
+    const pitch = mix(from.pitch, to.pitch, ease(Math.min(1, t * 1.15)));
+    place3({ lng: mix(from.lng, to.lng, e), lat: mix(from.lat, to.lat, e), alt, bearing: mix(from.bearing, to.bearing, e), pitch });
+    if (t < 1) anim = requestAnimationFrame(step); else done?.();
+  };
+  anim = requestAnimationFrame(step);
+}
+
+let landed = false;
+function dive(): void {
+  landed = false;
+  const start = above();
+  map.flyTo({ ...camera(start), duration: 1600, curve: 1.2, essential: true });
+  // the map's own flight to above the place, then ours down into it
+  map.once('moveend', () => animate(start, ground(), 1700, () => { landed = true; look = ground(); }));
+}
+function back(): void {
+  landed = false;
+  animate(look ?? ground(), above(), 1300, () => {
+    state.opacity = 0; state.skyOpacity = 0;
+    map.flyTo({ center: CENTER, zoom: 16, pitch: 0, bearing: 0, duration: 1400, essential: true });
+  });
+}
+
+// landed: drag to look around from where the photo was taken
+let look: Pose | null = null, dragFrom: { x: number; y: number; b: number; p: number } | null = null;
+map.getCanvas().addEventListener('pointerdown', e => { if (landed && look) dragFrom = { x: e.clientX, y: e.clientY, b: look.bearing, p: look.pitch }; });
+addEventListener('pointerup', () => { dragFrom = null; });
+addEventListener('pointermove', e => {
+  if (!dragFrom || !look) return;
+  const degPerPx = 60 / innerHeight;
+  look = { ...look, bearing: dragFrom.b - (e.clientX - dragFrom.x) * degPerPx, pitch: Math.min(175, Math.max(5, dragFrom.p - (e.clientY - dragFrom.y) * degPerPx)) };
+  place3(look);
+});
+map.dragPan.disable(); map.dragRotate.disable(); map.scrollZoom.disable();
+
+function info(): void {
+  const alt = (map as unknown as { transform: { getCameraAltitude(): number } }).transform.getCameraAltitude();
+  document.getElementById('info')!.textContent = `${POINTS ? 'splats' : 'mesh'} · heading ${heading.toFixed(0)}° ([ ]) · camera ${alt.toFixed(1)} m`;
+}
+addEventListener('keydown', e => {
+  if (e.key !== '[' && e.key !== ']') return;
+  heading = (heading + (e.key === ']' ? 2 : -2) + 360) % 360;
+  localStorage.setItem(`dive-heading-${ID}`, String(heading));
+  info(); map.triggerRepaint();
+});
+document.getElementById('dive')!.onclick = dive;
+document.getElementById('out')!.onclick = back;
+(window as unknown as { __dive: unknown }).__dive = { dive, back, place3, above, ground, state, setHeading: (h: number) => { heading = h; map.triggerRepaint(); } };
+
+void buildShell().then(shell => {
+  const add = () => { map.addLayer(shellLayer(shell)); info(); };
+  if (map.isStyleLoaded()) add(); else map.once('load', add);
+});

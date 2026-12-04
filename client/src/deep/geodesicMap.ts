@@ -576,7 +576,7 @@ export class GeodesicMap {
     relief: { map: Relief; tool: ToolRelief } | null = null,
     ss = 2,
   ): BakedPiece | null {
-    const rs = new Float32Array(2);
+    const rs = new Float32Array(4);
     // which region pixels map into the tool's drawn rectangle?
     const { x0, y0, w, h } = rect;
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -642,14 +642,15 @@ export class GeodesicMap {
           // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
           const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
           sampleSurface(surface, u, v, shade);
-          let k = 1;
+          let k = 1, sheen = 0;
           if (relief) {
             sampleRelief(relief.map, u, v, rs);
-            const m = paintMeetsSurface(rs[0], rs[1], ca / 255, relief.tool);
+            const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
             cover = m.cover;
+            sheen = m.sheen;
             k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
           }
-          R = srgb8(lin8(R) * shade[0] * k); G = srgb8(lin8(G) * shade[1] * k); B = srgb8(lin8(B) * shade[2] * k);
+          R = srgb8((lin8(R) * k + sheen) * shade[0]); G = srgb8((lin8(G) * k + sheen) * shade[1]); B = srgb8((lin8(B) * k + sheen) * shade[2]);
         }
         const edge = Math.min(1, (sw - 0.5) * 2);
         const q = (oy * ow + ox) * 4;

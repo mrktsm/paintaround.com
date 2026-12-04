@@ -76,7 +76,7 @@ class PointerInput {
 
   private get camera(): Camera | null {
     const { container, viewer } = this.options.current;
-    if (container.current) this.cameraOf ??= new Camera(container.current, () => viewer.current);
+    if (container.current) this.cameraOf ??= new Camera(container.current, () => viewer.current, (x, y) => this.overlay?.toPanorama(x, y) ?? null);
     return this.cameraOf;
   }
 

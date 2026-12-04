@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import 'mapillary-js/dist/mapillary.css';
 import './view.css';
@@ -21,7 +21,7 @@ import { useToolColors } from './useToolColors';
 import { useTutorial } from './useTutorial';
 
 /** A place: its photo, everyone's drawings on it, and the tools to draw with. */
-function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | null; picture?: string }) {
+function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | null; picture?: HTMLCanvasElement }) {
   const navigate = useNavigate();
   const container = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<Tool>('pencil');
@@ -30,7 +30,9 @@ function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | n
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const readHistory = useCallback((o: DrawingOverlay) => setHistory({ canUndo: o.canUndo(), canRedo: o.canRedo() }), []);
   const { viewer, overlay, isLoaded, isReady, failed } = usePanorama(container, panorama, at, readHistory);
-  const loadingPicture = useLoadingPicture(panorama, at, picture);
+  const loadingPicture = useLoadingPicture(panorama, at, !!picture);
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (picture) frame.current?.appendChild(picture); }, [picture]); // before the first paint
   const tutorial = useTutorial();
   const pointer = usePointer({
     container, viewer, overlay, tool,
@@ -49,7 +51,7 @@ function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | n
       setLeaving(true);
       const [look] = await Promise.all([
         Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]),
-        new Promise(r => setTimeout(r, 200)),
+        new Promise(r => setTimeout(r, 300)), // (the same pace as everything else in the handover)
       ]);
       if (look) leavingPlace(panorama.id, { u: look[0][0], v: look[0][1], zoom: look[1] });
     }
@@ -63,6 +65,8 @@ function View({ panorama, at, picture }: { panorama: Panorama; at: LookingAt | n
 
   return (
     <div className={`app${DARK_UI ? ' app--dark' : ''}${picture ? ' app--dived' : ''}${leaving ? ' app--leaving' : ''}`}>
+      {/* dived in: the dive's last frame, under the viewer until the photo is up */}
+      {picture && !isLoaded && <div ref={frame} className="dive-frame" />}
       <div
         ref={container}
         className={`viewer-container drawing-active ${isLoaded ? 'loaded' : ''}`}

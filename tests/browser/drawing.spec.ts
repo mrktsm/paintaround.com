@@ -137,3 +137,21 @@ for (const [name, options] of Object.entries({ desktop: {}, phone: { viewport: {
     expect(await places()).toEqual(before);
   });
 }
+
+test('the brush ring follows the mouse smoothly over the ground, pixel by pixel', async ({ browser }) => {
+  const p = await visit(browser, { alone: true });
+  await pick(p, 'marker');
+  const ring = () => p.evaluate(() => {
+    const d = [...document.querySelectorAll('svg path')].map(e => e.getAttribute('d') ?? '').find(d => (d.match(/L/g) ?? []).length > 20);
+    const pts = [...(d ?? '').matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map(m => [+m[1], +m[2]]);
+    return pts.length ? [pts.reduce((a, q) => a + q[0], 0) / pts.length, pts.reduce((a, q) => a + q[1], 0) / pts.length] : null;
+  });
+  const at: number[][] = [];
+  for (let x = 560; x <= 600; x++) { await p.mouse.move(x, 720); await p.waitForTimeout(25); const c = await ring(); if (c) at.push(c); }
+  expect(at.length).toBeGreaterThan(35);
+  // it snapped to the 3D data's pixels: stuck, then hopping 1.7 px across and 2 px up or down
+  for (let k = 1; k < at.length; k++) {
+    expect(Math.abs(at[k][0] - at[k - 1][0] - 1)).toBeLessThan(0.25);
+    expect(Math.abs(at[k][1] - at[k - 1][1])).toBeLessThan(0.3);
+  }
+});

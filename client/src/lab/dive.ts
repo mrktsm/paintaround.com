@@ -383,13 +383,16 @@ function swoopFrom(start: Pose): Path {
       const alt = Math.exp(mix(lnA, lnB, s));
       const r = d0 * (1 - ease(Math.min(1, s / 0.25))); // only if the map wasn't over it: centred first
       const [lng, lat] = offset(from, r);
-      const tilt = smoothstep(TILT_AT, 1, s);
+      // tilting up starts at TILT_M (by height, so the same from any starting zoom), evenly in height as a ratio
+      const tq = Math.min(1, Math.max(0, Math.log(TILT_M / alt) / Math.log(TILT_M / EYE)));
+      const tilt = tq * tq * (3 - 2 * tq);
       // turned (gently, while high) to face the starting view, so the tilt up lands on it
       return { lng, lat, alt, bearing: mix(start.bearing, unwrap(fb, start.bearing), ease(Math.min(1, s / 0.6))), pitch: 90 * tilt };
     },
   };
 }
-const TILT_AT = Number(params.get('tilt') ?? 0.6);
+/** metres up where tilting up to eye level starts (?tilt=) */
+const TILT_M = Number(params.get('tilt') ?? 12);
 /** this angle, turned by whole turns to be nearest `near` (so it never spins the long way) */
 const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 360;
 function currentPose(): Pose {

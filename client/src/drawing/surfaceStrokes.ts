@@ -1,7 +1,7 @@
 import { DecalLayer, makeDecalTool, type DecalTool, type ToolType } from "../deep/decalTools";
 import { GeodesicMap, pieceGrid, type BakedPiece } from "../deep/geodesicMap";
 import { SurfaceDecal, type DeepData } from "../deep/surfaceDecal";
-import { reliefOf, toolRelief } from "../deep/paintSurface";
+import { reliefFor as surfaceRelief, toolRelief, type Relief, type ToolRelief } from "../deep/paintSurface";
 import type { Scene } from "./scene";
 import type { MarkerTexture } from "./strokes";
 import type { WebGLDrawingRenderer } from "./WebGLDrawingRenderer";
@@ -158,9 +158,9 @@ export function paintFrame(st: DecalState, pts: [number, number][], at: [number,
 }
 
 /** Paint sitting in the wall (deep/paintSurface): the surface's relief and this tool's, or none. */
-function reliefFor(st: DecalState): { map: Float32Array; dry: number; pool: number } | null {
-  const t = toolRelief(st.toolType);
-  return t.dry || t.pool ? { map: reliefOf(st.surface), ...t } : null;
+function reliefFor(st: DecalState): { map: Relief; tool: ToolRelief } | null {
+  const tool = toolRelief(st.toolType), map = surfaceRelief(st.surface);
+  return map && (tool.dry || tool.pool || tool.tooth) ? { map, tool } : null;
 }
 
 /** Bake what the brush painted into a panorama bitmap (null = nothing to see). */

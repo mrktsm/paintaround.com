@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { grooveOf, reliefCoverage, sampleRelief, sampleSurface, paintReflectance } from './paintSurface';
+import { paintMeetsSurface, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -573,9 +573,10 @@ export class GeodesicMap {
     rect: { x0: number; y0: number; w: number; h: number },
     surface: Float32Array | null,
     /** paint sitting in the wall (see paintSurface): the surface's relief, and the tool's */
-    relief: { map: Float32Array; dry: number; pool: number } | null = null,
+    relief: { map: Relief; tool: ToolRelief } | null = null,
     ss = 2,
   ): BakedPiece | null {
+    const rs = new Float32Array(2);
     // which region pixels map into the tool's drawn rectangle?
     const { x0, y0, w, h } = rect;
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -642,10 +643,11 @@ export class GeodesicMap {
           const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
           sampleSurface(surface, u, v, shade);
           let k = 1;
-          if (relief && (relief.dry || relief.pool)) {
-            const groove = grooveOf(sampleRelief(relief.map, u, v));
-            cover = reliefCoverage(groove, ca / 255, relief.dry);
-            k = 1 - relief.pool * groove;
+          if (relief) {
+            sampleRelief(relief.map, u, v, rs);
+            const m = paintMeetsSurface(rs[0], rs[1], ca / 255, relief.tool);
+            cover = m.cover;
+            k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
           }
           R = srgb8(lin8(R) * shade[0] * k); G = srgb8(lin8(G) * shade[1] * k); B = srgb8(lin8(B) * shade[2] * k);
         }

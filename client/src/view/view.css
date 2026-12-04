@@ -307,6 +307,9 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   cursor: pointer;
   padding: 0;
   transition: transform 0.2s ease-out;
+  /* Kept on its own layer: Firefox otherwise moves a pen onto one when its hover slide starts
+     and back (repainting its shadow) when it ends, and the slide looked like it played twice. */
+  will-change: transform;
   width: 30px;
   min-width: 30px;
   height: 130px;

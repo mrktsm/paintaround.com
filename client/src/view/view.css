@@ -911,3 +911,8 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   /* the photo credit rests just above the floating bar */
   .panorama-credit { bottom: calc(var(--toolbar-h, 106px) + max(12px, env(safe-area-inset-bottom, 0px) - 8px) + 6px); }
 }
+
+/* experiment: arriving from a dive the controls fade in over the landing, and out before rising */
+.app--dived > :not(.viewer-container) { animation: fadeIn 0.2s ease-out both; }
+.app > :not(.viewer-container) { transition: opacity 0.2s ease; }
+.app--leaving > :not(.viewer-container) { opacity: 0 !important; pointer-events: none; }

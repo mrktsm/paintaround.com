@@ -7,6 +7,7 @@ import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPrevie
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
+import posthog, { isPostHogConfigured } from '../posthog.ts';
 import { canDive, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
@@ -96,6 +97,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   /** the map's own things (panel, controls, pins) go with the map: while it's the 3D street, hidden */
   const onStreet = useCallback((street: boolean) => root.current?.classList.toggle('ex--dive-street', street), []);
   const open = useCallback(({ id }: { id: string }) => {
+    if (isPostHogConfigured) posthog.capture('place_opened', { place_id: id });
     prefetchPanorama(id);
     const m = mapRef.current, place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
     if (!m || !place || !at || !canDive(id) || dive.current) { navigate(placePath(id)); return; }

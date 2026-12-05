@@ -111,15 +111,19 @@ export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KE
 
 /** How each tool meets the surface: `dry` skips grooves and cracks, `pool` collects (darker) in them,
  * `tooth` is a dry medium that, lifting off at a stroke's edge, only catches the raised grain. */
-export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number }
-const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0 };
+export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number; texture: number }
+const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0, texture: 1 };
 // sheen: how glossy the dried paint is (wax, graphite and marker ink shine a little; watercolour is matte)
+// texture: how much of the surface's own pattern (stains, joints, colour patches) still shows in the
+// paint. Opaque paint hides it and keeps only the light; under a marker that kept it all, the wall's
+// markings showed through and the paint read as see-through ink. Crayon and pencil don't cover fully,
+// so there the surface really is seen; watercolour is see-through.
 export const TOOL_RELIEF: Record<string, ToolRelief> = {
-  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35 },
-  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4 },
-  marker: { dry: 0.35, pool: 0, tooth: 0, sheen: 0.5 },
-  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3 },
-  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1 },
+  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1 },
+  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1 },
+  marker: { dry: 0.35, pool: 0, tooth: 0, sheen: 0.5, texture: 0.15 },
+  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4 },
+  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85 },
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
@@ -161,17 +165,17 @@ function inWorker(photoUrl: string, materialUrl: string): Promise<Relief | null>
   worker.postMessage({ id, photoUrl: abs(photoUrl), materialUrl: abs(materialUrl) });
   return new Promise((resolve) => waiting.set(id, resolve));
 }
-async function onGpu(photoUrl: string, materialUrl: string): Promise<Relief | null> {
+async function onGpu(photoUrl: string, materialUrl: string, surface: Float32Array): Promise<Relief | null> {
   // decoded off the page (createImageBitmap), so handing it to the GPU doesn't decode it there
   const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))).then((b) => createImageBitmap(b));
   const [bmp, mat] = await Promise.all([photo, readMaterial(materialUrl)]);
-  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat); } finally { bmp.close(); }
+  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, { w: SURFACE_W, h: SURFACE_H, rgb: surface }); } finally { bmp.close(); }
 }
 export function loadRelief(imageId: string, photoUrl: string, surface: Float32Array): void {
   if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return;
   const started = performance.now(), materialUrl = `/deep-layers/${imageId}/material.png`;
   let where = 'GPU';
-  const job = onGpu(photoUrl, materialUrl).catch(() => null)
+  const job = onGpu(photoUrl, materialUrl, surface).catch(() => null)
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
     .then((r) => {
       if (r) reliefs.set(surface, r);
@@ -280,4 +284,16 @@ async function splitSurface(imageId: string, photoUrl: string, previous: Float32
     }
     return out;
   } catch { return null; }
+}
+
+/** How much darker or lighter than its light the surface's own pattern makes this point (a factor on
+ * the surface map): 1 where there's no detail map. Bilinear, as the GPU samples it. */
+export function patternAt(r: Relief, u: number, v: number): number {
+  const d = r.detail;
+  if (!d) return 1;
+  const x = u * d.w - 0.5, y = Math.min(d.h - 1, Math.max(0, v * d.h - 0.5));
+  const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
+  const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
+  const val = (d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy;
+  return Math.exp(((val / 255) - 0.5) * 2);
 }

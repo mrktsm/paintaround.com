@@ -39,7 +39,12 @@ export const SUBSTRATE: Substrate[] = [
  *   stick       0..255: how much paint stays. 0 on people (paint goes behind them, the edge snapped
  *               to the photo), patchy on leaves, 255 elsewhere
  */
-export interface Relief { w: number; h: number; data: Uint8Array }
+export interface Relief {
+  w: number; h: number; data: Uint8Array;
+  /** The surface map's own pattern apart from its light (log, 128 +- 127 = +-1), at the map's size:
+   * opaque paint hides it (see ToolRelief.texture). Absent: the pattern shows, as before. */
+  detail?: { w: number; h: number; data: Uint8Array };
+}
 /** A material.png's pixels: R reflection, G surface (an index into SURFACES), RGBA bytes. */
 export interface Material { w: number; h: number; px: Uint8Array | Uint8ClampedArray }
 

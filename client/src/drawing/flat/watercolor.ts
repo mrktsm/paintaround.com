@@ -137,7 +137,7 @@ export class WatercolorBrush {
     const [r, g, b] = this._getRGB();
 
     const numLayers = 50;
-    const alpha = 4 / numLayers;
+    const alpha = 8 / numLayers;
     this._offCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
     let base = poly.grow().grow();

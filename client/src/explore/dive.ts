@@ -27,17 +27,123 @@ const face = new URLSearchParams(location.search).get('face');
 if (face === 'start' || face === 'map') { try { localStorage.setItem(FACE_KEY, face); } catch { /* private mode */ } }
 const FACE_START = (() => { try { return localStorage.getItem(FACE_KEY) === 'start'; } catch { return false; } })();
 
-/** compass bearing of each photo's middle, degrees: the photo's ground seen from above lined up with
- * the satellite's (edge directions scored every 5 degrees, the best checked by eye). Only places with
- * the camera's own GPS: elsewhere the 3D wouldn't land where the photo was taken. */
+/** compass bearing of each photo's middle, degrees. Seven Palermo places lined up by eye; the rest from
+ * research/deep-brush/dive-headings/final.py (Dec 2026): the streets' direction in the satellite picture
+ * against the photo's ground seen from above (to a half turn), the side picked by the sun where the
+ * photo's light shows it (its time and place give the sun's bearing), else by the ground's match;
+ * indoors only the walls' direction matters (the building hides the room). */
 const HEADINGS: Record<string, number> = {
-  'ph-quattro_canti': 190,
-  'ph-palermo_square': 95,
-  'ph-piazza_bologni': 5,
+  'commons-40024840': 92,
+  'commons-40026727': 86,
+  'commons-40051341': 120,
+  'commons-40204019': 106,
+  'commons-brompton': 156,
+  'commons-marche-butte': 196,
+  'ph-abandoned_bakery': 136,
+  'ph-abandoned_games_room_01': 0,
+  'ph-abandoned_games_room_02': 28,
+  'ph-abandoned_garage': 76,
+  'ph-abandoned_hall_01': 12,
+  'ph-abandoned_workshop': 146,
+  'ph-adams_place_bridge': 142,
+  'ph-afrikaans_church_interior': 88,
+  'ph-bell_tower': 0,
+  'ph-bellapais_abbey_ruins': 158,
+  'ph-birbeck_street_underpass': 126,
+  'ph-blaubeuren_church_square': 290,
+  'ph-bloem_olive_house': 32,
+  'ph-braustuble_alley': 222,
+  'ph-bush_restaurant': 150,
+  'ph-castle_zavelstein_cellar': 106,
+  'ph-chapel_day': 156,
+  'ph-church_meeting_room': 0,
+  'ph-church_museum': 0,
+  'ph-church_stairway': 0,
+  'ph-cobblestone_parish_road': 102,
+  'ph-cobblestone_street_night': 222,
+  'ph-colosseum': 128,
+  'ph-concrete_tunnel': 64,
+  'ph-concrete_tunnel_02': 70,
+  'ph-debris_basement_corridor': 158,
+  'ph-drachenfels_cellar': 46,
+  'ph-dresden_station_night': 96,
+  'ph-evening_museum_courtyard': 204,
+  'ph-floral_tent': 86,
+  'ph-georgentor': 150,
+  'ph-glass_passage': 206,
+  'ph-graaff_reinet_groote_kerk': 0,
+  'ph-graffiti_shelter': 84,
+  'ph-hamburg_hbf': 72,
+  'ph-historic_cloister_passage': 122,
+  'ph-industrial_wooden_attic': 64,
+  'ph-large_corridor': 62,
+  'ph-leadenhall_market': 12,
+  'ph-little_paris_under_tower': 226,
+  'ph-medieval_cafe': 216,
+  'ph-metro_noord': 48,
+  'ph-metro_vijzelgracht': 168,
+  'ph-mirrored_hall': 34,
+  'ph-missile_launch_facility_01': 46,
+  'ph-modern_buildings_2': 326,
+  'ph-monkstown_castle': 304,
+  'ph-moon_lab': 102,
+  'ph-mosaic_tunnel': 126,
+  'ph-mutianyu': 52,
+  'ph-old_apartments_walkway': 12,
+  'ph-old_depot': 70,
+  'ph-old_hall': 98,
+  'ph-old_room': 42,
+  'ph-outdoor_chapel': 98,
   'ph-palermo_sidewalk': 325,
-  'ph-urban_alley_01': 345,
+  'ph-palermo_square': 95,
+  'ph-paul_lobe_haus': 114,
+  'ph-penguin_museum': 20,
+  'ph-pergola_walkway': 296,
+  'ph-phone_shop': 154,
+  'ph-piazza_bologni': 5,
+  'ph-pillars': 56,
+  'ph-pretville_cinema': 172,
+  'ph-quadrangle_cloudy': 110,
+  'ph-quadrangle_sunny': 130,
+  'ph-quattro_canti': 190,
+  'ph-qwantani_patio': 6,
+  'ph-red_wall': 44,
+  'ph-reinforced_concrete_01': 144,
+  'ph-reinforced_concrete_02': 154,
+  'ph-roofless_ruins': 274,
+  'ph-rostock_laage_airport': 40,
+  'ph-san_giuseppe_bridge': 142,
+  'ph-schadowplatz': 0,
+  'ph-sepulchral_chapel_basement': 150,
+  'ph-sepulchral_chapel_rotunda': 156,
+  'ph-short_tunnel': 30,
+  'ph-smelting_tower_interior': 62,
+  'ph-solitude_interior': 90,
+  'ph-st_fagans_interior': 142,
+  'ph-stone_alley': 228,
   'ph-stone_alley_02': 145,
   'ph-stone_alley_03': 200,
+  'ph-subway_entrance': 74,
+  'ph-teufelsberg_ground_1': 262,
+  'ph-teufelsberg_inner': 76,
+  'ph-teufelsberg_lookout': 356,
+  'ph-teutonic_castle_moat': 138,
+  'ph-thatch_chapel': 118,
+  'ph-trekker_monument': 0,
+  'ph-urban_alley_01': 345,
+  'ph-urban_street_01': 234,
+  'ph-ushaka_sea_world_aquarium': 92,
+  'ph-vatican_road': 218,
+  'ph-venetian_crossroads': 146,
+  'ph-vestibule': 50,
+  'ph-vignaioli': 284,
+  'ph-voortrekker_interior': 56,
+  'ph-warm_restaurant_night': 0,
+  'ph-white_chapel': 64,
+  'ph-winter_evening': 130,
+  'ph-wooden_lounge': 36,
+  'ph-zavelstein': 328,
+  'ph-zwartkops_pit': 90,
 };
 
 export const canDive = (id: string): boolean => ON && id in HEADINGS;
@@ -89,6 +195,8 @@ const GW = 512, GH = GW / 2;
 const SKY_M = 1500;
 /** nothing here is taller than this, metres */
 const ROOF_M = 32;
+/** indoors, nothing above this is drawn on the way down, metres */
+const CUTAWAY_M = 4;
 /** metres up where tilting up to eye level starts */
 const TILT_M = 12;
 const DIVE_MS = 2800;
@@ -169,7 +277,14 @@ async function buildShell(id: string): Promise<Shell> {
     if (ra < 0 || rb < 0 || rc < 0) return false; // sky against something: a jump
     return Math.max(ra, rb, rc) / Math.min(ra, rb, rc) < 1.25;
   };
+  // indoors (next to no sky above eye level), the ceiling seen from above is the photo's ceiling inside
+  // out: leave out what's higher than CUTAWAY_M, so the dive comes down into the room like a dollhouse
+  let skyUp = 0, up = 0;
+  for (let j = 0; j < GH / 2; j++) for (let i = 0; i < GW; i++) { up++; if (r[j * (GW + 1) + i] < 0) skyUp++; }
+  const indoor = skyUp < up * 0.02;
+  const high = (q: number) => indoor && pos[q * 3 + 2] > CUTAWAY_M;
   const tri = (a: number, b: number, c2: number) => {
+    if (high(a) || high(b) || high(c2)) return;
     if (ok(a, b, c2)) { surf[ns++] = a; surf[ns++] = b; surf[ns++] = c2; } else { jumps[nj++] = a; jumps[nj++] = b; jumps[nj++] = c2; }
   };
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
@@ -486,13 +601,15 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
     const away = Math.hypot(distanceTo(p), p.alt - EYE);
     // fill what the photo couldn't see (behind things) near the spot; from far off it'd be spikes
-    state.curtains = 1 - smoothstep(25, 45, away);
+    // and only near eye level: from above, curtains (out to far walls, or to the sky 1.5 km off) are a fan
+    // of streaks (Dec 2026)
+    state.curtains = (1 - smoothstep(25, 45, away)) * (1 - smoothstep(1.5, 5, p.alt - EYE));
     // normalised to the map's colours most of the way down, the photo's own only as you land
     const t = Math.min(1, Math.max(0, Math.log(p.alt / EYE) / Math.log(150 / EYE)));
     state.match = Math.sqrt(t * t * t * (t * (t * 6 - 15) + 10));
     const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
     state.satMix = g * g * (3 - 2 * g);
-    state.offspot = smoothstep(12, 30, away);
+    state.offspot = smoothstep(3, 12, away);
     state.round = 1 - smoothstep(0.2, 4, away); // (the last few metres: it barely moves by then)
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);

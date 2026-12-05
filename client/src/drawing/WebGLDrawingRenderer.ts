@@ -1,4 +1,4 @@
-import { PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
+import { BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 export interface LineSegment {
@@ -350,8 +350,9 @@ uniform vec2 u_panoSize;
 uniform sampler2D u_relief;  // RGBA8 at the photo's resolution: groove, grain (128 +- 127), reflection, stick
 uniform vec2 u_reliefSize;   // its size in px
 uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; see deep/paintSurface)
-uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-1)
+uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
 uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
+uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
 
 vec3 paintToLinear(vec3 rgb) {
     return mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
@@ -387,7 +388,7 @@ void main() {
     vec2 pp = v_texCoord * u_regionSize + u_regionOrigin;
     vec3 s = texture(u_surface, pp / u_panoSize).rgb; // bilinear, same as CPU sampleSurface
     // opaque paint hides the surface's own pattern, keeping its light (patternAt, ToolRelief.texture)
-    s *= exp((texture(u_detail, pp / u_panoSize).r - 0.5) * 2.0 * (u_texture - 1.0));
+    s *= exp((texture(u_detail, pp / u_panoSize).r - 0.5) * 4.0 * (u_texture - 1.0));
     vec3 rgb = c.rgb / c.a;
     // the light the paint reflects: never quite zero, even for black (see paintReflectance)
     // paint meeting the surface: as paintMeetsSurface in deep/paintSurface (the bake does the same)
@@ -409,6 +410,13 @@ void main() {
         hsh = (hsh ^ (hsh >> 13u)) * 1274126177u;
         hsh = hsh ^ (hsh >> 16u);
         k *= 1.0 + ${PAINT_GRAIN} * ((float(hsh & 65535u) / 65535.0 - 0.5) * 3.46);
+    }
+    if (u_body > 0.0) {
+        // paintBody: the film's rim, lit from above (decal y runs down)
+        vec2 o = ${BODY_R.toFixed(1)} / u_toolRect.zw;
+        float up = texture(u_tool, tuv - vec2(0.0, o.y)).a, dn = texture(u_tool, tuv + vec2(0.0, o.y)).a;
+        float lf = texture(u_tool, tuv - vec2(o.x, 0.0)).a, rt = texture(u_tool, tuv + vec2(o.x, 0.0)).a;
+        k *= 1.0 + u_body * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
     }
     vec3 lin = ((${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * k + sheen) * s;
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
@@ -806,7 +814,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -1326,6 +1334,7 @@ export class WebGLDrawingRenderer {
         }
         gl.uniform1i(L.u_detail, 4);
         gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
+        gl.uniform1f(L.u_body, d.relief?.tool.body ?? 0);
         gl.uniform4f(L.u_reliefTool, d.relief?.tool.dry ?? 0, d.relief?.tool.pool ?? 0, d.relief?.tool.tooth ?? 0, d.relief?.tool.sheen ?? 0);
         gl.uniform4f(L.u_toolRect, layer.x0, layer.y0, layer.w, layer.h);
         gl.uniform2f(L.u_regionSize, d.regionW, d.regionH);

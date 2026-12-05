@@ -1,0 +1,85 @@
+"""
+The light for opaque paint, per place: opaque.png next to its surface map.
+
+The surface map (light x the wall's own pattern) shows windows, stains and graffiti through
+opaque paint, which then reads as see-through ink: we see a film as transparent when the
+background's edges carry on through it (Metelli; Adelson & Anderson's X-junctions; Singh &
+Anderson's contrast ratio). Here the light is re-explained by the shape of the scene: in every
+neighbourhood, the light is fitted as a linear function of the surface's direction and distance
+(a guided filter, He et al., guided by normals from distance.f32 and log distance). Carvings,
+ledges, steps and big shadows follow the shape and stay; windows, joints and graffiti don't, and go.
+
+opaque.png: 8-bit grey, 2048x1024, log(surface map luminance / opaque light) as 128 + 63.5 x,
+clamped to +-2. The client divides it out of the surface map for opaque tools (ToolRelief.texture).
+
+  python bake_opaque_light.py DEEP_LAYERS_DIR id [id ...]
+"""
+import json, sys
+import numpy as np
+from PIL import Image
+from scipy.ndimage import gaussian_filter, uniform_filter
+
+W, H = 2048, 1024
+R, EPS, DEPTH_WEIGHT = 16, 0.01, 1.5
+
+
+def blur(a, s, valid=None):
+    if valid is None:
+        return gaussian_filter(a, s, mode=('nearest', 'wrap'))
+    num = gaussian_filter(a * valid, s, mode=('nearest', 'wrap'))
+    den = gaussian_filter(valid.astype(np.float32), s, mode=('nearest', 'wrap'))
+    return num / np.maximum(den, 1e-6)
+
+
+def box(a, r):
+    return uniform_filter(a, size=(2 * r + 1, 2 * r + 1) + (1,) * (a.ndim - 2), mode=('nearest', 'wrap') + ('nearest',) * (a.ndim - 2))
+
+
+def normals(d):
+    y, x = np.mgrid[0:H, 0:W]
+    lon = (x + 0.5) / W * 2 * np.pi - np.pi
+    lat = np.pi / 2 - (y + 0.5) / H * np.pi
+    D = np.stack([np.cos(lat) * np.sin(lon), np.sin(lat), np.cos(lat) * np.cos(lon)], -1)
+    valid = d > 0
+    P = np.stack([blur(D[..., i] * d, 2.0, valid) for i in range(3)], -1)
+    n = np.cross(np.roll(P, -2, 0) - np.roll(P, 2, 0), np.roll(P, -2, 1) - np.roll(P, 2, 1))
+    n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
+    n[(n * D).sum(-1) > 0] *= -1
+    ld = np.log(np.maximum(d, 1e-3))
+    edge = np.abs(np.roll(ld, -3, 1) - np.roll(ld, 3, 1)) + np.abs(np.roll(ld, -3, 0) - np.roll(ld, 3, 0))
+    return n, valid, valid & (edge < 0.25)
+
+
+def guided(guide, p, valid, r, eps):
+    """p ~ a . guide + b in every (2r+1)^2 window, over valid pixels only."""
+    k = guide.shape[-1]
+    v = valid.astype(np.float32)[..., None]
+    I = guide * v
+    P = (p * valid)[..., None]
+    cnt = box(v, r) + 1e-6
+    mI, mP = box(I, r) / cnt, box(P, r) / cnt
+    mII = box(np.einsum('hwi,hwj->hwij', I, I).reshape(H, W, k * k), r).reshape(H, W, k, k) / cnt[..., None]
+    cov = mII - np.einsum('hwi,hwj->hwij', mI, mI) + eps * np.eye(k)
+    a = np.linalg.solve(cov, (box(I * P, r) / cnt - mI * mP)[..., None])[..., 0]
+    b = mP[..., 0] - (a * mI).sum(-1)
+    return (box(a, r) * guide).sum(-1) + box(b[..., None], r)[..., 0]
+
+
+def bake(root, pid):
+    meta = json.load(open(f'{root}/{pid}/meta.json'))
+    d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
+    s = np.fromfile(f'{root}/{pid}/{meta["surface"]}', np.float16).astype(np.float32).reshape(H, W, 3)
+    n, valid, ok = normals(d)
+    lo = np.log(np.maximum(s.mean(-1), 1e-3))
+    guide = np.concatenate([n, (np.log(np.maximum(d, 1e-3)) * DEPTH_WEIGHT)[..., None]], -1)
+    q = guided(guide, lo, ok, R, EPS)
+    # where the shape is unknown (sky, depth edges): leave the surface map as it is
+    x = (lo - q) * blur(ok.astype(np.float32), 2)
+    img = np.clip(np.round(128 + 63.5 * x), 0, 255).astype(np.uint8)
+    Image.fromarray(img, 'L').save(f'{root}/{pid}/opaque.png', optimize=True)
+    print(pid, f'{np.abs(x[ok]).mean():.3f} mean |log| taken out')
+
+
+if __name__ == '__main__':
+    for pid in sys.argv[2:]:
+        bake(sys.argv[1], pid)

@@ -41,7 +41,7 @@ export const SUBSTRATE: Substrate[] = [
  */
 export interface Relief {
   w: number; h: number; data: Uint8Array;
-  /** The surface map's own pattern apart from its light (log, 128 +- 127 = +-1), at the map's size:
+  /** The surface map's own pattern apart from its light (log, 128 +- 127 = +-2), at the map's size:
    * opaque paint hides it (see ToolRelief.texture). Absent: the pattern shows, as before. */
   detail?: { w: number; h: number; data: Uint8Array };
 }

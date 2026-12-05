@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
+import { BODY_R, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -652,6 +652,20 @@ export class GeodesicMap {
             const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
             shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
             k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
+            if (relief.tool.body > 0) {
+              // the tool drawing's coverage around this point, bilinear like the GPU's
+              const at = (x: number, y: number): number => {
+                const jx = Math.floor(x), jy = Math.floor(y), bx = x - jx, by = y - jy;
+                let acc = 0;
+                for (let n = 0; n < 4; n++) {
+                  const px = jx + (n & 1), py = jy + (n >> 1);
+                  if (px < 0 || py < 0 || px >= SW || py >= SH) continue;
+                  acc += sd[(py * SW + px) * 4 + 3] * ((n & 1) ? bx : 1 - bx) * ((n >> 1) ? by : 1 - by);
+                }
+                return acc / 255;
+              };
+              k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body);
+            }
           }
           R = srgb8((lin8(R) * k + sheen) * shade[0]); G = srgb8((lin8(G) * k + sheen) * shade[1]); B = srgb8((lin8(B) * k + sheen) * shade[2]);
         }

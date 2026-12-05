@@ -111,19 +111,23 @@ export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KE
 
 /** How each tool meets the surface: `dry` skips grooves and cracks, `pool` collects (darker) in them,
  * `tooth` is a dry medium that, lifting off at a stroke's edge, only catches the raised grain. */
-export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number; texture: number }
-const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0, texture: 1 };
+export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number; texture: number; body: number }
+const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0, texture: 1, body: 0 };
 // sheen: how glossy the dried paint is (wax, graphite and marker ink shine a little; watercolour is matte)
 // texture: how much of the surface's own pattern (stains, joints, colour patches) still shows in the
 // paint. Opaque paint hides it and keeps only the light; under a marker that kept it all, the wall's
 // markings showed through and the paint read as see-through ink. Crayon and pencil don't cover fully,
 // so there the surface really is seen; watercolour is see-through.
 export const TOOL_RELIEF: Record<string, ToolRelief> = {
-  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1 },
-  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1 },
-  marker: { dry: 0.35, pool: 0, tooth: 0, sheen: 0.5, texture: 0.15 },
-  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4 },
-  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85 },
+// body: how much the paint is a layer of its own, with a raised rim lit from above (paintBody). A
+// paint marker lays down a film you can see the edge of (IMPaSTo, Hertzmann 2002: paint as a height
+// field, lit); its liquid fills grooves rather than skipping them (dry 0: skipping drew the wall's
+// lines through it).
+  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1, body: 0 },
+  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1, body: 0 },
+  marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1 },
+  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4, body: 0.3 },
+  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85, body: 0 },
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
@@ -177,12 +181,25 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
   let where = 'GPU';
   const job = onGpu(photoUrl, materialUrl, surface).catch(() => null)
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
-    .then((r) => {
+    .then(async (r) => {
+      // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
+      const opaque = r && await readOpaque(`/deep-layers/${imageId}/opaque.png`);
+      if (r && opaque) r.detail = opaque;
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
       return r;
     });
   reliefJobs.set(imageId, job);
+}
+
+/** The place's opaque.png (research/deep-brush/bake_opaque_light.py): the surface map's pattern as
+ * Relief.detail, worked out from the scene's shape. Grey, so no alpha to premultiply. */
+async function readOpaque(url: string): Promise<Relief['detail'] | null> {
+  const m = await readMaterial(url);
+  if (!m) return null;
+  const data = new Uint8Array(m.w * m.h);
+  for (let i = 0; i < data.length; i++) data[i] = m.px[i * 4];
+  return { w: m.w, h: m.h, data };
 }
 
 /** The place's material.png (R reflection, G surface; no alpha, which browsers would premultiply). */
@@ -295,5 +312,16 @@ export function patternAt(r: Relief, u: number, v: number): number {
   const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
   const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
   const val = (d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy;
-  return Math.exp(((val / 255) - 0.5) * 2);
+  return Math.exp(((val / 255) - 0.5) * 4);
+}
+
+/** Paint as a layer of its own (ToolRelief.body): from the tool drawing's coverage BODY_R decal px
+ * above (up), below (down), left and right of a point, a film whose rim stands slightly proud and
+ * catches the light from above: the top edge brighter, the bottom edge darker, the rim a little
+ * darker overall (ink gathers there). A factor on the paint's light; the shader does the same. */
+export const BODY_R = 2;
+export function paintBody(up: number, down: number, left: number, right: number, body: number): number {
+  const slope = down - up; // > 0: the film rises going down, so this face looks up (decal y runs down a wall)
+  const edge = Math.min(1, Math.abs(down - up) + Math.abs(right - left));
+  return 1 + body * (0.22 * slope - 0.07 * edge);
 }

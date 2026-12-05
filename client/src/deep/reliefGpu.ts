@@ -138,7 +138,7 @@ void main() {
 // The surface map's own pattern (stains, joints, colour patches), apart from its light: log of the
 // map against an edge-preserving smoothing of it (a guided filter guided by itself), which keeps the
 // sharp edge of a shadow as light and takes the fine pattern out. Opaque paint hides the pattern.
-const DT_R = 8, DT_EPS = 0.03;
+const DT_R = 8, DT_EPS = 1000; // a plain blur: an edge-keeping one kept windows and carvings as light
 const DT_LOG = HEAD + `
 uniform sampler2D u_surface;
 void main() {
@@ -171,8 +171,8 @@ void main() {
   ivec2 p = px();
   float I = texelFetch(u_log, p, 0).r;
   vec2 ab = texelFetch(u_ab, p, 0).rg;
-  // log units, +-1 in 8 bits
-  o = vec4(clamp(0.5 + (I - (ab.x * I + ab.y)) * 0.5, 0.0, 1.0), 0.0, 0.0, 1.0);
+  // log units, +-2 in 8 bits (as opaque.png)
+  o = vec4(clamp(0.5 + (I - (ab.x * I + ab.y)) * 0.25, 0.0, 1.0), 0.0, 0.0, 1.0);
 }`;
 
 export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null, surface: { w: number; h: number; rgb: Float32Array } | null = null): Promise<Relief | null> {

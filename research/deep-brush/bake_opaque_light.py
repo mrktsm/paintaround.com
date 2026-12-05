@@ -8,6 +8,7 @@ Anderson's contrast ratio). Here the light is re-explained by the shape of the s
 neighbourhood, the light is fitted as a linear function of the surface's direction and distance
 (a guided filter, He et al., guided by normals from distance.f32 and log distance). Carvings,
 ledges, steps and big shadows follow the shape and stay; windows, joints and graffiti don't, and go.
+The fit blurs cast shadows' edges; sharpen_shadows puts them back where the map has them.
 
 opaque.png: 8-bit grey, 2048x1024, log(surface map luminance / opaque light) as 128 + 63.5 x,
 clamped to +-2. The client divides it out of the surface map for opaque tools (ToolRelief.texture).
@@ -17,10 +18,12 @@ clamped to +-2. The client divides it out of the surface map for opaque tools (T
 import json, sys
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, uniform_filter
+from scipy.ndimage import gaussian_filter, grey_dilation, grey_erosion, uniform_filter
 
 W, H = 2048, 1024
 R, EPS, DEPTH_WEIGHT = 16, 0.01, 1.5
+# shadow edges: within SNAP_R px of both a lit and a shaded level at least SNAP_MIN apart (log)
+SNAP_R, SNAP_MIN, SNAP_SOFT = 20, 0.5, 0.6
 
 
 def blur(a, s, valid=None):
@@ -65,6 +68,20 @@ def guided(guide, p, valid, r, eps):
     return (box(a, r) * guide).sum(-1) + box(b[..., None], r)[..., 0]
 
 
+def sharpen_shadows(q, lo):
+    """The fit blurs a cast shadow's edge over ~2R px. Where it fades between a lit and a shaded
+    level, put the edge where the surface map has it: each pixel takes the level whose side of the
+    middle it is on in the map, softly (SNAP_SOFT), so windows next to a shadow barely move."""
+    size = (2 * SNAP_R + 1, 2 * SNAP_R + 1)
+    hi, low = grey_dilation(q, size=size, mode='wrap'), grey_erosion(q, size=size, mode='wrap')
+    c = np.maximum(hi - low, 1e-3)
+    t = np.clip((q - low) / c, 0, 1)
+    ts = np.clip((np.clip((blur(lo, 0.7) - low) / c, 0, 1) - 0.5) / SNAP_SOFT + 0.5, 0, 1)
+    ts = ts * ts * (3 - 2 * ts)
+    band = np.clip((c - SNAP_MIN) / 0.15, 0, 1) * np.clip(1 - np.abs(t - 0.5) / 0.45, 0, 1)
+    return q + band * (low + c * ts - q)
+
+
 def bake(root, pid):
     meta = json.load(open(f'{root}/{pid}/meta.json'))
     d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
@@ -72,7 +89,7 @@ def bake(root, pid):
     n, valid, ok = normals(d)
     lo = np.log(np.maximum(s.mean(-1), 1e-3))
     guide = np.concatenate([n, (np.log(np.maximum(d, 1e-3)) * DEPTH_WEIGHT)[..., None]], -1)
-    q = guided(guide, lo, ok, R, EPS)
+    q = sharpen_shadows(guided(guide, lo, ok, R, EPS), lo)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
     x = (lo - q) * blur(ok.astype(np.float32), 2)
     img = np.clip(np.round(128 + 63.5 * x), 0, 255).astype(np.uint8)

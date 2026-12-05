@@ -207,6 +207,7 @@ export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): voi
       }
       st.geom = { key, basic, tex };
     }
+    g.fillSeams();
     r.drawDeepStroke({
       key: g,
       dem: g.tex,

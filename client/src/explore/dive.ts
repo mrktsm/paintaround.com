@@ -211,7 +211,7 @@ const MAP_PITCH = 84;
 /** the viewer's field of view (top to bottom) at a zoom: 90° at 0, each step halves tan(fov / 2) */
 const viewerFov = (zoom: number) => 2 * Math.atan(1 / 2 ** zoom) * 180 / Math.PI;
 
-interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number }
+interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number; ceiling: number; ceilingM: number }
 
 async function buildShell(id: string): Promise<Shell> {
   // the small file made for dives (scripts/dive-depth.mjs, 0.5 MB), else the full depth (8 MB)
@@ -278,22 +278,35 @@ async function buildShell(id: string): Promise<Shell> {
     return Math.max(ra, rb, rc) / Math.min(ra, rb, rc) < 1.25;
   };
   // indoors (next to no sky above eye level), the ceiling seen from above is the photo's ceiling inside
-  // out: leave out what's higher than CUTAWAY_M, so the dive comes down into the room like a dollhouse
+  // out: what's higher than CUTAWAY_M is drawn apart, only once the camera is under the ceiling (so the
+  // dive comes down into the room like a dollhouse, and from inside the room is whole)
   let skyUp = 0, up = 0;
   for (let j = 0; j < GH / 2; j++) for (let i = 0; i < GW; i++) { up++; if (r[j * (GW + 1) + i] < 0) skyUp++; }
   const indoor = skyUp < up * 0.02;
-  const high = (q: number) => indoor && pos[q * 3 + 2] > CUTAWAY_M;
+  // the ceiling's lowest part straight-ish up (the camera is under it below this)
+  const zs: number[] = [];
+  for (let j = 0; j < GH / 4; j++) for (let i = 0; i < GW; i += 4) { const q = j * (GW + 1) + i; if (r[q] > 0) zs.push(pos[q * 3 + 2]); }
+  zs.sort((x, y) => x - y);
+  const ceilingM = zs.length ? zs[Math.floor(zs.length * 0.1)] : CUTAWAY_M;
+  // cut under a low ceiling too (a subway's, 3 m up)
+  const cut = Math.min(CUTAWAY_M, ceilingM - 0.4);
+  const high = (q: number) => indoor && pos[q * 3 + 2] > cut;
+  const ceil = new Uint32Array(GW * GH * 6);
+  let nc = 0;
   const tri = (a: number, b: number, c2: number) => {
-    if (high(a) || high(b) || high(c2)) return;
+    if (high(a) || high(b) || high(c2)) {
+      ceil[nc++] = a; ceil[nc++] = b; ceil[nc++] = c2;
+      return;
+    }
     if (ok(a, b, c2)) { surf[ns++] = a; surf[ns++] = b; surf[ns++] = c2; } else { jumps[nj++] = a; jumps[nj++] = b; jumps[nj++] = c2; }
   };
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
     const a = j * (GW + 1) + i, b = a + 1, c2 = a + GW + 1, d = c2 + 1;
     tri(a, c2, b); tri(b, c2, d);
   }
-  const index = new Uint32Array(ns + nj);
-  index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns);
-  return { pos, uv, seen, index, count: ns, curtains: nj };
+  const index = new Uint32Array(ns + nj + nc);
+  index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns); index.set(ceil.subarray(0, nc), ns + nj);
+  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: indoor ? nc : 0, ceilingM };
 }
 
 // ── matrices (doubles, so metres stay exact at Earth scale) ──
@@ -451,7 +464,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     readyAt = performance.now();
   }, (e) => { console.warn('dive', e); failed = true; });
 
-  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null };
+  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, ceiling: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null };
 
   const mercator = MercatorCoordinate.fromLngLat(CENTER, 0), metre = mercator.meterInMercatorCoordinateUnits();
   const h = heading * Math.PI / 180, ch = Math.cos(h), sh = Math.sin(h);
@@ -553,6 +566,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         g.uniform1f(loc.u_opacity, opacity * state.curtains);
         g.drawElements(g.TRIANGLES, sh0.curtains, g.UNSIGNED_INT, sh0.count * 4);
       }
+      if (sh0.ceiling > 0 && state.ceiling > 0.01) {
+        g.uniform1f(loc.u_opacity, opacity * state.ceiling);
+        g.drawElements(g.TRIANGLES, sh0.ceiling, g.UNSIGNED_INT, (sh0.count + sh0.curtains) * 4);
+      }
       g.bindVertexArray(null);
     },
   };
@@ -610,6 +627,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
     state.satMix = g * g * (3 - 2 * g);
     state.offspot = smoothstep(3, 12, away);
+    // indoors: the ceiling once under it
+    state.ceiling = shell ? 1 - smoothstep(shell.ceilingM - 1.5, shell.ceilingM - 0.2, p.alt) : 0;
     state.round = 1 - smoothstep(0.2, 4, away); // (the last few metres: it barely moves by then)
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);

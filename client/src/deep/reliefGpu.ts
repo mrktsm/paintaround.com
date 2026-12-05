@@ -64,9 +64,12 @@ void main() {
   o = vec4(acc / 27.0, 0.0, 0.0, 1.0);
 }`;
 
+// A real groove is the wall's own colour, only darker, on a surface whose own colour is even; a drawn line
+// (graffiti's outlines, which the soft half-size albedo map can't divide out) changes the colour or sits
+// on an edge of the surface colour. There, dark lines and grain aren't relief.
 const COMBINE = HEAD + `
-uniform sampler2D u_lum, u_closed, u_blur, u_mat;
-uniform int u_hasMat;
+uniform sampler2D u_lum, u_closed, u_blur, u_mat, u_photo, u_albedo;
+uniform int u_hasMat, u_hasAlbedo;
 uniform ivec2 u_matSize;
 uniform vec4 u_sub[${SUBSTRATE.length}]; // porous, stick, patchy, mirror
 void main() {
@@ -81,8 +84,22 @@ void main() {
   }
   vec4 sub = u_sub[s];
   float L = texelFetch(u_lum, p, 0).r;
-  float groove = clamp((texelFetch(u_closed, p, 0).r - L) / ${(0.6).toFixed(3)} * sub.x, 0.0, 1.0);
-  float grain = clamp((L - texelFetch(u_blur, p, 0).r) / ${(0.15).toFixed(3)}, -1.0, 1.0);
+  float drawn = 0.0;
+  if (u_hasAlbedo == 1) {
+    vec2 uv = (vec2(p) + 0.5) / vec2(u_size), d = 3.0 / vec2(u_size);
+    vec3 c = texelFetch(u_photo, p, 0).rgb + 0.03, a = texture(u_albedo, uv).rgb + 0.03;
+    drawn = smoothstep(0.04, 0.1, length(c / (c.r + c.g + c.b) - a / (a.r + a.g + a.b)));
+    // the surface colour's own edges: a plain wall's albedo is smooth (its grooves' shadows are light,
+    // not colour); a drawing's is not
+    float e = 0.0, la = log(dot(a, vec3(0.3, 0.59, 0.11)));
+    for (int k = 0; k < 8; k++) {
+      vec2 o = vec2(cos(float(k) * 0.785), sin(float(k) * 0.785)) * d;
+      e = max(e, abs(log(dot(texture(u_albedo, uv + o).rgb + 0.03, vec3(0.3, 0.59, 0.11))) - la));
+    }
+    drawn = max(drawn, smoothstep(0.05, 0.15, e));
+  }
+  float groove = (1.0 - drawn) * clamp((texelFetch(u_closed, p, 0).r - L) / ${(0.6).toFixed(3)} * sub.x, 0.0, 1.0);
+  float grain = (1.0 - drawn) * clamp((L - texelFetch(u_blur, p, 0).r) / ${(0.15).toFixed(3)}, -1.0, 1.0);
   float smooth_ = min(1.0, sub.x);
   float leaf = clamp((grain + 0.25) / 0.3, 0.0, 1.0);
   float stick = sub.y * (1.0 - sub.z * (1.0 - leaf));
@@ -115,7 +132,7 @@ const GF_AB = HEAD + `
 uniform sampler2D u_mean;
 void main() {
   vec4 m = texelFetch(u_mean, px(), 0); // mean I, P, II, IP
-  float a = (m.w - m.x * m.y) / (m.z - m.x * m.x + ${GF_EPS});
+  float a = (m.w - m.x * m.y) / (m.z - m.x * m.x + ${GF_EPS.toFixed(4)});
   o = vec4(a, m.y - a * m.x, 0.0, 0.0);
 }`;
 const GF_FINAL = HEAD + `
@@ -168,7 +185,7 @@ const DT_AB = HEAD + `
 uniform sampler2D u_mean;
 void main() {
   vec4 m = texelFetch(u_mean, px(), 0); // mean I, II
-  float v = max(0.0, m.y - m.x * m.x), a = v / (v + ${DT_EPS});
+  float v = max(0.0, m.y - m.x * m.x), a = v / (v + ${DT_EPS.toFixed(1)});
   o = vec4(a, m.x * (1.0 - a), 0.0, 0.0);
 }`;
 const DT_OUT = HEAD + `
@@ -268,7 +285,7 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
     gl.useProgram(combine);
     gl.uniform4fv(gl.getUniformLocation(combine, 'u_sub'), SUBSTRATE.flatMap((t) => [t.porous, t.stick, t.patchy, t.mirror]));
     gl.uniform2i(gl.getUniformLocation(combine, 'u_matSize'), mat?.w ?? 1, mat?.h ?? 1);
-    run(combine, out, { u_lum: lum, u_closed: b, u_blur: blur, u_mat: matTex }, { u_hasMat: mat ? 1 : 0 });
+    run(combine, out, { u_lum: lum, u_closed: b, u_blur: blur, u_mat: matTex, u_photo: photoTex, u_albedo: albedoTex }, { u_hasMat: mat ? 1 : 0, u_hasAlbedo: albedo ? 1 : 0 });
     // people: snap the mask's edges to the photo
     const personClass = SUBSTRATE.findIndex((t) => t.stick < 1);
     let result = out;

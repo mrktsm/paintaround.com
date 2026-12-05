@@ -928,8 +928,3 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
 .ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-ctrl, .ex-map__canvas .maplibregl-marker { transition: opacity 0.3s ease; } /* the place's controls: the same pace */
 .ex--dive-street > *:not(.ex-map), .ex--dive-street .ex-map > *:not(.ex-map__canvas), .ex--dive-street .ex-map__canvas .maplibregl-ctrl,
 .ex--dive-street .ex-map__canvas .maplibregl-marker { opacity: 0 !important; }
-/* on a phone the sheet gets out of the way the moment a dive starts (it covered half the flight), and
-   comes back with the map */
-.ex--phone .ex-sheet { translate: 0 0; }
-.ex--phone .ex-sheet:not(.is-dragging) { transition: transform 0.48s cubic-bezier(0.2, 0.9, 0.25, 1), background-color 0.3s ease, translate 0.3s ease; }
-.ex--phone.ex--diving .ex-sheet { translate: 0 110%; }

@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { BODY_R, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
+import { BODY_R, hazeAt, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -676,7 +676,13 @@ export class GeodesicMap {
               k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body);
             }
           }
-          R = srgb8((lin8(R) * k + sheen) * shade[0]); G = srgb8((lin8(G) * k + sheen) * shade[1]); B = srgb8((lin8(B) * k + sheen) * shade[2]);
+          let lr = (lin8(R) * k + sheen) * shade[0], lg = (lin8(G) * k + sheen) * shade[1], lb = (lin8(B) * k + sheen) * shade[2];
+          if (relief?.map.haze) {
+            // the air between: far paint fades towards the sky's colour at the horizon (the shader does the same)
+            const h = hazeAt(relief.map, u, v), c = relief.map.haze.color;
+            lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
+          }
+          R = srgb8(lr); G = srgb8(lg); B = srgb8(lb);
         }
         const edge = Math.min(1, (sw - 0.5) * 2);
         const q = (oy * ow + ox) * 4;

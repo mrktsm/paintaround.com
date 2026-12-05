@@ -190,6 +190,11 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
         || DEPTH_VARIANT && await readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`)
         || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
       if (r && opaque) r.detail = opaque;
+      if (r) {
+        const [hz, hc] = await Promise.all([readOpaque(`/deep-layers/${imageId}/haze.png`),
+          fetch(`/deep-layers/${imageId}/haze.json`).then((x) => (x.ok ? x.json() as Promise<{ color: [number, number, number] }> : null)).catch(() => null)]);
+        if (hz && hc?.color) r.haze = { ...hz, color: hc.color };
+      }
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
       return r;
@@ -326,6 +331,16 @@ export function patternAt(r: Relief, u: number, v: number): number {
   const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
   const val = (d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy;
   return Math.exp(((val / 255) - 0.5) * 4);
+}
+
+/** How much air is between the camera and this point (Relief.haze), 0 without a haze map. Bilinear. */
+export function hazeAt(r: Relief, u: number, v: number): number {
+  const d = r.haze;
+  if (!d) return 0;
+  const x = u * d.w - 0.5, y = Math.min(d.h - 1, Math.max(0, v * d.h - 0.5));
+  const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
+  const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
+  return ((d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy) / 255;
 }
 
 /** Paint as a layer of its own (ToolRelief.body): from the tool drawing's coverage BODY_R decal px

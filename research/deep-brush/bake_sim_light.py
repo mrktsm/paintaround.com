@@ -29,6 +29,7 @@ from bake_opaque_light import W, H, blur, guided, sharpen_shadows, save_light, n
 SIM_WEIGHT = 2.0   # how strongly the guided fit follows the render, against the shape
 BUMP_BLUR = 3      # px: surface directions finer than this are the stone's bumps
 BUMP_GAIN = 1.0
+CONTRAST = 1.8
 DETAIL_BLUR, DETAIL_MAX = 3, 0.35
 PHOTO_DIR = '/Users/markotsymbaluk/Desktop/streetview/public/panorama-pool'
 
@@ -84,6 +85,10 @@ def bake(root, pid):
         keep = blur(keep.astype(np.float32), 1.5)
         q = q + fine * keep
         print(pid, f'carving detail {np.abs((fine * keep)[ok]).mean():.3f}')
+    # 5. light contrast: the photo's light is tone-mapped flat; sunlit faces should be several times
+    #    brighter than shaded ones (chosen by eye at Piazza Bologni, Dec 2026)
+    med = np.median(q[ok])
+    q = med + (q - med) * CONTRAST
     print(pid, f'{save_light(f"{root}/{pid}/opaque-sim.png", lo, q, ok):.3f} mean |log| taken out; bumps {np.abs(bump[ok]).mean():.3f}')
 
 

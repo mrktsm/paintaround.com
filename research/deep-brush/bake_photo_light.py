@@ -48,7 +48,7 @@ def bake(root, photos, pid):
     # form: smoothing leaves flat blocks of sun and shade, so columns don't round. Light the surface
     # directions (MoGe-2's, sharp) by the sun (SUN="elev,az", as sim.py found it) where the photo is
     # sunlit, by the sky where it's in shade, and add how much that varies around its neighbourhood
-    npath = Path(f'{root}/{pid}/trial/normals-moge2.png')
+    npath = Path(f'{root}/{pid}/trial/' + os.environ.get('NORMALS', 'normals-moge2.png'))
     if npath.exists() and os.environ.get('SUN'):
         n = np.asarray(Image.open(npath).convert('RGB')).astype(np.float32) / 255 * 2 - 1
         n = np.stack([blur(n[..., i], 1.0, ok) for i in range(3)], -1)
@@ -58,11 +58,11 @@ def bake(root, photos, pid):
         sunny = np.clip((q - np.percentile(q[ok], 40)) / 0.8, 0, 1)
         shade = sunny * (np.maximum((n * L).sum(-1), 0) * 0.8 + 0.2) + (1 - sunny) * (0.55 + 0.45 * n[..., 1])
         form = np.log(np.maximum(shade, 0.05))
-        form = np.clip(form - blur(form, FORM_BLUR, ok), -FORM_MAX, FORM_MAX)
+        form = np.clip((form - blur(form, FORM_BLUR, ok)) * float(os.environ.get('FORM_GAIN', 1)), -FORM_MAX, FORM_MAX)
         q = q + form * ok
         print(pid, f'form {np.abs(form[ok]).mean():.3f}')
     q = q + np.median((lo - q)[ok])  # same overall level as the surface map
-    print(pid, f'{save_light(f"{root}/{pid}/opaque-photo.png", lo, q, ok):.3f} mean |log| from the surface map; dark surfaces lifted {lift[ok].mean():.3f}')
+    print(pid, f'{save_light(f"{root}/{pid}/opaque-{os.environ.get('TAG', 'photo')}.png", lo, q, ok):.3f} mean |log| from the surface map; dark surfaces lifted {lift[ok].mean():.3f}')
 
 
 if __name__ == '__main__':

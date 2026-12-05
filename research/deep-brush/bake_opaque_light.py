@@ -14,8 +14,18 @@ opaque.png: 8-bit grey, 2048x1024, log(surface map luminance / opaque light) as 
 clamped to +-2. The client divides it out of the surface map for opaque tools (ToolRelief.texture).
 
   python bake_opaque_light.py DEEP_LAYERS_DIR id [id ...]
+
+Uses trial_models.py's outputs when a place has them in DEEP_LAYERS_DIR/<id>/trial/
+(normals-marigold_normals.png, shading-rgbx.png).
+  With Marigold normals there, they replace the normals worked out from distance.f32: much sharper
+  (fountain tiers, steps, pilasters), same licence as the lighting model (OpenRAIL++).
+  With RGB<->X shading there, also writes opaque-rgbx.png: that shading with whatever in it moves
+  together with the surface colour (albedo.jpg) taken out, window by window. Crisper and with less
+  of the photo in it than the shape fit at all four test places (Dec 2026), but RGB<->X is under
+  Adobe's research licence: the client only uses it with ?light=rgbx.
 """
 import json, sys
+from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter, grey_dilation, grey_erosion, uniform_filter
@@ -103,11 +113,43 @@ def flat_pictures(root, pid):
     return np.clip(blur((cls == SIGN).astype(np.float32), 2) * 1.5, 0, 1)
 
 
+def model_normals(trial, pid, fallback):
+    try:
+        n = np.asarray(Image.open(f'{trial}/normals-marigold_normals.png')).astype(np.float32) / 255 * 2 - 1
+    except FileNotFoundError:
+        return fallback
+    bad = np.linalg.norm(n, axis=-1) < 0.5  # no camera saw it
+    n[bad] = fallback[bad]
+    return n / (np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9)
+
+
+UNLEAK_R = 8
+
+
+def without_colour_pattern(ls, albedo_log):
+    """ls minus its part that moves with the surface colour's fine pattern, fitted per window."""
+    Ab = albedo_log - blur(albedo_log, 6)
+    Sb = ls - blur(ls, 6)
+    one = np.ones_like(Ab)
+    cnt = box(one, UNLEAK_R)
+    mA, mS = box(Ab, UNLEAK_R) / cnt, box(Sb, UNLEAK_R) / cnt
+    a = np.clip((box(Ab * Sb, UNLEAK_R) / cnt - mA * mS) / (box(Ab * Ab, UNLEAK_R) / cnt - mA * mA + 1e-3), 0, 1.5)
+    return ls - box(a, UNLEAK_R) / cnt * Ab
+
+
+def save_light(path, lo, q, ok):
+    x = (lo - q) * blur(ok.astype(np.float32), 2)
+    Image.fromarray(np.clip(np.round(128 + 63.5 * x), 0, 255).astype(np.uint8), 'L').save(path, optimize=True)
+    return np.abs(x[ok]).mean()
+
+
 def bake(root, pid):
+    trial = f'{root}/{pid}/trial'
     meta = json.load(open(f'{root}/{pid}/meta.json'))
     d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
     s = np.fromfile(f'{root}/{pid}/{meta["surface"]}', np.float16).astype(np.float32).reshape(H, W, 3)
     n, valid, ok = normals(d)
+    n = model_normals(trial, pid, n)
     lo = np.log(np.maximum(s.mean(-1), 1e-3))
     ld = np.log(np.maximum(d, 1e-3))
     # Pictures are flat: the depth model reads a mural's arches and faces as relief, and the light
@@ -122,10 +164,13 @@ def bake(root, pid):
     guide = np.concatenate([n, (ld * DEPTH_WEIGHT)[..., None]], -1)
     q = sharpen_shadows(guided(guide, lo, ok, R, EPS), lo)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
-    x = (lo - q) * blur(ok.astype(np.float32), 2)
-    img = np.clip(np.round(128 + 63.5 * x), 0, 255).astype(np.uint8)
-    Image.fromarray(img, 'L').save(f'{root}/{pid}/opaque.png', optimize=True)
-    print(pid, f'{np.abs(x[ok]).mean():.3f} mean |log| taken out')
+    print(pid, f'{save_light(f"{root}/{pid}/opaque.png", lo, q, ok):.3f} mean |log| taken out')
+    if Path(f'{trial}/shading-rgbx.png').exists():
+        ls = (np.asarray(Image.open(f'{trial}/shading-rgbx.png')).astype(np.float32) - 200) / 40
+        ls = np.where(ok, ls - np.median(ls[ok]) + np.median(lo[ok]), lo)
+        alb = np.asarray(Image.open(f'{root}/{pid}/albedo.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+        q2 = without_colour_pattern(ls, np.log(np.maximum((alb ** 2.2).mean(-1), 1e-3)))
+        print(pid, f'rgbx: {save_light(f"{root}/{pid}/opaque-rgbx.png", lo, q2, ok):.3f} mean |log| taken out')
 
 
 if __name__ == '__main__':

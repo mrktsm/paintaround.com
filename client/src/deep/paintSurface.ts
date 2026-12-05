@@ -183,7 +183,7 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
     .then(async (r) => {
       // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
-      const opaque = r && await readOpaque(`/deep-layers/${imageId}/opaque.png`);
+      const opaque = r && (OPAQUE_LIGHT === 'rgbx' && await readOpaque(`/deep-layers/${imageId}/opaque-rgbx.png`) || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
       if (r && opaque) r.detail = opaque;
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
@@ -191,6 +191,13 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
     });
   reliefJobs.set(imageId, job);
 }
+
+/** Experiment (?light=rgbx, remembered; ?light=0 to stop): opaque paint lit by RGB<->X's shading
+ * (opaque-rgbx.png) instead of the shape fit. Crisper; RGB<->X is under Adobe's research licence. */
+const LIGHT_KEY = 'paintaround-opaque-light';
+const lightFlag = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('light');
+if (lightFlag !== null) { try { if (lightFlag === '0') localStorage.removeItem(LIGHT_KEY); else localStorage.setItem(LIGHT_KEY, lightFlag); } catch { /* private mode */ } }
+const OPAQUE_LIGHT = (() => { try { return localStorage.getItem(LIGHT_KEY); } catch { return null; } })();
 
 /** The place's opaque.png (research/deep-brush/bake_opaque_light.py): the surface map's pattern as
  * Relief.detail, worked out from the scene's shape. Grey, so no alpha to premultiply. */

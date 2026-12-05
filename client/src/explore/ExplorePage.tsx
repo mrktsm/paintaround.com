@@ -102,6 +102,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     const d = startDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, previewUrl: place.previewUrl, thumbnailView: place.thumbnailView });
     dive.current = d;
     root.current?.classList.add('ex--diving'); // nothing on the map is clickable meanwhile
+    setDetent('collapsed'); // on a phone the sheet folds down out of the way, as if you'd swiped it
     let opened = false;
     const openPlace = () => { if (!opened) { opened = true; navigate(placePath(id)); } };
     void d.dive(() => onStreet(true), openPlace).then(ok => {

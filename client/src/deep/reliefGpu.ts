@@ -20,12 +20,18 @@ out vec4 o;
 ivec2 px() { return ivec2(gl_FragCoord.xy); }
 `;
 
+// The photo's brightness; divided by the surface's own colour (albedo.jpg) where the place has it, so
+// what's left is light and shade: a groove is dark because it's in shadow, and a line drawn or painted
+// on the wall (graffiti) isn't one (Dec 2026: crayon skipped along graffiti, redrawing it flat).
 const LUM = HEAD + `
-uniform sampler2D u_photo;
+uniform sampler2D u_photo, u_albedo;
+uniform int u_hasAlbedo;
 float lin(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float lum(vec3 c) { return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b); }
 void main() {
-  vec3 c = texelFetch(u_photo, px(), 0).rgb;
-  o = vec4(log(max(1e-3, 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b))), 0.0, 0.0, 1.0);
+  float l = log(max(1e-3, lum(texelFetch(u_photo, px(), 0).rgb)));
+  if (u_hasAlbedo == 1) l -= log(max(0.02, lum(texture(u_albedo, (vec2(px()) + 0.5) / vec2(u_size)).rgb)));
+  o = vec4(l, 0.0, 0.0, 1.0);
 }`;
 
 // max or min over 7 neighbours; along rows it wraps around (a 360 panorama), along columns it clamps
@@ -175,7 +181,7 @@ void main() {
   o = vec4(clamp(0.5 + (I - (ab.x * I + ab.y)) * 0.25, 0.0, 1.0), 0.0, 0.0, 1.0);
 }`;
 
-export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null, surface: { w: number; h: number; rgb: Float32Array } | null = null): Promise<Relief | null> {
+export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null, surface: { w: number; h: number; rgb: Float32Array } | null = null, albedo: TexImageSource | null = null): Promise<Relief | null> {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, premultipliedAlpha: false });
@@ -242,7 +248,14 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
       for (const [name, v] of Object.entries(ints)) gl.uniform1i(gl.getUniformLocation(p, name), v);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
-    run(program(LUM), lum, { u_photo: photoTex });
+    let albedoTex: WebGLTexture | null = null;
+    if (albedo) {
+      albedoTex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, albedoTex);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, albedo);
+    }
+    run(program(LUM), lum, { u_photo: photoTex, u_albedo: albedoTex }, { u_hasAlbedo: albedo ? 1 : 0 });
     const extreme = program(EXTREME);
     run(extreme, a, { u_src: lum }, { u_rows: 1, u_max: 1 });
     run(extreme, b, { u_src: a }, { u_rows: 0, u_max: 1 });

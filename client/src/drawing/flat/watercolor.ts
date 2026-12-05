@@ -10,8 +10,8 @@ import type { Unprojector } from "./types";
  * via the grow() subdivision algorithm. Re-renders to offscreen canvas
  * only when new points arrive, blits each frame for flicker-free display.
  *
- * Color mixing happens naturally through alpha compositing —
- * each stroke is ~40% max opacity, overlaps blend automatically.
+ * Dense enough to cover in the middle (paint must look opaque, Dec 2026; it was ~40%), the
+ * layers still thinning out towards the organic edge.
  */
 export class WatercolorBrush {
   basicX: number = 0;
@@ -137,7 +137,7 @@ export class WatercolorBrush {
     const [r, g, b] = this._getRGB();
 
     const numLayers = 50;
-    const alpha = 1.5 / numLayers;
+    const alpha = 4 / numLayers;
     this._offCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
     let base = poly.grow().grow();

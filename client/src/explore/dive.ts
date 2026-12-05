@@ -92,6 +92,9 @@ const ROOF_M = 32;
 /** metres up where tilting up to eye level starts */
 const TILT_M = 12;
 const DIVE_MS = 2800;
+/** a dive to a place far off for how high you are climbs first: this share of the move, travelling
+ * this share of the way across while it does, taking up to this much longer */
+const CLIMB_SHARE = 0.35, CLIMB_ACROSS = 0.2, CLIMB_MS = 1400;
 /** the place (its controls) opens this long before landing, ms */
 const PLACE_MS = 750; // (the easing barely moves in its last third of a second: it has to be while it visibly lands)
 const RISE_MS = 2300;
@@ -499,18 +502,31 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   /** down onto the spot in a straight line at a steady rate (height as a ratio), tilting up to eye
    * level only from TILT_M down. Facing `streetBearing` in the street; any turn from the start's
    * bearing to it happens while it's still the map (above STREET_M), never in the 3D */
+  /** how high a dive from `alt` metres up and `d` metres away climbs first (no climb when it's near) */
+  const climbTo = (d: number, alt: number) => (d > alt * 0.5 ? Math.max(alt, d * 1.6) : alt);
   const swoopFrom = (start: Pose, streetBearing = start.bearing): Path => {
     const d0 = distanceTo(start);
     const toward = unwrap(streetBearing, start.bearing);
     const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * mPerLng, (start.lat - CENTER[1]) * 111_320) * 180 / Math.PI : 0;
     const alt0 = Math.max(start.alt, EYE * 2), lnA = Math.log(alt0), lnB = Math.log(EYE);
-    const sStreet = Math.max(0, Math.log(alt0 / STREET_M) / Math.log(alt0 / EYE)); // where it stops being the map
+    // far off for how high you are (zoomed in, picking a place across town): up first, so it's a
+    // flight over the map and not a skim across it, then down the straight line from the top
+    const peak = climbTo(d0, alt0), lnP = Math.log(peak), UP = peak > alt0 ? CLIMB_SHARE : 0;
+    const sStreet = UP + (1 - UP) * Math.max(0, Math.log(peak / STREET_M) / Math.log(peak / EYE)); // where it stops being the map
     return {
       at(s) {
-        const alt = Math.exp(mix(lnA, lnB, s));
-        // one straight line from the camera to the spot: what you clicked stays where it is on screen
-        // and grows (it's on the line of sight), centring only in the last metres
-        const [lng, lat] = offset(from, d0 * (alt - EYE) / (alt0 - EYE));
+        let alt: number, away: number;
+        if (s < UP) {
+          const u = s / UP, e = u * u * (3 - 2 * u);
+          alt = Math.exp(mix(lnA, lnP, e));
+          away = d0 * (1 - CLIMB_ACROSS * e);
+        } else {
+          // one straight line from the camera to the spot: what you clicked stays where it is on screen
+          // and grows (it's on the line of sight), centring only in the last metres
+          alt = Math.exp(mix(lnP, lnB, UP ? (s - UP) / (1 - UP) : s));
+          away = d0 * (UP ? 1 - CLIMB_ACROSS : 1) * (alt - EYE) / (peak - EYE);
+        }
+        const [lng, lat] = offset(from, away);
         const tq = Math.min(1, Math.max(0, Math.log(TILT_M / alt) / Math.log(TILT_M / EYE)));
         const turn = sStreet > 0 ? smoothstep(0, sStreet, s) : 1;
         return { lng, lat, alt, bearing: mix(start.bearing, toward, turn), pitch: 90 * tq * tq * (3 - 2 * tq) };
@@ -569,7 +585,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         setMapKept(true);
         onPlace?.();
       };
-      const ok = await run(p0, 0, 1, DIVE_MS + 400 * Math.max(0, Math.log10(start.alt / 1000)), (at, left) => {
+      const top = climbTo(distanceTo(start), Math.max(start.alt, EYE * 2));
+      const climb = top > start.alt ? CLIMB_MS * Math.min(1, Math.log10(top / start.alt)) : 0;
+      const ok = await run(p0, 0, 1, DIVE_MS + climb + 400 * Math.max(0, Math.log10(top / 1000)), (at, left) => {
         if (p0.at(at).alt < STREET_M) tell();
         if (left < PLACE_MS) open();
       });

@@ -133,7 +133,7 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
   pencil: { dry: 0.5, pool: 0, tooth: 0.3, sheen: 0.45, texture: 0, body: 0.6, reflect: 0 },
   marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1, reflect: 0 },
   fountainPen: { dry: 0.15, pool: 0, tooth: 0, sheen: 0.45, texture: 0, body: 1, reflect: 0 },
-  watercolor: { dry: 0.05, pool: 0.15, tooth: 0, sheen: 0.25, texture: 0, body: 0.7, reflect: 0 },
+  watercolor: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1, reflect: 0 }, // the paint brush: wet, glossy, thick
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';

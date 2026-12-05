@@ -6,7 +6,7 @@
  * same brush gets exactly the drawer's pixels.
  */
 import getStroke from 'perfect-freehand';
-import { mulberry32, pencilGrain, pencilLook, strokeToPolygon, WCPoly, type Vec2 } from './brushParts';
+import { BristleBrush, mulberry32, pencilGrain, pencilLook } from './brushParts';
 
 export type ToolType = 'pencil' | 'marker' | 'crayon' | 'fountainPen' | 'watercolor';
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -346,56 +346,36 @@ class FountainTool extends DecalTool {
   }
 }
 
-/** Watercolour (after BarneyCodes): many thin layers with organic edges, added per segment. */
-class WatercolorTool extends DecalTool {
-  private pts: Vec2[] = [];
-  private rgb = '0, 0, 0';
-  begin(x: number, y: number): void {
-    super.begin(x, y);
-    this.pts = [{ x, y }];
+/** Paint brush: a loaded brush of bristles (deep/brushParts: BristleBrush). The tool is still called
+ * 'watercolor' in saved strokes; it was one until Dec 2026. */
+class BrushTool extends DecalTool {
+  brush: BristleBrush | null = null;
+  private rgb(): [number, number, number] {
     const c = document.createElement('canvas').getContext('2d')!;
     c.fillStyle = this.color;
     const hex = String(c.fillStyle);
-    this.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ');
+    return hex.startsWith('#') ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
+  }
+  resume(prev: DecalTool): void {
+    if (prev instanceof BrushTool && prev.brush) { this.brush = prev.brush; this.brush.moveOn(); }
   }
   protected paint(pts: Pt[], dist: number): void {
-    // a layered segment is expensive: a few per frame, longer when moving fast
-    const min = Math.max(3, dist / 4);
-    for (const q of pts) {
-      const l = this.pts[this.pts.length - 1];
-      if (Math.hypot(q[0] - l.x, q[1] - l.y) < min && q !== pts[pts.length - 1]) continue;
-      if (Math.hypot(q[0] - l.x, q[1] - l.y) < 3) continue;
-      this.pts.push({ x: q[0], y: q[1] });
-      this.segment();
-    }
-  }
-  private segment(): void {
-    const len = this.pts.length, overlap = Math.min(3, len - 1);
-    const seg = this.pts.slice(len - overlap - 1);
-    const verts = strokeToPolygon(seg, this.size * 4);
-    if (verts.length < 3) return;
-    let base = new WCPoly(verts, undefined, this.rand).grow().grow();
-    const layers = 50;
-    const polys: WCPoly[] = [];
-    for (let i = 0; i < layers; i++) {
-      if (i === Math.floor(layers / 3) || i === Math.floor((2 * layers) / 3)) base = base.grow().grow();
-      polys.push(base.grow());
-    }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of polys) for (const v of p.vertices) { x0 = Math.min(x0, v.x); y0 = Math.min(y0, v.y); x1 = Math.max(x1, v.x); y1 = Math.max(y1, v.y); }
-    this.layer.touch(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
-    const ctx = this.layer.ctx;
-    ctx.fillStyle = `rgba(${this.rgb}, ${8 / layers})`; // covers in the middle (as flat/watercolor.ts)
-    for (const p of polys) p.draw(ctx);
+    void dist;
+    this.brush ??= new BristleBrush(this.rand, this.rgb(), this.size * BRUSH_WIDTH);
+    const path = [this.last, ...pts];
+    this.layer.touch(...bounds(path, this.brush.width * 0.75 + 4));
+    this.brush.paint(this.layer.ctx, path.map(([x, y]) => ({ x, y })));
   }
 }
+/** the brush's width: this many times the tool's size (decal px) */
+export const BRUSH_WIDTH = 12;
 
 export function makeDecalTool(type: ToolType, layer: DecalLayer, color: string, size: number, seed: number): DecalTool {
   switch (type) {
     case 'marker': return new MarkerTool(layer, color, size, seed);
     case 'crayon': return new CrayonTool(layer, color, size, seed);
     case 'fountainPen': return new FountainTool(layer, color, size, seed);
-    case 'watercolor': return new WatercolorTool(layer, color, size, seed);
+    case 'watercolor': return new BrushTool(layer, color, size, seed);
     default: return new PencilTool(layer, color, size, seed);
   }
 }

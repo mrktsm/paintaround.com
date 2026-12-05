@@ -1,17 +1,11 @@
-import { mulberry32, strokeToPolygon, WCPoly, type Vec2 } from "../../deep/brushParts";
+import { BristleBrush, mulberry32, type Vec2 } from "../../deep/brushParts";
+import { BRUSH_WIDTH } from "../../deep/decalTools";
 import type { Unprojector } from "./types";
 
 /**
- * Watercolor brush — renders the full BarneyCodes watercolor algorithm live.
- * Same public interface as Pen/ChalkBrush.
- *
- * Builds a stroke-outline polygon from all points collected so far,
- * then renders 50 semi-transparent layers with organic edge deformation
- * via the grow() subdivision algorithm. Re-renders to offscreen canvas
- * only when new points arrive, blits each frame for flicker-free display.
- *
- * Dense enough to cover in the middle (paint must look opaque, Dec 2026; it was ~40%), the
- * layers still thinning out towards the organic edge.
+ * The paint brush where a place has no 3D data: a loaded brush of bristles (deep/brushParts:
+ * BristleBrush), the same as on 3D surfaces. Painted onto an offscreen canvas as points arrive,
+ * blitted every frame. (Called watercolor in saved strokes: it was one until Dec 2026.)
  */
 export class WatercolorBrush {
   basicX: number = 0;
@@ -35,6 +29,9 @@ export class WatercolorBrush {
   }
   private _history: { basicX: number; basicY: number; width: number }[] = [];
   private _screenPoints: Vec2[] = [];
+  private _brush: BristleBrush | null = null;
+  /** screen points already painted */
+  private _painted = 0;
 
   private _offscreen: HTMLCanvasElement;
   private _offCtx: CanvasRenderingContext2D;
@@ -118,37 +115,11 @@ export class WatercolorBrush {
     return this._cachedRGB;
   }
 
-  /**
-   * Render watercolor for just the newest segment and accumulate
-   * onto the offscreen canvas. Existing paint stays untouched.
-   */
+  /** Paint the points that arrived since the last frame onto the offscreen canvas. */
   private _renderSegment(fovScale: number): void {
-    const len = this._screenPoints.length;
-    if (len < 2) return;
-
-    const overlap = Math.min(3, len - 1);
-    const segPoints = this._screenPoints.slice(len - overlap - 1);
-
-    const strokeWidth = this.size * fovScale * 4;
-    const polyVerts = strokeToPolygon(segPoints, strokeWidth);
-    if (polyVerts.length < 3) return;
-
-    const poly = new WCPoly(polyVerts, undefined, this._rand);
-    const [r, g, b] = this._getRGB();
-
-    const numLayers = 50;
-    const alpha = 8 / numLayers;
-    this._offCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
-
-    let base = poly.grow().grow();
-
-    for (let i = 0; i < numLayers; i++) {
-      if (i === Math.floor(numLayers / 3) || i === Math.floor(2 * numLayers / 3)) {
-        base = base.grow().grow();
-      }
-      base.grow().draw(this._offCtx);
-    }
-
+    this._brush ??= new BristleBrush(this._rand, this._getRGB(), this.size * BRUSH_WIDTH * fovScale);
+    this._brush.paint(this._offCtx, this._screenPoints.slice(this._painted));
+    this._painted = this._screenPoints.length;
     this._dirty = false;
   }
 
@@ -185,7 +156,6 @@ export class WatercolorBrush {
         });
         if (this._history.length > 500) this._history.shift();
         this._screenPoints.push({ x, y });
-        if (this._screenPoints.length > 500) this._screenPoints.shift();
         this._dirty = true;
       }
     }

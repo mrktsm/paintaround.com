@@ -86,7 +86,7 @@ const PENS: { tool: Tool; label: string; picture: (color: string, active: boolea
   { tool: 'eraser', label: 'Eraser', picture: (_, active) => <Eraser active={active} /> },
   { tool: 'crayon', label: 'Crayon', picture: c => <TippedPen name="crayon" color={c} height={390} /> },
   { tool: 'fountainPen', label: 'Fountain pen', picture: c => <FountainPen color={c} /> },
-  { tool: 'watercolor', label: 'Watercolor', picture: c => <TippedPen name="watercolor" color={c} height={318} /> },
+  { tool: 'watercolor', label: 'Paint brush', picture: c => <TippedPen name="watercolor" color={c} height={318} /> },
 ];
 
 /** The pens scroll sideways on narrow screens: fade out the side there is more on. */

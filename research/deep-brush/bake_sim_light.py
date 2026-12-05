@@ -21,6 +21,7 @@ Inputs per place, in DEEP_LAYERS_DIR/<id>/:
   python bake_sim_light.py DEEP_LAYERS_DIR id
 """
 import os, sys
+from pathlib import Path
 import numpy as np
 from PIL import Image
 from bake_opaque_light import W, H, blur, guided, sharpen_shadows, save_light, normals, flat_pictures, R, EPS, DEPTH_WEIGHT
@@ -28,6 +29,8 @@ from bake_opaque_light import W, H, blur, guided, sharpen_shadows, save_light, n
 SIM_WEIGHT = 2.0   # how strongly the guided fit follows the render, against the shape
 BUMP_BLUR = 3      # px: surface directions finer than this are the stone's bumps
 BUMP_GAIN = 1.0
+DETAIL_BLUR, DETAIL_MAX = 3, 0.35
+PHOTO_DIR = '/Users/markotsymbaluk/Desktop/streetview/public/panorama-pool'
 
 
 def bake(root, pid):
@@ -61,6 +64,26 @@ def bake(root, pid):
         return sunny * np.maximum((nn * L).sum(-1), 0) + 0.35 * (nn[..., 1] * 0.5 + 0.5) + 0.15
     bump = np.clip(np.log(shade(n) / shade(ns)), -0.5, 0.5) * BUMP_GAIN
     q = q + np.where(ok, bump, 0)
+
+    # 4. fine carving detail from the photo divided by the surface's own colour (albedo.jpg): the
+    #    carvings' light without the wall's colours (pink pilasters on a white wall). Only the fine
+    #    part, and not on glass, metal, plants or people, nor where the colour map calls the surface
+    #    near-black (windows, where dividing makes them glow).
+    if Path(f'{root}/{pid}/albedo.jpg').exists():
+        photo = np.asarray(Image.open(PHOTO_DIR + f'/{pid}.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+        alb = np.asarray(Image.open(f'{root}/{pid}/albedo.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+        la = (alb ** 2.2).mean(-1)
+        ls = np.log(np.maximum((photo ** 2.2).mean(-1), 1e-3)) - np.log(np.maximum(la, 1e-3))
+        fine = np.clip(ls - blur(ls, DETAIL_BLUR, ok), -DETAIL_MAX, DETAIL_MAX)
+        keep = ok & (la > 0.04)
+        m = np.asarray(Image.open(f'{root}/{pid}/material.png').convert('RGB'))[..., 1] if Path(f'{root}/{pid}/material.png').exists() else None
+        if m is not None:
+            if m.shape != (H, W):
+                m = np.asarray(Image.fromarray(m).resize((W, H), Image.NEAREST))
+            keep &= ~np.isin(m, [3, 4, 5, 6, 7])  # glass, metal, plant, person, sky
+        keep = blur(keep.astype(np.float32), 1.5)
+        q = q + fine * keep
+        print(pid, f'carving detail {np.abs((fine * keep)[ok]).mean():.3f}')
     print(pid, f'{save_light(f"{root}/{pid}/opaque-sim.png", lo, q, ok):.3f} mean |log| taken out; bumps {np.abs(bump[ok]).mean():.3f}')
 
 

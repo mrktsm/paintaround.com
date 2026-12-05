@@ -13,13 +13,15 @@ raised by that much (at most x3.3); in shade the colour map stays bright, so rea
 
   python bake_photo_light.py DEEP_LAYERS_DIR PHOTO_DIR id [id ...]
 """
-import json, sys
+import json, os, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
 from bake_opaque_light import W, H, blur, normals, save_light
 
 MAX_LIFT = 1.2  # log: how much a dark surface's light may be raised
+SMOOTH_PASSES, SMOOTH_RANGE, SMOOTH_PX = 4, 0.35, 7
+FORM_BLUR, FORM_MAX = 12, 0.7  # px, log: the shape's own shading, finer than this blur  # steps smaller than ~0.35 log are texture
 
 
 def bake(root, photos, pid):
@@ -38,6 +40,27 @@ def bake(root, photos, pid):
         lift = np.clip(np.median(la[ok]) - la, 0, MAX_LIFT)
         lift = blur(lift, 1.0, ok)
     q = q + lift
+    # keep only big steps (shadow edges, sun patches); smooth away the stone's texture and small
+    # stains inside them, which made the paint look see-through (edge-preserving, repeated)
+    import cv2
+    for _ in range(SMOOTH_PASSES):
+        q = cv2.bilateralFilter(q.astype(np.float32), 0, SMOOTH_RANGE, SMOOTH_PX)
+    # form: smoothing leaves flat blocks of sun and shade, so columns don't round. Light the surface
+    # directions (MoGe-2's, sharp) by the sun (SUN="elev,az", as sim.py found it) where the photo is
+    # sunlit, by the sky where it's in shade, and add how much that varies around its neighbourhood
+    npath = Path(f'{root}/{pid}/trial/normals-moge2.png')
+    if npath.exists() and os.environ.get('SUN'):
+        n = np.asarray(Image.open(npath).convert('RGB')).astype(np.float32) / 255 * 2 - 1
+        n = np.stack([blur(n[..., i], 1.0, ok) for i in range(3)], -1)
+        n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
+        el, az = (np.radians(float(v)) for v in os.environ['SUN'].split(','))
+        L = np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)])
+        sunny = np.clip((q - np.percentile(q[ok], 40)) / 0.8, 0, 1)
+        shade = sunny * (np.maximum((n * L).sum(-1), 0) * 0.8 + 0.2) + (1 - sunny) * (0.55 + 0.45 * n[..., 1])
+        form = np.log(np.maximum(shade, 0.05))
+        form = np.clip(form - blur(form, FORM_BLUR, ok), -FORM_MAX, FORM_MAX)
+        q = q + form * ok
+        print(pid, f'form {np.abs(form[ok]).mean():.3f}')
     q = q + np.median((lo - q)[ok])  # same overall level as the surface map
     print(pid, f'{save_light(f"{root}/{pid}/opaque-photo.png", lo, q, ok):.3f} mean |log| from the surface map; dark surfaces lifted {lift[ok].mean():.3f}')
 

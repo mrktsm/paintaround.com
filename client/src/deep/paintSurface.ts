@@ -133,8 +133,14 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
+/** Experiment (?body=0, remembered; ?body=1 back): no raised film edges on any tool. */
+const BODY_KEY = 'paintaround-paint-body';
+const bodyFlag = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('body');
+if (bodyFlag !== null) { try { if (bodyFlag === '0') localStorage.setItem(BODY_KEY, '0'); else localStorage.removeItem(BODY_KEY); } catch { /* private mode */ } }
+const NO_BODY = (() => { try { return localStorage.getItem(BODY_KEY) === '0'; } catch { return false; } })();
 export function toolRelief(tool: string | undefined): ToolRelief {
-  return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
+  const t = PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
+  return NO_BODY && t.body ? { ...t, body: 0 } : t;
 }
 
 /**
@@ -348,6 +354,10 @@ export function hazeAt(r: Relief, u: number, v: number): number {
  * catches the light from above: the top edge brighter, the bottom edge darker, the rim a little
  * darker overall (ink gathers there). A factor on the paint's light; the shader does the same. */
 export const BODY_R = 2;
+/** The film's rim is a fixed size on the surface, so it shows less the farther away the surface is:
+ * full up to this many metres, then falling off as 1 / distance (bodyFade). */
+export const BODY_NEAR_M = 4;
+export const bodyFade = (metres: number): number => Math.min(1, BODY_NEAR_M / Math.max(0.1, metres));
 export function paintBody(up: number, down: number, left: number, right: number, body: number): number {
   const slope = down - up; // > 0: the film rises going down, so this face looks up (decal y runs down a wall)
   const edge = Math.min(1, Math.abs(down - up) + Math.abs(right - left));

@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { BODY_R, hazeAt, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
+import { BODY_R, bodyFade, hazeAt, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -71,6 +71,8 @@ export class GeodesicMap {
    * (= decal px * s) under this scaled metric.
    */
   private dSeed: number;
+  /** this place's depth units -> metres (the ground straight below is 1.7 m down) */
+  private metres: number;
   static KMAX = 8;
   /**
    * How much the brush keeps its on-screen size with depth: 0 = fixed real-world size (full
@@ -117,6 +119,7 @@ export class GeodesicMap {
     this.seedR = si - this.i0;
     this.seedC = sj - this.j0;
     this.dSeed = Math.hypot(basis.P0[0], basis.P0[1], basis.P0[2]) || 1;
+    this.metres = metresPerUnit(data.dist);
     const tune = (globalThis as { __brushPerspective?: number }).__brushPerspective;
     this.alpha = Math.max(0, Math.min(1, typeof tune === 'number' ? tune : GeodesicMap.SCREEN_LOCK));
     // reuse buffers from finished strokes (avoids ~40MB of allocation + GC per stroke)
@@ -341,6 +344,7 @@ export class GeodesicMap {
     this.tex[t] = x;
     this.tex[t + 1] = y;
     this.tex[t + 2] = 0; // paintable only once near the drawn path (markNear)
+    { const j = this.j0 + c0n(n, this.RW); this.tex[t + 3] = this.data.dist[(this.i0 + ((n / this.RW) | 0)) * W + (j >= 0 ? (j < W ? j : j - W) : j + W)] * this.metres; } // metres away
     const cell = ((y / CELL) | 0) * CELLS + ((x / CELL) | 0);
     this.cellNext[n] = this.cellHead[cell];
     this.cellHead[cell] = n;
@@ -617,7 +621,7 @@ export class GeodesicMap {
         const rx = c0 + (ox + 0.5) / ss - 0.5;
         const cb = Math.floor(rx), fx = rx - cb;
         // bilinear decal coord from placed nodes
-        let sx = 0, sy = 0, sw = 0;
+        let sx = 0, sy = 0, sw = 0, sm = 0;
         for (let dr = 0; dr < 2; dr++) {
           const r = rb + dr;
           if (r < 0 || r >= this.RH) continue;
@@ -627,10 +631,11 @@ export class GeodesicMap {
             const k = r * this.RW + c;
             if (this.tex[k * 4 + 2] < 0.5) continue;
             const wt = (dc ? fx : 1 - fx) * (dr ? fy : 1 - fy);
-            sx += this.tex[k * 4] * wt; sy += this.tex[k * 4 + 1] * wt; sw += wt;
+            sx += this.tex[k * 4] * wt; sy += this.tex[k * 4 + 1] * wt; sm += this.tex[k * 4 + 3] * wt; sw += wt;
           }
         }
         if (sw < 0.5) continue;
+        const away = sm / sw;
         const dx = sx / sw - 0.5 - x0, dy = sy / sw - 0.5 - y0;
         // bilinear sample of the tool drawing (premultiply for correct filtering)
         const ix = Math.floor(dx), iy = Math.floor(dy);
@@ -673,7 +678,7 @@ export class GeodesicMap {
                 }
                 return acc / 255;
               };
-              k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body);
+              k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body * bodyFade(away));
             }
           }
           let lr = (lin8(R) * k + sheen) * shade[0], lg = (lin8(G) * k + sheen) * shade[1], lb = (lin8(B) * k + sheen) * shade[2];
@@ -741,3 +746,21 @@ const srgb8 = (c: number) => {
   c = c <= 0 ? 0 : c >= 1 ? 1 : c;
   return (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055) * 255;
 };
+
+const c0n = (n: number, rw: number): number => n - ((n / rw) | 0) * rw;
+const metresCache = new WeakMap<Float32Array, number>();
+/** A place's depth units -> metres: the ground straight below the camera is 1.7 m down. */
+function metresPerUnit(dist: Float32Array): number {
+  let m = metresCache.get(dist);
+  if (m === undefined) {
+    const below: number[] = [];
+    for (let i = Math.floor(H * 0.85); i < H; i += 2) {
+      const s = -Math.sin(Math.PI / 2 - ((i + 0.5) / H) * Math.PI);
+      for (let j = 0; j < W; j += 16) { const d = dist[i * W + j]; if (d > 0) below.push(d * s); }
+    }
+    below.sort((a, b) => a - b);
+    m = below.length ? 1.7 / below[below.length >> 1] : 1;
+    metresCache.set(dist, m);
+  }
+  return m;
+}

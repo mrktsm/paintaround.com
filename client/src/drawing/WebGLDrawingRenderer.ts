@@ -1,4 +1,4 @@
-import { BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
+import { BODY_NEAR_M, BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 export interface LineSegment {
@@ -353,7 +353,9 @@ uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; 
 uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
 uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
 uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
-uniform float u_reflect;     // how much the surface's reflection still shows (ToolRelief.reflect)
+uniform float u_reflect;
+uniform sampler2D u_haze;    // air between camera and surface, 0..1 (Relief.haze)
+uniform vec3 u_hazeColor;     // how much the surface's reflection still shows (ToolRelief.reflect)
 
 vec3 paintToLinear(vec3 rgb) {
     return mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
@@ -371,13 +373,13 @@ void main() {
     vec2 f = p - vec2(b);
     ivec2 lim = ivec2(u_regionSize) - 1;
     vec2 acc = vec2(0.0);
-    float wsum = 0.0;
+    float wsum = 0.0, away = 0.0;
     for (int dy = 0; dy < 2; dy++) {
         for (int dx = 0; dx < 2; dx++) {
             ivec2 q = clamp(b + ivec2(dx, dy), ivec2(0), lim);
             vec4 t = texelFetch(u_dem, q, 0);
             float w = (dx == 0 ? 1.0 - f.x : f.x) * (dy == 0 ? 1.0 - f.y : f.y);
-            if (t.z > 0.5) { acc += t.xy * w; wsum += w; }
+            if (t.z > 0.5) { acc += t.xy * w; away += t.w * w; wsum += w; }
         }
     }
     if (wsum < 0.5) discard;
@@ -417,9 +419,11 @@ void main() {
         vec2 o = ${BODY_R.toFixed(1)} / u_toolRect.zw;
         float up = texture(u_tool, tuv - vec2(0.0, o.y)).a, dn = texture(u_tool, tuv + vec2(0.0, o.y)).a;
         float lf = texture(u_tool, tuv - vec2(o.x, 0.0)).a, rt = texture(u_tool, tuv + vec2(o.x, 0.0)).a;
-        k *= 1.0 + u_body * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
+        float bf = min(1.0, ${BODY_NEAR_M.toFixed(1)} / max(0.1, away / wsum)); // bodyFade
+        k *= 1.0 + u_body * bf * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
     }
     vec3 lin = ((${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * k + sheen) * s;
+    lin = mix(lin, u_hazeColor, texture(u_haze, pp / u_panoSize).r);
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
     float a = c.a * smoothstep(0.5, 1.0, wsum) * cover;
     fragColor = vec4(rgb * a, a);
@@ -567,6 +571,8 @@ export class WebGLDrawingRenderer {
     private surfaceTextures = new WeakMap<Float32Array, WebGLTexture>();
     private reliefTextures = new WeakMap<Relief, WebGLTexture>();
     private detailTextures = new WeakMap<Relief, WebGLTexture>();
+    private hazeTextures = new WeakMap<Relief, WebGLTexture>();
+    private noHaze: WebGLTexture | null = null;
     private flatDetail: WebGLTexture | null = null;
     private flatRelief: WebGLTexture | null = null;
     private toolTextures = new Map<object, { tex: WebGLTexture; gen: number }>();
@@ -815,7 +821,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body', 'u_reflect']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body', 'u_reflect', 'u_haze', 'u_hazeColor']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -1334,6 +1340,32 @@ export class WebGLDrawingRenderer {
             gl.bindTexture(gl.TEXTURE_2D, det);
         }
         gl.uniform1i(L.u_detail, 4);
+        // the air between camera and surface: once per panorama (without one, a 1x1 of none)
+        gl.activeTexture(gl.TEXTURE5);
+        const hmap = rmap?.haze ? rmap : null;
+        let hzt = hmap ? this.hazeTextures.get(hmap) : this.noHaze;
+        if (!hzt) {
+            hzt = gl.createTexture()!;
+            gl.bindTexture(gl.TEXTURE_2D, hzt);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            if (hmap?.haze) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, hmap.haze.w, hmap.haze.h, 0, gl.RED, gl.UNSIGNED_BYTE, hmap.haze.data);
+                this.hazeTextures.set(hmap, hzt);
+            } else {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+                this.noHaze = hzt;
+            }
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        } else {
+            gl.bindTexture(gl.TEXTURE_2D, hzt);
+        }
+        gl.uniform1i(L.u_haze, 5);
+        const hc = hmap?.haze?.color ?? [0, 0, 0];
+        gl.uniform3f(L.u_hazeColor, hc[0], hc[1], hc[2]);
         gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
         gl.uniform1f(L.u_body, d.relief?.tool.body ?? 0);
         gl.uniform1f(L.u_reflect, d.relief?.tool.reflect ?? 1);

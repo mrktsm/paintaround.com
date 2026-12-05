@@ -17,7 +17,8 @@
  * lon = u*2π - π (0 = image centre = +z), lat = π/2 - v*π.
  */
 
-import { loadPaintSurface, sampleSurface, paintReflectance } from './paintSurface';
+import { loadPaintSurface, loadRelief, sampleSurface, paintReflectance } from './paintSurface';
+import { PANORAMA_BY_ID } from '../pool/catalog';
 
 const W = 2048;
 const H = 1024;
@@ -43,9 +44,13 @@ export function loadDeepData(imageId: string): Promise<DeepData | null> {
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null))
         .catch(() => null);
-    p = Promise.all([get('distance'), loadPaintSurface(imageId)]).then(([dist, surface]) =>
-      dist && surface ? { dist, surface, normals: computeNormals(dist) } : null,
-    );
+    const photo = PANORAMA_BY_ID.get(imageId)?.imageUrl;
+    p = Promise.all([get('distance'), loadPaintSurface(imageId, photo)]).then(([dist, surface]) => {
+      if (!dist || !surface) return null;
+      // paint sitting in the wall (experiment): its relief, from the photo, worked out once
+      if (photo) loadRelief(imageId, photo, surface);
+      return { dist, surface, normals: computeNormals(dist) };
+    });
     cache.set(imageId, p);
   }
   return p;

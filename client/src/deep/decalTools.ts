@@ -168,9 +168,15 @@ class PencilTool extends DecalTool {
   }
 }
 
+/** Marker streaks: hairs come in this many shades, the darkest STREAK_DEPTH darker than the colour. */
+const STREAK_SHADES = 4, STREAK_DEPTH = 0.06;
+
 /** Fat marker: a tip of many hairs dragged along the path; fast moves throw splatters. */
 class MarkerTool extends DecalTool {
   private hairs: Pt[] = [];
+  /** each hair's shade (index into shades): a marker lays paint down in faint streaks along the stroke */
+  private hairShade: number[] = [];
+  private shades: string[] = [];
   private readonly ink: number;
   constructor(layer: DecalLayer, color: string, size: number, seed: number) {
     super(layer, color, size * 4, seed);
@@ -181,6 +187,16 @@ class MarkerTool extends DecalTool {
       const x0 = rad * this.rand(), y0 = x0 * 0.5, a0 = Math.PI * 2 * this.rand();
       const x1 = x0 * Math.sin(a0), y1 = y0 * Math.cos(a0), c = Math.cos(a1), s = Math.sin(a1);
       this.hairs.push([x1 * c - y1 * s, x1 * s + y1 * c]);
+      this.hairShade.push(Math.floor(this.rand() * STREAK_SHADES));
+    }
+    // a few percent darker per shade; drawn lightest first, so the streaks are the darker hairs
+    const probe = document.createElement('canvas').getContext('2d')!;
+    probe.fillStyle = color;
+    const hex = String(probe.fillStyle);
+    const rgb = hex.startsWith('#') ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : null;
+    for (let k = 0; k < STREAK_SHADES; k++) {
+      const f = 1 - STREAK_DEPTH * k / (STREAK_SHADES - 1);
+      this.shades.push(rgb ? `rgb(${rgb.map((v) => Math.round(v * f)).join(',')})` : color);
     }
   }
   protected paint(pts: Pt[], dist: number): void {
@@ -190,12 +206,16 @@ class MarkerTool extends DecalTool {
     ctx.strokeStyle = ctx.fillStyle = this.color;
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.lineWidth = this.ink;
-    ctx.beginPath();
-    for (const [hx, hy] of this.hairs) {
-      ctx.moveTo(path[0][0] + hx, path[0][1] + hy);
-      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i][0] + hx, path[i][1] + hy);
+    for (let k = 0; k < STREAK_SHADES; k++) {
+      ctx.strokeStyle = this.shades[k];
+      ctx.beginPath();
+      this.hairs.forEach(([hx, hy], i) => {
+        if (this.hairShade[i] !== k) return;
+        ctx.moveTo(path[0][0] + hx, path[0][1] + hy);
+        for (let j = 1; j < path.length; j++) ctx.lineTo(path[j][0] + hx, path[j][1] + hy);
+      });
+      ctx.stroke();
     }
-    ctx.stroke();
     if (dist > 75) {
       const n = ((((dist - 75) * 0.5) | 0) * this.rand()) | 0;
       const [ex, ey] = path[path.length - 1];

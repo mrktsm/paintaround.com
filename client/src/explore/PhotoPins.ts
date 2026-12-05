@@ -95,9 +95,13 @@ export class PhotoPins {
   }
 
   private update(): void {
-    this.regroup();
     const m = this.map;
     const { clientWidth: W, clientHeight: H } = m.getContainer();
+    if (!W || !H) return; // hidden behind a place: everything would count as off screen and fade away
+    // diving into a place (or rising out): the zoom is the dive's, not a view of the map; the circles
+    // stay as they were (they split on the way in, out of the one tapped)
+    if (m.getContainer().closest('.ex--diving')) return;
+    this.regroup();
     const refLng = m.getCenter().lng;
     const keep = new Set<string>();
     for (const { rep } of this.shown) {

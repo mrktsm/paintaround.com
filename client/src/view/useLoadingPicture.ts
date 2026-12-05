@@ -9,9 +9,9 @@ import { sharePictureUrl } from './share';
  * What's shown while a place loads, as a CSS background: the place as it opens, or a shared link's
  * picture. (If that can't be had, the usual one.)
  */
-export function useLoadingPicture(panorama: Panorama, at: LookingAt | null): string | undefined {
+export function useLoadingPicture(panorama: Panorama, at: LookingAt | null, none = false): string | undefined {
   const usual = `url(${panoramaLoadingPreviewUrl(panorama)}), url(${panorama.thumbnailUrl || panorama.previewUrl || panoramaPreview})`;
-  const shared = at && sharePictureUrl(panorama.id, at);
+  const shared = !none && at ? sharePictureUrl(panorama.id, at) : null;
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   useEffect(() => {
     if (!shared) return;
@@ -21,6 +21,7 @@ export function useLoadingPicture(panorama: Panorama, at: LookingAt | null): str
     img.src = shared;
     return () => { img.onload = img.onerror = null; };
   }, [shared]);
+  if (none) return undefined;
   if (!shared || state === 'failed') return usual;
   return state === 'loaded' ? `url(${shared})` : undefined;
 }

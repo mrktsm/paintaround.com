@@ -385,7 +385,7 @@ class WatercolorTool extends DecalTool {
     for (const p of polys) for (const v of p.vertices) { x0 = Math.min(x0, v.x); y0 = Math.min(y0, v.y); x1 = Math.max(x1, v.x); y1 = Math.max(y1, v.y); }
     this.layer.touch(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
     const ctx = this.layer.ctx;
-    ctx.fillStyle = `rgba(${this.rgb}, ${1.5 / layers})`;
+    ctx.fillStyle = `rgba(${this.rgb}, ${4 / layers})`; // covers in the middle (as flat/watercolor.ts)
     for (const p of polys) p.draw(ctx);
   }
 }

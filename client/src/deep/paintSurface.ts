@@ -125,11 +125,15 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
 // lines through it).
 // reflect: how much a shiny surface's reflection (glass, metal, car paint) still dims the paint and
 // shows its gloss. An opaque coat covers it: with it, paint on cars and lamp posts came out pale.
-  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1, body: 0, reflect: 1 },
-  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1, body: 0, reflect: 1 },
+// Every tool covers like the marker (Dec 2026: the marker looked best, the others see-through): no
+// photo pattern through the paint (texture 0), no reflections through it (reflect 0), and a lit edge
+// as thick as the tool's paint. What's left of each tool is how it skips (dry, tooth) and pools; the
+// skipping follows the wall's real grooves (reliefGpu divides out the surface's colour).
+  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 0, body: 0.35, reflect: 0 },
+  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 0, body: 0.15, reflect: 0 },
   marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1, reflect: 0 },
-  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4, body: 0.3, reflect: 0 },
-  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85, body: 0, reflect: 1 },
+  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0, body: 0.6, reflect: 0 },
+  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0, body: 0.2, reflect: 0 },
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
@@ -181,8 +185,10 @@ function inWorker(photoUrl: string, materialUrl: string): Promise<Relief | null>
 async function onGpu(photoUrl: string, materialUrl: string, surface: Float32Array): Promise<Relief | null> {
   // decoded off the page (createImageBitmap), so handing it to the GPU doesn't decode it there
   const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))).then((b) => createImageBitmap(b));
-  const [bmp, mat] = await Promise.all([photo, readMaterial(materialUrl)]);
-  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, { w: SURFACE_W, h: SURFACE_H, rgb: surface }); } finally { bmp.close(); }
+  // the surface's own colour, where the place has it: grooves from light and shade, not paint marks
+  const albedo = fetch(materialUrl.replace(/material\.png$/, 'albedo.jpg')).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? createImageBitmap(b) : null)).catch(() => null);
+  const [bmp, mat, alb] = await Promise.all([photo, readMaterial(materialUrl), albedo]);
+  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, { w: SURFACE_W, h: SURFACE_H, rgb: surface }, alb); } finally { bmp.close(); alb?.close(); }
 }
 export function loadRelief(imageId: string, photoUrl: string, surface: Float32Array): void {
   if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return;

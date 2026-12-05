@@ -82,7 +82,7 @@ function takeBackFrom(id: string): LookingAt | null {
 // ── the shell ──
 
 /** how high the camera was (tripod), metres: the depth is scaled so the ground below is this far */
-export const EYE = 1.7;
+const EYE = 1.7;
 const DW = 2048, DH = 1024;
 const GW = 512, GH = GW / 2;
 const SKY_M = 1500;
@@ -99,9 +99,9 @@ const MAP_PITCH = 84;
 /** the viewer's field of view (top to bottom) at a zoom: 90° at 0, each step halves tan(fov / 2) */
 const viewerFov = (zoom: number) => 2 * Math.atan(1 / 2 ** zoom) * 180 / Math.PI;
 
-export interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number }
+interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number }
 
-export async function buildShell(id: string): Promise<Shell> {
+async function buildShell(id: string): Promise<Shell> {
   // the small file made for dives (scripts/dive-depth.mjs, 0.5 MB), else the full depth (8 MB)
   let at: (i: number, j: number) => number, down: number;
   const fetchSmall = async () => {
@@ -240,7 +240,7 @@ const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 3
 
 /** The place's paint layer (older strokes, flattened by the server into tiles over the whole photo):
  * the tiles it has, where they go. None if it has no drawings. */
-export async function loadPaint(id: string): Promise<{ x: number; y: number; bitmap: ImageBitmap }[]> {
+async function loadPaint(id: string): Promise<{ x: number; y: number; bitmap: ImageBitmap }[]> {
   const v = drawingsVersion(id);
   if (!v) return [];
   const { width: LW, height: LH, tile: T } = PAINT_LAYER;
@@ -257,7 +257,7 @@ export async function loadPaint(id: string): Promise<{ x: number; y: number; bit
 }
 
 /** the photo with its paint on, as the place shows it */
-export function withPaint(photo: HTMLImageElement, paint: { x: number; y: number; bitmap: ImageBitmap }[]): TexImageSource {
+function withPaint(photo: HTMLImageElement, paint: { x: number; y: number; bitmap: ImageBitmap }[]): TexImageSource {
   if (!paint.length) return photo;
   const c = document.createElement('canvas');
   c.width = photo.naturalWidth; c.height = photo.naturalHeight;
@@ -269,7 +269,7 @@ export function withPaint(photo: HTMLImageElement, paint: { x: number; y: number
   return c;
 }
 
-export function loadImage(url: string): Promise<HTMLImageElement> {
+function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);

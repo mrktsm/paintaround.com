@@ -17,7 +17,9 @@ rsync -az --delete --exclude panorama-pool -e "ssh -i $KEY" dist/ "$HOST:$DEST.n
 # not copies (same disk): 4.5 GB of layers and photos took ~2.5 min to copy on every deploy, linking
 # takes a fraction of a second. Updating a source later writes a new file, so the live site's copy
 # stays as deployed until the next deploy.
-LAYERS="${DEPLOY_LAYERS:-/home/ubuntu/streetview-processing/batch-20261120/layers}"
+# batch-20261205: sharp MoGe-2 depth, two-of-three sky, the photo's own light for opaque paint, surface
+# colour and materials, for the 109 places (research/deep-brush/finalize.py); batch-20261120 before it.
+LAYERS="${DEPLOY_LAYERS:-/home/ubuntu/streetview-processing/batch-20261205/layers}"
 ssh -i "$KEY" "$HOST" "set -e; [ -d $LAYERS ] && rsync -a --link-dest=$LAYERS --exclude meta.json $LAYERS/ $DEST.new/deep-layers/ && echo \"layers: \$(ls $LAYERS | wc -l) panoramas\" || echo 'no batch layers on server'"
 # The panorama photos (client/public/panorama-pool, ~500 MB) aren't in git, so builds made elsewhere
 # (CI) don't have them: the server keeps its own copy and every deploy gets it. A local build

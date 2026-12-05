@@ -135,7 +135,47 @@ void main() {
   o = base;
 }`;
 
-export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null): Promise<Relief | null> {
+// The surface map's own pattern (stains, joints, colour patches), apart from its light: log of the
+// map against an edge-preserving smoothing of it (a guided filter guided by itself), which keeps the
+// sharp edge of a shadow as light and takes the fine pattern out. Opaque paint hides the pattern.
+const DT_R = 8, DT_EPS = 0.03;
+const DT_LOG = HEAD + `
+uniform sampler2D u_surface;
+void main() {
+  vec3 c = texelFetch(u_surface, px(), 0).rgb;
+  float I = log(max(1e-3, (c.r + c.g + c.b) / 3.0));
+  o = vec4(I, I * I, 0.0, 0.0);
+}`;
+const DT_BOX = HEAD + `
+uniform sampler2D u_src;
+uniform int u_rows;
+void main() {
+  ivec2 p = px();
+  vec4 acc = vec4(0.0);
+  for (int k = -${DT_R}; k <= ${DT_R}; k++) {
+    ivec2 q = u_rows == 1 ? ivec2((p.x + k + u_size.x) % u_size.x, p.y) : ivec2(p.x, clamp(p.y + k, 0, u_size.y - 1));
+    acc += texelFetch(u_src, q, 0);
+  }
+  o = acc / ${(2 * DT_R + 1).toFixed(1)};
+}`;
+const DT_AB = HEAD + `
+uniform sampler2D u_mean;
+void main() {
+  vec4 m = texelFetch(u_mean, px(), 0); // mean I, II
+  float v = max(0.0, m.y - m.x * m.x), a = v / (v + ${DT_EPS});
+  o = vec4(a, m.x * (1.0 - a), 0.0, 0.0);
+}`;
+const DT_OUT = HEAD + `
+uniform sampler2D u_log, u_ab;
+void main() {
+  ivec2 p = px();
+  float I = texelFetch(u_log, p, 0).r;
+  vec2 ab = texelFetch(u_ab, p, 0).rg;
+  // log units, +-1 in 8 bits
+  o = vec4(clamp(0.5 + (I - (ab.x * I + ab.y)) * 0.5, 0.0, 1.0), 0.0, 0.0, 1.0);
+}`;
+
+export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null, surface: { w: number; h: number; rgb: Float32Array } | null = null): Promise<Relief | null> {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, premultipliedAlpha: false });
@@ -187,8 +227,10 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
     const fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(0, 0, w, h);
+    let [vw, vh] = [w, h];
     const run = (p: WebGLProgram, target: WebGLTexture, inputs: Record<string, WebGLTexture | null>, ints: Record<string, number> = {}) => {
       gl.useProgram(p);
+      gl.viewport(0, 0, vw, vh);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
       let unit = 0;
       for (const [name, t] of Object.entries(inputs)) {
@@ -196,7 +238,7 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
         gl.bindTexture(gl.TEXTURE_2D, t);
         gl.uniform1i(gl.getUniformLocation(p, name), unit++);
       }
-      gl.uniform2i(gl.getUniformLocation(p, 'u_size'), w, h);
+      gl.uniform2i(gl.getUniformLocation(p, 'u_size'), vw, vh);
       for (const [name, v] of Object.entries(ints)) gl.uniform1i(gl.getUniformLocation(p, name), v);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
@@ -239,6 +281,31 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, data.byteLength, gl.STREAM_READ);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    // the surface map's pattern (see DT_LOG), at its own size
+    let detail: Relief['detail'] = undefined, dpbo: WebGLBuffer | null = null;
+    if (surface) {
+      [vw, vh] = [surface.w, surface.h];
+      const src = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, src);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, vw, vh, 0, gl.RGB, gl.FLOAT, surface.rgb);
+      const lg = texture(gl.RGBA32F, vw, vh), t1 = texture(gl.RGBA32F, vw, vh), t2 = texture(gl.RGBA32F, vw, vh), dout = texture(gl.RGBA8, vw, vh);
+      const box = program(DT_BOX);
+      run(program(DT_LOG), lg, { u_surface: src });
+      run(box, t1, { u_src: lg }, { u_rows: 1 });
+      run(box, t2, { u_src: t1 }, { u_rows: 0 });
+      run(program(DT_AB), t1, { u_mean: t2 });
+      run(box, t2, { u_src: t1 }, { u_rows: 1 });
+      run(box, t1, { u_src: t2 }, { u_rows: 0 });
+      run(program(DT_OUT), dout, { u_log: lg, u_ab: t1 });
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dout, 0);
+      detail = { w: vw, h: vh, data: new Uint8Array(vw * vh) };
+      dpbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, dpbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, vw * vh * 4, gl.STREAM_READ);
+      gl.readPixels(0, 0, vw, vh, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    }
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
     gl.flush();
     for (let i = 0; i < 600; i++) {
@@ -248,8 +315,15 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
       await new Promise((r) => setTimeout(r, 8));
     }
     gl.deleteSync(fence);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
-    return { w, h, data };
+    if (detail && dpbo) {
+      const rgba = new Uint8Array(detail.w * detail.h * 4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, dpbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rgba);
+      for (let i = 0; i < detail.data.length; i++) detail.data[i] = rgba[i * 4];
+    }
+    return { w, h, data, detail };
   } catch (e) {
     console.warn('[deep] paint relief on the GPU failed; working it out on the CPU', e);
     return null;

@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { paintMeetsSurface, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
+import { paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -648,6 +648,9 @@ export class GeodesicMap {
             const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
             cover = m.cover;
             sheen = m.sheen;
+            // opaque paint hides the surface's own pattern, keeping its light (ToolRelief.texture)
+            const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
+            shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
             k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
           }
           R = srgb8((lin8(R) * k + sheen) * shade[0]); G = srgb8((lin8(G) * k + sheen) * shade[1]); B = srgb8((lin8(B) * k + sheen) * shade[2]);

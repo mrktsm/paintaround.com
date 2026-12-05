@@ -15,7 +15,7 @@ export function mulberry32(seed: number): () => number {
 // ── Pencil grain: real scanned paper (David Revoy, CC0) as the graphite's tooth ──
 type PencilLook = { src: string; scale: number; lo: number; hi: number; floor: number; width: number };
 /** Bold graphite on speckled drawing paper (chosen over softer/fibre variants, Nov 2026). */
-const PENCIL_LOOK: PencilLook = { src: "/textures/paper-grain.png", scale: 0.35, lo: 0.3, hi: 0.7, floor: 0.12, width: 1.0 };
+const PENCIL_LOOK: PencilLook = { src: "/textures/paper-grain.png", scale: 0.35, lo: 0.3, hi: 0.7, floor: 0.45, width: 1.0 }; // floor: how much the grain's valleys still cover (was 0.12: mostly photo)
 export function pencilLook(): PencilLook {
   return PENCIL_LOOK;
 }

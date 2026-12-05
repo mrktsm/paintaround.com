@@ -4,7 +4,7 @@
  * straight down into it; at eye level, from where the photo was taken, the shell is the photo, and
  * the place opens on that exact view. Leaving rises back out the same way.
  *
- * Off unless turned on: ?dive=1 (remembered; ?dive=0 to turn off). Only places with 3D data whose
+ * On by default (?dive=0 turns it off, remembered; ?dive=1 back on). Only places with 3D data whose
  * heading is known (photos don't say where north is; measured by lining the ground up with the
  * satellite's streets).
  */
@@ -16,8 +16,8 @@ import type { LookingAt } from '../../../shared/shareView';
 
 const KEY = 'paintaround-dive';
 const flag = new URLSearchParams(location.search).get('dive');
-if (flag !== null) { try { if (flag === '0') localStorage.removeItem(KEY); else localStorage.setItem(KEY, '1'); } catch { /* private mode */ } }
-const ON = (() => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } })();
+if (flag !== null) { try { localStorage.setItem(KEY, flag === '0' ? '0' : '1'); } catch { /* private mode */ } }
+const ON = (() => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } })();
 /** ?face=start: the dive turns (while it's still the map) to land on the place's starting view, the
  * one its card shows; ?face=map (the default): it lands facing the way the map faces. Remembered. */
 const FACE_KEY = 'paintaround-dive-face';

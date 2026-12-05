@@ -99,15 +99,15 @@ export function sampleSurface(surface: Float32Array, u: number, v: number, out: 
 }
 
 /**
- * Experiment (?relief=1, remembered; ?relief=0 to stop): paint sits in the wall. Real paint doesn't
+ * On by default (?relief=0 turns it off, remembered; ?relief=1 back on): paint sits in the wall. Real paint doesn't
  * reach into every groove: a crayon or a pencil only catches the raised parts of stone and paving,
  * a marker skips the deepest cracks, watercolour runs into them and dries darker there. Where the
  * grooves are comes from the surface map itself (its texture: each point against its surroundings).
  */
 const RELIEF_KEY = 'paintaround-paint-relief';
 const reliefFlag = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('relief');
-if (reliefFlag !== null) { try { if (reliefFlag === '0') localStorage.removeItem(RELIEF_KEY); else localStorage.setItem(RELIEF_KEY, '1'); } catch { /* private mode */ } }
-export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KEY) === '1'; } catch { return false; } })();
+if (reliefFlag !== null) { try { localStorage.setItem(RELIEF_KEY, reliefFlag === '0' ? '0' : '1'); } catch { /* private mode */ } }
+export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KEY) !== '0'; } catch { return true; } })();
 
 /** How each tool meets the surface: `dry` skips grooves and cracks, `pool` collects (darker) in them,
  * `tooth` is a dry medium that, lifting off at a stroke's edge, only catches the raised grain. */

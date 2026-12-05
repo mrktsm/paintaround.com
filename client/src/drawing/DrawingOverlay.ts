@@ -7,6 +7,7 @@ import { BrushCursor } from "./BrushCursor";
 import { Eraser } from "./eraser";
 import { FlatPen } from "./FlatPen";
 import { LiveRoom } from "./LiveRoom";
+import { LookAround, PARALLAX } from "./LookAround";
 import type { ProjectionContext, Scene } from "./scene";
 import { StrokeRenderer } from "./StrokeRenderer";
 import { Strokes } from "./strokes";
@@ -38,6 +39,7 @@ export class DrawingOverlay {
   private readonly surface: SurfacePen;
   private readonly flat: FlatPen;
   private readonly renderer: StrokeRenderer;
+  private readonly lookAround: LookAround | null = null;
 
   /** The stroke in progress: its number, where the pointer is, and whether it went anywhere. */
   private stroke = 0;
@@ -66,6 +68,18 @@ export class DrawingOverlay {
     this.flat = new FlatPen(this.scene, this.ctx, this.strokes, this.room, () => this.viewer);
     this.flat.onActive = () => this.startFrames();
     this.renderer = new StrokeRenderer(this.scene, this.ctx, this.strokes, this.surface, this.room, () => this.viewer);
+
+    if (PARALLAX) {
+      try {
+        this.lookAround = new LookAround(container, () => {
+          const w = this.canvas.width, h = this.canvas.height;
+          const mid = this.scene.toPanorama(w / 2, h / 2), top = this.scene.toPanorama(w / 2, 0);
+          return mid && top ? { mid, top } : null;
+        }, (on) => { for (const c of this.layers) c.style.visibility = on ? "hidden" : ""; });
+      } catch (e) {
+        console.warn("[parallax] off:", e);
+      }
+    }
 
     const resize = () => this.resize();
     resize();
@@ -136,6 +150,7 @@ export class DrawingOverlay {
       this.room.peers.reproject();
       this.cursor.follow();
       this.renderer.cameraMoved();
+      this.lookAround?.cameraMoved();
     };
     void readFov();
     viewer.on("fov", readFov);
@@ -153,6 +168,7 @@ export class DrawingOverlay {
   setImageId(imageId: string): void {
     this.imageId = imageId;
     this.deep = null;
+    this.lookAround?.setImageId(imageId);
     void loadDeepData(imageId).then((data) => {
       if (this.imageId !== imageId) return;
       this.deep = data;
@@ -171,6 +187,7 @@ export class DrawingOverlay {
     this.moved = false;
     this.surface.active = null;
     if (this.scene.isSkyAt(x, y)) return; // not a surface
+    this.lookAround?.stop();
     this.stroke++;
     for (const c of this.layers) c.style.opacity = "1";
     if (color === "rainbow" || !this.surface.start(x, y, { color, lineWidth, toolType, size }, this.stroke)) {
@@ -323,6 +340,7 @@ export class DrawingOverlay {
 
   dispose(): void {
     if (this.frameId !== null) cancelAnimationFrame(this.frameId);
+    this.lookAround?.dispose();
     this.surface.active = null;
     this.flat.dispose();
     this.renderer.dispose();

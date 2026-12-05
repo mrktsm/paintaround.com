@@ -202,7 +202,10 @@ const TILT_M = 12;
 const DIVE_MS = 2800;
 /** a dive to a place far off for how high you are climbs first: this share of the move, travelling
  * this share of the way across while it does, taking up to this much longer */
-const CLIMB_SHARE = 0.35, CLIMB_ACROSS = 0.2, CLIMB_MS = 1400;
+/** metres up where the flight hands over to the descent into the place */
+const HANDOVER_M = 1500;
+/** the longest a flight across the map takes, ms (then the descent) */
+const FLIGHT_MAX_MS = 5500;
 /** the place (its controls) opens this long before landing, ms */
 const PLACE_MS = 750; // (the easing barely moves in its last third of a second: it has to be while it visibly lands)
 const RISE_MS = 2300;
@@ -366,6 +369,15 @@ const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, 
 /** quick to start, slow to settle */
 const riseEase = (t: number) => 1 - (1 - t) ** 2.4;
 const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+/** the dive's pace: speeding up over the first GLIDE_END, steady, slowing over the last (the flight's
+ * own path keeps the ground's pace steady; an ease-in-out on top ran its middle at three times that) */
+const GLIDE_END = 0.18;
+const glide = (t: number) => {
+  const a = GLIDE_END, v = 1 / (1 - a);
+  if (t < a) return (v / (2 * a)) * t * t;
+  if (t > 1 - a) return 1 - (v / (2 * a)) * (1 - t) ** 2;
+  return v * (t - a / 2);
+};
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** this angle, turned by whole turns to be nearest `near` (so it never spins the long way) */
 const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 360;
@@ -639,28 +651,57 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
    * level only from TILT_M down. Facing `streetBearing` in the street; any turn from the start's
    * bearing to it happens while it's still the map (above STREET_M), never in the 3D */
   /** how high a dive from `alt` metres up and `d` metres away climbs first (no climb when it's near) */
-  const climbTo = (d: number, alt: number) => (d > alt * 0.5 ? Math.max(alt, d * 1.6) : alt);
-  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path => {
+  /**
+   * The flight to a place, then down into it. Far off for how high you are, it flies van Wijk & Nuij's
+   * path ("Smooth and efficient zooming and panning", 2003; what map flyTo does): the camera goes as high
+   * as it must for the ground to never rush past faster than a steady pace on screen, crosses up there
+   * and comes down near the place (Dec 2026: it skimmed the map a few hundred metres up, faster than the
+   * map could load). It hands over HANDOVER_M above the place, a little back along the way it came, to
+   * the descent: one straight line to the spot, so what you clicked stays put on screen and grows.
+   * Returns the path and how long its flight part should take (ms).
+   */
+  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number } => {
     const d0 = distanceTo(start);
     const toward = unwrap(streetBearing, start.bearing);
     const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * mPerLng, (start.lat - CENTER[1]) * 111_320) * 180 / Math.PI : 0;
-    const alt0 = Math.max(start.alt, EYE * 2), lnA = Math.log(alt0), lnB = Math.log(EYE);
-    // far off for how high you are (zoomed in, picking a place across town): up first, so it's a
-    // flight over the map and not a skim across it, then down the straight line from the top
-    const peak = climbTo(d0, alt0), lnP = Math.log(peak), UP = peak > alt0 ? CLIMB_SHARE : 0;
-    const sStreet = UP + (1 - UP) * Math.max(0, Math.log(peak / STREET_M) / Math.log(peak / EYE)); // where it stops being the map
+    const alt0 = Math.max(start.alt, EYE * 2), lnB = Math.log(EYE);
+    // the descent starts here: as high as you were if that's lower, and as far out as it's high / 2.5
+    const top = Math.min(alt0, HANDOVER_M), dTop = Math.min(d0, top / 2.5);
+    const u1 = d0 - dTop; // ground to cross before that
+    const fly = u1 > top * 0.1 || alt0 > top * 1.01;
+    // van Wijk & Nuij in (u, w): u across the ground, w the width on view (here: the height)
+    const R = 1.42, w0 = alt0, w1 = top;
+    let S = 0, at: (s: number) => [number, number];
+    if (!fly) at = () => [0, w0];
+    else if (u1 < 1) {
+      const k = w1 < w0 ? -1 : 1;
+      S = Math.abs(Math.log(w1 / w0)) / R;
+      at = (s) => [0, w0 * Math.exp(k * R * s)];
+    } else {
+      const b = (wi: number, sgn: number) => (w1 * w1 - w0 * w0 + sgn * R ** 4 * u1 * u1) / (2 * wi * R * R * u1);
+      const r = (bi: number) => -Math.asinh(bi); // ln(-b + sqrt(b² + 1)), without cancelling out
+      const r0 = r(b(w0, 1)), r1 = r(b(w1, -1));
+      S = (r1 - r0) / R;
+      at = (s) => {
+        const u = (w0 / (R * R)) * Math.cosh(r0) * Math.tanh(R * s + r0) - (w0 / (R * R)) * Math.sinh(r0);
+        return [u, (w0 * Math.cosh(r0)) / Math.cosh(R * s + r0)];
+      };
+    }
+    // a steady pace: ~1.3 widths of view a second, but not so long a flight drags
+    const flightMs = fly ? Math.min(FLIGHT_MAX_MS, Math.max(900, (S / 1.3) * 1000)) : 0;
+    const share = flightMs / (flightMs + DIVE_MS);
+    const sStreet = share + (1 - share) * Math.max(0, Math.log(top / STREET_M) / Math.log(top / EYE)); // where it stops being the map
     return {
+      flightMs,
       at(s) {
         let alt: number, away: number;
-        if (s < UP) {
-          const u = s / UP, e = u * u * (3 - 2 * u);
-          alt = Math.exp(mix(lnA, lnP, e));
-          away = d0 * (1 - CLIMB_ACROSS * e);
+        if (s < share) {
+          const [u, w] = at((s / share) * S);
+          alt = w; away = d0 - u;
         } else {
-          // one straight line from the camera to the spot: what you clicked stays where it is on screen
-          // and grows (it's on the line of sight), centring only in the last metres
-          alt = Math.exp(mix(lnP, lnB, UP ? (s - UP) / (1 - UP) : s));
-          away = d0 * (UP ? 1 - CLIMB_ACROSS : 1) * (alt - EYE) / (peak - EYE);
+          const q = share < 1 ? (s - share) / (1 - share) : 1;
+          alt = Math.exp(mix(Math.log(top), lnB, q));
+          away = dTop * (alt - EYE) / (top - EYE);
         }
         const [lng, lat] = offset(from, away);
         const tq = Math.min(1, Math.max(0, Math.log(TILT_M / alt) / Math.log(TILT_M / EYE)));
@@ -705,7 +746,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     async dive(onStreet, onPlace) {
       const start = currentPose();
       const startView = heading + (place.thumbnailView?.u ?? 0.5) * 360 - 180;
-      path = swoopFrom(start, FACE_START ? startView : start.bearing);
+      const flight = swoopFrom(start, FACE_START ? startView : start.bearing);
+      path = flight;
       landFov = viewerFov(START_ZOOM);
       // from higher up it takes a little longer
       let street = false;
@@ -721,12 +763,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         setMapKept(true);
         onPlace?.();
       };
-      const top = climbTo(distanceTo(start), Math.max(start.alt, EYE * 2));
-      const climb = top > start.alt ? CLIMB_MS * Math.min(1, Math.log10(top / start.alt)) : 0;
-      const ok = await run(p0, 0, 1, DIVE_MS + climb + 400 * Math.max(0, Math.log10(top / 1000)), (at, left) => {
+      const ok = await run(p0, 0, 1, DIVE_MS + flight.flightMs, (at, left) => {
         if (p0.at(at).alt < STREET_M) tell();
         if (left < PLACE_MS) open();
-      });
+      }, flight.flightMs ? glide : ease);
       if (!ok) return false;
       tell();
       landed = path.at(1);
@@ -739,7 +779,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     },
     async rise(onMap) {
       const at = takeBackFrom(place.id);
-      const top = path?.at(0) ?? { lng: CENTER[0], lat: CENTER[1], alt: 1200, bearing: 0, pitch: 0 };
+      // up to above the place, still looking at it (not back to wherever the dive started, Dec 2026)
+      const was = path?.at(0);
+      const top = { lng: CENTER[0], lat: CENTER[1], alt: Math.min(was?.alt ?? HANDOVER_M, HANDOVER_M), bearing: was?.bearing ?? 0, pitch: 0 };
       const here = at ? fromAt(at, landed?.bearing ?? 0) : landed ?? { lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: 0, pitch: 90 };
       landFov = at ? viewerFov(at.zoom) : viewerFov(START_ZOOM);
       // the same heading out of the street (no turning back to how you landed), tilting down to the

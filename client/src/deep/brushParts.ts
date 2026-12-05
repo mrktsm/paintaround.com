@@ -190,3 +190,109 @@ export function strokeToPolygon(points: Vec2[], width: number): Vec2[] {
 
   return [...left, ...right.reverse()];
 }
+
+/**
+ * A loaded paint brush (oil or acrylic), drawn bit by bit as the stroke grows: what makes a stroke read
+ * as real paint (Krita's bristle engine, Procreate's moving grain, ArtRage's loading; Baxter's IMPaSTo):
+ * - bristles: each draws its own trail along the path, so the streaks follow the stroke and bend with it;
+ *   a few carry a lighter or darker shade (the ridges catching the light, the furrows between);
+ * - paint load: a thick blob where the brush touches down, then it runs dry along the stroke, the outer
+ *   bristles first, so the tail breaks up into separate bristle lines (the middle never quite runs out);
+ * - a body of paint under the bristles while the brush is loaded, so it covers (paint must look opaque).
+ * Seeded and drawn only from the points given, so someone watching live gets the drawer's pixels.
+ */
+export class BristleBrush {
+  private readonly off: number[] = [];
+  private readonly thick: number[] = [];
+  private readonly shade: string[] = [];
+  private readonly cap: number[] = [];
+  private readonly floor: number[] = [];
+  private readonly thr: number[] = [];
+  private readonly freq: number[] = [];
+  private readonly phase: number[] = [];
+  private readonly base: string;
+  private prev: Vec2 | null = null;
+  private nrm: Vec2 | null = null;
+  private last: (Vec2 | null)[] = [];
+  private edge: [Vec2, Vec2] | null = null;
+  /** path painted so far */
+  s = 0;
+  readonly width: number;
+  constructor(rand: () => number, rgb: [number, number, number], width: number) {
+    this.width = width;
+    const n = Math.max(18, Math.min(72, Math.round(width * 1.1)));
+    const tint = (f: number) => `rgb(${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v * f)))).join(',')})`;
+    for (let i = 0; i < n; i++) {
+      // a few stray hairs reach past the edge
+      const o = (((i + 0.5) / n) * 2 - 1 + (rand() - 0.5) * (2 / n)) * (rand() < 0.08 ? 1.12 : 1);
+      const r = rand(), a = Math.abs(o);
+      this.off.push(o);
+      this.thick.push((width / n) * (1.4 + 1.6 * rand()));
+      // most bristles near the paint's own colour; some ridges lighter, some furrows darker
+      const f = r < 0.2 ? 1.12 + 0.08 * rand() : r < 0.42 ? 0.7 + 0.08 * rand() : 0.9 + 0.14 * rand();
+      this.shade.push(tint(f));
+      this.cap.push((0.95 + 0.3 * rand()) * (1 - 0.45 * a * a) * (a > 1 ? 0.6 : 1));
+      this.floor.push(Math.max(0, 0.62 * (1 - 1.2 * a)));
+      this.thr.push(0.15 + 0.5 * a * rand() + 0.15 * rand());
+      this.freq.push((0.02 + 0.05 * rand()) / Math.max(1, width / 40));
+      this.phase.push(Math.PI * 2 * rand());
+    }
+    this.base = tint(0.93);
+    this.last = this.off.map(() => null);
+  }
+  /** carry on from another surface: same paint left on the brush, new coordinates */
+  moveOn(): void { this.prev = null; this.nrm = null; this.edge = null; this.last = this.off.map(() => null); }
+  private load(i: number): number {
+    return Math.max(this.floor[i], this.cap[i] * Math.exp(-this.s / (this.width * 22)));
+  }
+  /** Paint up to each point in turn. */
+  paint(ctx: CanvasRenderingContext2D, pts: Vec2[]): void {
+    const W = this.width;
+    for (const q of pts) {
+      if (!this.prev) { this.prev = q; continue; }
+      const dx = q.x - this.prev.x, dy = q.y - this.prev.y, len = Math.hypot(dx, dy);
+      if (len < 0.75) continue;
+      let nx = -dy / len, ny = dx / len;
+      if (this.nrm) {
+        // smoothed, so a jittery pointer doesn't twist the brush
+        nx = this.nrm.x * 0.65 + nx * 0.35; ny = this.nrm.y * 0.65 + ny * 0.35;
+        const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      }
+      this.nrm = { x: nx, y: ny };
+      this.s += len;
+      const blob = 1 + 0.7 * Math.exp(-this.s / (W * 0.6)); // more paint where it touched down
+      // the body of paint: as wide as the loaded bristles reach
+      let mean = 0;
+      for (let i = 0; i < this.off.length; i++) mean += this.load(i);
+      mean /= this.off.length;
+      const half = (W / 2) * Math.min(1, Math.max(0, (mean - 0.3) / 0.35)) * 0.92;
+      const e: [Vec2, Vec2] = [{ x: q.x + nx * half, y: q.y + ny * half }, { x: q.x - nx * half, y: q.y - ny * half }];
+      if (this.edge && half > 0.5) {
+        ctx.fillStyle = this.base;
+        ctx.beginPath();
+        ctx.moveTo(this.edge[0].x, this.edge[0].y); ctx.lineTo(e[0].x, e[0].y);
+        ctx.lineTo(e[1].x, e[1].y); ctx.lineTo(this.edge[1].x, this.edge[1].y);
+        ctx.closePath(); ctx.fill();
+      }
+      this.edge = half > 0.5 ? e : null;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < this.off.length; i++) {
+        const l = this.load(i);
+        const w = (W / 2) * this.off[i] + W * 0.03 * Math.sin(this.s * this.freq[i] + this.phase[i]);
+        const p = { x: q.x + nx * w, y: q.y + ny * w };
+        const from = this.last[i];
+        if (l > this.thr[i]) {
+          if (from) {
+            ctx.strokeStyle = this.shade[i];
+            ctx.lineWidth = this.thick[i] * blob * Math.min(1, 0.45 + (l - this.thr[i]) * 2);
+            ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+          }
+          this.last[i] = p;
+        } else {
+          this.last[i] = null;
+        }
+      }
+      this.prev = q;
+    }
+  }
+}

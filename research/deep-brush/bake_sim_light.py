@@ -29,7 +29,7 @@ from bake_opaque_light import W, H, blur, guided, sharpen_shadows, save_light, n
 SIM_WEIGHT = 2.0   # how strongly the guided fit follows the render, against the shape
 BUMP_BLUR = 3      # px: surface directions finer than this are the stone's bumps
 BUMP_GAIN = 1.0
-CONTRAST = 1.8
+CONTRAST = 1.0  # 1.8 tried Dec 2026: looked worse, no less flat
 DETAIL_BLUR, DETAIL_MAX = 3, 0.35
 PHOTO_DIR = '/Users/markotsymbaluk/Desktop/streetview/public/panorama-pool'
 

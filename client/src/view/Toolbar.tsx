@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { DARK_UI } from '../theme';
+import posthog, { isPostHogConfigured } from '../posthog.ts';
 import { useSquircle } from './useSquircle';
 import type { Tool, ToolType } from './tools';
 
@@ -159,7 +160,11 @@ export default function Toolbar({ tool, colors, onTool, onColor }: Props) {
       <div ref={pens} className="nav-pen-group" style={{ maskImage: fade, WebkitMaskImage: fade }}>
         <div className="pen-container">
           {PENS.map(({ tool: t, label, picture }) => (
-            <button key={t} className={`pen-btn ${t} ${tool === t ? 'active' : ''}`} aria-label={label} aria-pressed={tool === t} onClick={e => { onTool(t); if (e.detail) e.currentTarget.blur(); /* Space is for dragging the view */ }}>
+            <button key={t} className={`pen-btn ${t} ${tool === t ? 'active' : ''}`} aria-label={label} aria-pressed={tool === t} onClick={e => {
+              if (t !== tool && isPostHogConfigured) posthog.capture('drawing_tool_selected', { tool: t });
+              onTool(t);
+              if (e.detail) e.currentTarget.blur(); /* Space is for dragging the view */
+            }}>
               {picture(t === 'eraser' ? '' : colors[t], tool === t)}
             </button>
           ))}

@@ -1,4 +1,5 @@
 import type { Viewer } from "mapillary-js";
+import posthog, { isPostHogConfigured, posthogLogger } from "../posthog.ts";
 import { preloadDecalTools, type ToolType } from "../deep/decalTools";
 import { loadDeepData, type DeepData } from "../deep/surfaceDecal";
 import type { PreviewView } from "../pool/localPreview";
@@ -192,6 +193,10 @@ export class DrawingOverlay {
   endStroke(): void {
     if (this.surface.active) this.surface.end(this.moved);
     else this.flat.end();
+    if (this.moved && isPostHogConfigured) {
+      posthog.capture('drawing_stroke_completed');
+      posthogLogger.info('drawing_stroke_completed');
+    }
   }
 
   /** The stroke being drawn wasn't meant. */
@@ -263,11 +268,15 @@ export class DrawingOverlay {
   }
 
   undo(): void {
+    if (!this.room.history.canUndo()) return;
     this.room.history.undo();
+    if (isPostHogConfigured) posthog.capture('drawing_undone');
   }
 
   redo(): void {
+    if (!this.room.history.canRedo()) return;
     this.room.history.redo();
+    if (isPostHogConfigured) posthog.capture('drawing_redone');
   }
 
   eraseAt(x: number, y: number, radius: number): void {

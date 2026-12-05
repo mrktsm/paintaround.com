@@ -6,6 +6,7 @@ import CloseIcon from '../components/CloseIcon';
 import type { Panorama } from '../pool/catalog';
 import { SOURCE_CODE } from '../sourceCode';
 import { DARK_UI } from '../theme';
+import posthog, { isPostHogConfigured } from '../posthog.ts';
 
 function HistoryButton({ label, enabled, onClick, children }: { label: string; enabled: boolean; onClick(): void; children: ReactNode }) {
   return (
@@ -91,7 +92,10 @@ export function ViewActions({ canShare, onShare, onDone }: { canShare: boolean; 
     const timer = setTimeout(() => setCopied(false), 1800);
     return () => clearTimeout(timer);
   }, [copied]);
-  const onClick = () => void onShare().then(setCopied, e => console.warn('[share]', e));
+  const onClick = () => {
+    if (isPostHogConfigured) posthog.capture('place_share_requested');
+    void onShare().then(setCopied, e => console.warn('[share]', e));
+  };
   return (
     <div className="view-actions">
       <button className="view-action view-share" aria-label={copied ? 'Link copied' : 'Share'} title={copied ? 'Link copied' : 'Share'} disabled={!canShare} onClick={onClick} style={GLASS}>

@@ -8,6 +8,7 @@ import type { Panorama } from '../pool/catalog';
 import { showOwnDrawing } from '../pool/localPreview';
 import { START_ZOOM } from '../../../shared/startView';
 import { photoFadedIn } from '../viewer/mapillaryInternals';
+import { posthogLogger } from '../posthog';
 
 /** Only the photo: the viewer's own controls are replaced by ours. */
 const COMPONENTS = {
@@ -50,6 +51,7 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
         if (disposed) return;
         o.show();
         setIsLoaded(true);
+        posthogLogger.info('panorama_ready', { place_id: imageId });
       };
 
       const v = new Viewer({

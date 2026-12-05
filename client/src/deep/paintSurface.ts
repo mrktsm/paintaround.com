@@ -111,8 +111,8 @@ export const PAINT_RELIEF = (() => { try { return localStorage.getItem(RELIEF_KE
 
 /** How each tool meets the surface: `dry` skips grooves and cracks, `pool` collects (darker) in them,
  * `tooth` is a dry medium that, lifting off at a stroke's edge, only catches the raised grain. */
-export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number; texture: number; body: number }
-const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0, texture: 1, body: 0 };
+export interface ToolRelief { dry: number; pool: number; tooth: number; sheen: number; texture: number; body: number; reflect: number }
+const NONE: ToolRelief = { dry: 0, pool: 0, tooth: 0, sheen: 0, texture: 1, body: 0, reflect: 1 };
 // sheen: how glossy the dried paint is (wax, graphite and marker ink shine a little; watercolour is matte)
 // texture: how much of the surface's own pattern (stains, joints, colour patches) still shows in the
 // paint. Opaque paint hides it and keeps only the light; under a marker that kept it all, the wall's
@@ -123,11 +123,13 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
 // paint marker lays down a film you can see the edge of (IMPaSTo, Hertzmann 2002: paint as a height
 // field, lit); its liquid fills grooves rather than skipping them (dry 0: skipping drew the wall's
 // lines through it).
-  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1, body: 0 },
-  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1, body: 0 },
-  marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1 },
-  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4, body: 0.3 },
-  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85, body: 0 },
+// reflect: how much a shiny surface's reflection (glass, metal, car paint) still dims the paint and
+// shows its gloss. An opaque coat covers it: with it, paint on cars and lamp posts came out pale.
+  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 1, body: 0, reflect: 1 },
+  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 1, body: 0, reflect: 1 },
+  marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1, reflect: 0 },
+  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0.4, body: 0.3, reflect: 0 },
+  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0.85, body: 0, reflect: 1 },
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
@@ -261,7 +263,8 @@ export function paintMeetsSurface(groove: number, grain: number, reflection: num
   }
   cover *= stick;
   // paint covers what was reflected in the surface (k), and shines a little itself (sheen, added light)
-  return { cover, k: (1 - t.pool * groove) * (1 - reflection), sheen: t.sheen * reflection * SHEEN_ALBEDO };
+  const r = reflection * t.reflect;
+  return { cover, k: (1 - t.pool * groove) * (1 - r), sheen: t.sheen * r * SHEEN_ALBEDO };
 }
 
 /**

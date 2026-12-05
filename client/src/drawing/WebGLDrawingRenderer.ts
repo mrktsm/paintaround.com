@@ -353,6 +353,7 @@ uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; 
 uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
 uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
 uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
+uniform float u_reflect;     // how much the surface's reflection still shows (ToolRelief.reflect)
 
 vec3 paintToLinear(vec3 rgb) {
     return mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
@@ -394,7 +395,7 @@ void main() {
     // paint meeting the surface: as paintMeetsSurface in deep/paintSurface (the bake does the same)
     vec2 ruv = pp / u_panoSize;
     vec4 rl = texture(u_relief, ruv);
-    float groove = rl.x, grain = (rl.y * 255.0 - 128.0) / 127.0, reflection = rl.z;
+    float groove = rl.x, grain = (rl.y * 255.0 - 128.0) / 127.0, reflection = rl.z * u_reflect;
     float cover = clamp(1.0 - u_reliefTool.x * pow(groove, 0.8) * (1.4 - 0.6 * c.a), 0.0, 1.0);
     if (u_reliefTool.z > 0.0) {
         float height = 0.5 + 0.35 * grain, thresh = pow(1.0 - min(1.0, c.a * 1.4), 1.5) * u_reliefTool.z;
@@ -814,7 +815,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body', 'u_reflect']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -1335,6 +1336,7 @@ export class WebGLDrawingRenderer {
         gl.uniform1i(L.u_detail, 4);
         gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
         gl.uniform1f(L.u_body, d.relief?.tool.body ?? 0);
+        gl.uniform1f(L.u_reflect, d.relief?.tool.reflect ?? 1);
         gl.uniform4f(L.u_reliefTool, d.relief?.tool.dry ?? 0, d.relief?.tool.pool ?? 0, d.relief?.tool.tooth ?? 0, d.relief?.tool.sheen ?? 0);
         gl.uniform4f(L.u_toolRect, layer.x0, layer.y0, layer.w, layer.h);
         gl.uniform2f(L.u_regionSize, d.regionW, d.regionH);

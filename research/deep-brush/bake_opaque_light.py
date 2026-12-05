@@ -87,13 +87,39 @@ def sharpen_shadows(q, lo):
     return q + band * (low + c * ts - q)
 
 
+FLAT_BLUR = 10
+SIGN = 11  # CLASSES.index('sign') in batch_materials.py
+
+
+def flat_pictures(root, pid):
+    """0..1 where material.png says sign/poster/painting, feathered; None without a material.png."""
+    try:
+        m = np.asarray(Image.open(f'{root}/{pid}/material.png').convert('RGB'))
+    except FileNotFoundError:
+        return None
+    cls = m[..., 1]
+    if cls.shape != (H, W):
+        cls = np.asarray(Image.fromarray(cls).resize((W, H), Image.NEAREST))
+    return np.clip(blur((cls == SIGN).astype(np.float32), 2) * 1.5, 0, 1)
+
+
 def bake(root, pid):
     meta = json.load(open(f'{root}/{pid}/meta.json'))
     d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
     s = np.fromfile(f'{root}/{pid}/{meta["surface"]}', np.float16).astype(np.float32).reshape(H, W, 3)
     n, valid, ok = normals(d)
     lo = np.log(np.maximum(s.mean(-1), 1e-3))
-    guide = np.concatenate([n, (np.log(np.maximum(d, 1e-3)) * DEPTH_WEIGHT)[..., None]], -1)
+    ld = np.log(np.maximum(d, 1e-3))
+    # Pictures are flat: the depth model reads a mural's arches and faces as relief, and the light
+    # would follow them. Where segmentation saw a sign, poster or painting (material.png), use the
+    # shape smoothed far past any drawing on it.
+    flat = flat_pictures(root, pid)
+    if flat is not None:
+        n_s = np.stack([blur(n[..., i], FLAT_BLUR, ok) for i in range(3)], -1)
+        n_s /= np.linalg.norm(n_s, axis=-1, keepdims=True) + 1e-9
+        n = n * (1 - flat[..., None]) + n_s * flat[..., None]
+        ld = ld * (1 - flat) + blur(ld, FLAT_BLUR, ok) * flat
+    guide = np.concatenate([n, (ld * DEPTH_WEIGHT)[..., None]], -1)
     q = sharpen_shadows(guided(guide, lo, ok, R, EPS), lo)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
     x = (lo - q) * blur(ok.astype(np.float32), 2)

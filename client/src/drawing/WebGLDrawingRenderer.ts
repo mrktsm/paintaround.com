@@ -1,4 +1,4 @@
-import { BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
+import { BODY_NEAR_M, BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 export interface LineSegment {
@@ -373,13 +373,13 @@ void main() {
     vec2 f = p - vec2(b);
     ivec2 lim = ivec2(u_regionSize) - 1;
     vec2 acc = vec2(0.0);
-    float wsum = 0.0;
+    float wsum = 0.0, away = 0.0;
     for (int dy = 0; dy < 2; dy++) {
         for (int dx = 0; dx < 2; dx++) {
             ivec2 q = clamp(b + ivec2(dx, dy), ivec2(0), lim);
             vec4 t = texelFetch(u_dem, q, 0);
             float w = (dx == 0 ? 1.0 - f.x : f.x) * (dy == 0 ? 1.0 - f.y : f.y);
-            if (t.z > 0.5) { acc += t.xy * w; wsum += w; }
+            if (t.z > 0.5) { acc += t.xy * w; away += t.w * w; wsum += w; }
         }
     }
     if (wsum < 0.5) discard;
@@ -419,7 +419,8 @@ void main() {
         vec2 o = ${BODY_R.toFixed(1)} / u_toolRect.zw;
         float up = texture(u_tool, tuv - vec2(0.0, o.y)).a, dn = texture(u_tool, tuv + vec2(0.0, o.y)).a;
         float lf = texture(u_tool, tuv - vec2(o.x, 0.0)).a, rt = texture(u_tool, tuv + vec2(o.x, 0.0)).a;
-        k *= 1.0 + u_body * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
+        float bf = min(1.0, ${BODY_NEAR_M.toFixed(1)} / max(0.1, away / wsum)); // bodyFade
+        k *= 1.0 + u_body * bf * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
     }
     vec3 lin = ((${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * k + sheen) * s;
     lin = mix(lin, u_hazeColor, texture(u_haze, pp / u_panoSize).r);

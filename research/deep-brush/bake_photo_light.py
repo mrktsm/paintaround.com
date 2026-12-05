@@ -37,7 +37,7 @@ def bake(root, photos, pid):
     if Path(f'{root}/{pid}/albedo.jpg').exists():
         alb = np.asarray(Image.open(f'{root}/{pid}/albedo.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
         la = np.log(np.maximum((alb ** 2.2) @ np.array([0.2126, 0.7152, 0.0722]), 1e-4))
-        lift = np.clip(np.median(la[ok]) - la, 0, MAX_LIFT)
+        lift = np.clip(np.median(la[ok]) - la, -float(os.environ.get('MAX_DROP', 0)), float(os.environ.get('MAX_LIFT', MAX_LIFT)))
         lift = blur(lift, 1.0, ok)
     q = q + lift
     # keep only big steps (shadow edges, sun patches); smooth away the stone's texture and small

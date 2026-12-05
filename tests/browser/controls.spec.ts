@@ -117,6 +117,22 @@ test('on a phone: the photo stays under two fingers looking around, and stops wh
   await expect(p.locator('[aria-label="Undo"]')).toBeDisabled();
 });
 
+test('on a phone: you can look all the way up and down', async ({ browser }) => {
+  const p = await visit(browser, { alone: true, ...PHONE });
+  const f = await fingers(p);
+  for (let k = 0; k < 6; k++) await f.swipe([[196, 200], [196, 290]], [0, 400], { rest: 150 }); // drag the photo down: look up
+  await p.waitForTimeout(300);
+  const a = ((await looking(p)).v - 0.5) * 180;
+  for (let k = 0; k < 12; k++) await f.swipe([[196, 480], [196, 570]], [0, -300], { rest: 150 }); // and down (above the toolbar)
+  await p.waitForTimeout(300);
+  const b = ((await looking(p)).v - 0.5) * 180;
+  // straight up one way, straight down the other (Mapillary alone stops at 81°)
+  expect(Math.abs(a)).toBeGreaterThan(88);
+  expect(Math.abs(b)).toBeGreaterThan(88);
+  expect(Math.sign(a)).toBe(-Math.sign(b));
+  expect(p.problems).toEqual([]);
+});
+
 test('on a phone: looking up, the photo still stays under the fingers', async ({ browser }) => {
   const p = await visit(browser, { alone: true, ...PHONE });
   const f = await fingers(p);

@@ -52,6 +52,9 @@ export function setLocalPreview(id: string, card: Blob, loading: Blob): void {
 }
 
 /** URL of a place's card / loading image with its drawings, or null if it has none. */
+/** The version of a place's drawings the server last told of (none: it has none). */
+export const drawingsVersion = (id: string): number | undefined => versions.get(id);
+
 export function drawnPreviewUrl(id: string, kind: 'card' | 'loading'): string | null {
   const v = versions.get(id);
   const own = local.get(id);

@@ -1,4 +1,4 @@
-import { PAINT_FLOOR } from '../deep/paintSurface';
+import { BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 export interface LineSegment {
@@ -347,6 +347,13 @@ uniform vec4 u_toolRect;     // crop rect in decal px: x0, y0, w, h
 uniform vec2 u_regionSize;   // region size in panorama px
 uniform vec2 u_regionOrigin; // region origin (col j0 unwrapped, row i0)
 uniform vec2 u_panoSize;
+uniform sampler2D u_relief;  // RGBA8 at the photo's resolution: groove, grain (128 +- 127), reflection, stick
+uniform vec2 u_reliefSize;   // its size in px
+uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; see deep/paintSurface)
+uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
+uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
+uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
+uniform float u_reflect;     // how much the surface's reflection still shows (ToolRelief.reflect)
 
 vec3 paintToLinear(vec3 rgb) {
     return mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
@@ -381,11 +388,40 @@ void main() {
     if (c.a < 0.003) discard;
     vec2 pp = v_texCoord * u_regionSize + u_regionOrigin;
     vec3 s = texture(u_surface, pp / u_panoSize).rgb; // bilinear, same as CPU sampleSurface
+    // opaque paint hides the surface's own pattern, keeping its light (patternAt, ToolRelief.texture)
+    s *= exp((texture(u_detail, pp / u_panoSize).r - 0.5) * 4.0 * (u_texture - 1.0));
     vec3 rgb = c.rgb / c.a;
     // the light the paint reflects: never quite zero, even for black (see paintReflectance)
-    vec3 lin = (${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * s;
+    // paint meeting the surface: as paintMeetsSurface in deep/paintSurface (the bake does the same)
+    vec2 ruv = pp / u_panoSize;
+    vec4 rl = texture(u_relief, ruv);
+    float groove = rl.x, grain = (rl.y * 255.0 - 128.0) / 127.0, reflection = rl.z * u_reflect;
+    float cover = clamp(1.0 - u_reliefTool.x * pow(groove, 0.8) * (1.4 - 0.6 * c.a), 0.0, 1.0);
+    if (u_reliefTool.z > 0.0) {
+        float height = 0.5 + 0.35 * grain, thresh = pow(1.0 - min(1.0, c.a * 1.4), 1.5) * u_reliefTool.z;
+        cover *= clamp((height - thresh + 0.08) / 0.16, 0.0, 1.0);
+    }
+    cover *= rl.w;
+    float k = (1.0 - u_reliefTool.y * groove) * (1.0 - reflection);
+    float sheen = u_reliefTool.w * reflection * ${SHEEN_ALBEDO.toFixed(3)};
+    if (u_reliefSize.x > 1.0) {
+        // the camera's grain, fixed to the photo's pixels (pixelNoise)
+        ivec2 q = ivec2(mod(floor(ruv.x * u_reliefSize.x), u_reliefSize.x), min(u_reliefSize.y - 1.0, floor(ruv.y * u_reliefSize.y)));
+        uint hsh = uint(q.x) * 374761393u + uint(q.y) * 668265263u;
+        hsh = (hsh ^ (hsh >> 13u)) * 1274126177u;
+        hsh = hsh ^ (hsh >> 16u);
+        k *= 1.0 + ${PAINT_GRAIN} * ((float(hsh & 65535u) / 65535.0 - 0.5) * 3.46);
+    }
+    if (u_body > 0.0) {
+        // paintBody: the film's rim, lit from above (decal y runs down)
+        vec2 o = ${BODY_R.toFixed(1)} / u_toolRect.zw;
+        float up = texture(u_tool, tuv - vec2(0.0, o.y)).a, dn = texture(u_tool, tuv + vec2(0.0, o.y)).a;
+        float lf = texture(u_tool, tuv - vec2(o.x, 0.0)).a, rt = texture(u_tool, tuv + vec2(o.x, 0.0)).a;
+        k *= 1.0 + u_body * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
+    }
+    vec3 lin = ((${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * k + sheen) * s;
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
-    float a = c.a * smoothstep(0.5, 1.0, wsum);
+    float a = c.a * smoothstep(0.5, 1.0, wsum) * cover;
     fragColor = vec4(rgb * a, a);
 }
 `;
@@ -429,6 +465,8 @@ export interface DeepStrokeDraw {
     texCoords: Float32Array;     // region-local [0,1]
     layer: DecalLayer;           // the tool's drawing (decal space); only its dirty part is uploaded
     surface: Float32Array;       // full panorama paint multiplier, interleaved RGB
+    /** paint meeting the surface (deep/paintSurface): the surface's relief, and the tool's */
+    relief?: { map: Relief; tool: ToolRelief } | null;
     panoW: number;
     panoH: number;
 }
@@ -527,6 +565,10 @@ export class WebGLDrawingRenderer {
     private deepLocs: Record<string, WebGLUniformLocation | null> = {};
     private demTextures = new WeakMap<object, WebGLTexture>();
     private surfaceTextures = new WeakMap<Float32Array, WebGLTexture>();
+    private reliefTextures = new WeakMap<Relief, WebGLTexture>();
+    private detailTextures = new WeakMap<Relief, WebGLTexture>();
+    private flatDetail: WebGLTexture | null = null;
+    private flatRelief: WebGLTexture | null = null;
     private toolTextures = new Map<object, { tex: WebGLTexture; gen: number }>();
     private lastProjection: GPUProjectionUniforms | null = null;
 
@@ -773,7 +815,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body', 'u_reflect']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -1201,6 +1243,31 @@ export class WebGLDrawingRenderer {
             gl.bindTexture(gl.TEXTURE_2D, surf);
         }
 
+        // relief map: once per panorama (without one, a flat 1x1: no grooves)
+        gl.activeTexture(gl.TEXTURE3);
+        const rmap = d.relief?.map;
+        let rel = rmap ? this.reliefTextures.get(rmap) : this.flatRelief;
+        if (!rel) {
+            rel = gl.createTexture()!;
+            gl.bindTexture(gl.TEXTURE_2D, rel);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            if (rmap) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rmap.w, rmap.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rmap.data);
+                this.reliefTextures.set(rmap, rel);
+            } else {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 128, 0, 255]));
+                this.flatRelief = rel;
+            }
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        } else {
+            gl.bindTexture(gl.TEXTURE_2D, rel);
+        }
+
         // tool drawing: one texture per stroke; only the part painted since the last frame is uploaded
         gl.activeTexture(gl.TEXTURE0);
         let tt = this.toolTextures.get(d.key);
@@ -1241,6 +1308,36 @@ export class WebGLDrawingRenderer {
         gl.uniform1i(L.u_tool, 0);
         gl.uniform1i(L.u_dem, 1);
         gl.uniform1i(L.u_surface, 2);
+        gl.uniform1i(L.u_relief, 3);
+        gl.uniform2f(L.u_reliefSize, rmap?.w ?? 1, rmap?.h ?? 1);
+        // the surface's pattern: once per panorama (without one, a flat 1x1: all of it shows)
+        gl.activeTexture(gl.TEXTURE4);
+        const dmap = rmap?.detail ? rmap : null;
+        let det = dmap ? this.detailTextures.get(dmap) : this.flatDetail;
+        if (!det) {
+            det = gl.createTexture()!;
+            gl.bindTexture(gl.TEXTURE_2D, det);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            if (dmap?.detail) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dmap.detail.w, dmap.detail.h, 0, gl.RED, gl.UNSIGNED_BYTE, dmap.detail.data);
+                this.detailTextures.set(dmap, det);
+            } else {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([128]));
+                this.flatDetail = det;
+            }
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        } else {
+            gl.bindTexture(gl.TEXTURE_2D, det);
+        }
+        gl.uniform1i(L.u_detail, 4);
+        gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
+        gl.uniform1f(L.u_body, d.relief?.tool.body ?? 0);
+        gl.uniform1f(L.u_reflect, d.relief?.tool.reflect ?? 1);
+        gl.uniform4f(L.u_reliefTool, d.relief?.tool.dry ?? 0, d.relief?.tool.pool ?? 0, d.relief?.tool.tooth ?? 0, d.relief?.tool.sheen ?? 0);
         gl.uniform4f(L.u_toolRect, layer.x0, layer.y0, layer.w, layer.h);
         gl.uniform2f(L.u_regionSize, d.regionW, d.regionH);
         gl.uniform2f(L.u_regionOrigin, d.regionOrigin[0], d.regionOrigin[1]);

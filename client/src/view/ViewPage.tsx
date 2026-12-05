@@ -13,14 +13,18 @@ import { share, shareLink } from './share';
 import Toolbar from './Toolbar';
 import type { Tool } from './tools';
 import { useLoadingPicture } from './useLoadingPicture';
+import { canDive, leavePlace, placeArrived, takeHandover } from '../explore/dive';
 import { useBrushSizes } from './useBrushSizes';
 import { usePanorama } from './usePanorama';
 import { usePointer } from './usePointer';
 import { useToolColors } from './useToolColors';
 import { useTutorial } from './useTutorial';
 
+/** leaving a place you dived into: the page turns into the map this far into the rise, ms */
+const LEAVE_MS = 650;
+
 /** A place: its photo, everyone's drawings on it, and the tools to draw with. */
-function View({ panorama, at }: { panorama: Panorama; at: LookingAt | null }) {
+function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | null; landed?: Promise<void> }) {
   const navigate = useNavigate();
   const container = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<Tool>('pencil');
@@ -28,8 +32,10 @@ function View({ panorama, at }: { panorama: Panorama; at: LookingAt | null }) {
   const [sizes, resize] = useBrushSizes();
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const readHistory = useCallback((o: DrawingOverlay) => setHistory({ canUndo: o.canUndo(), canRedo: o.canRedo() }), []);
-  const { viewer, overlay, isLoaded, isReady, failed } = usePanorama(container, panorama, at, readHistory);
-  const loadingPicture = useLoadingPicture(panorama, at);
+  const { viewer, overlay, isLoaded, isReady, failed } = usePanorama(container, panorama, at, readHistory, landed);
+  // dived in: the dive shows through (still landing) until the photo is up over it
+  const loadingPicture = useLoadingPicture(panorama, at, !!landed);
+  useEffect(() => { if (landed && (isLoaded || failed)) placeArrived(); }, [landed, isLoaded, failed]);
   const tutorial = useTutorial();
   const pointer = usePointer({
     container, viewer, overlay, tool,
@@ -40,18 +46,29 @@ function View({ panorama, at }: { panorama: Panorama; at: LookingAt | null }) {
     onLookAround: tutorial.dismiss,
   });
 
-  const close = () => {
+  const [leaving, setLeaving] = useState(false);
+  const close = async () => {
     if (overlay.current) {
       pointer.endStroke();
       showOwnDrawing(panorama, overlay.current);
-      overlay.current.leaveRealtime();
-      void overlay.current.fadeOut();
+      overlay.current.leaveRealtime(); // (the drawings stay up until the map replaces the place)
+    }
+    // experiment: the map rises out of the place from where you're looking, at once, the controls
+    // still on show for a moment as it lifts off (the way they came in as it landed)
+    const v = viewer.current;
+    if (v && canDive(panorama.id)) {
+      const look = await Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]);
+      leavePlace(panorama.id, look && { u: look[0][0], v: look[0][1], zoom: look[1] });
+      // the map is drawn under it first, then the photo steps aside for it
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      setLeaving(true);
+      await new Promise(r => setTimeout(r, LEAVE_MS));
     }
     navigate('/', { state: { from: panorama.id } }); // the map reopens where this place is
   };
 
   return (
-    <div className={`app${DARK_UI ? ' app--dark' : ''}`}>
+    <div className={`app${DARK_UI ? ' app--dark' : ''}${landed ? ' app--dived' : ''}${leaving ? ' app--leaving' : ''}`}>
       <div
         ref={container}
         className={`viewer-container drawing-active ${isLoaded ? 'loaded' : ''}`}
@@ -86,7 +103,7 @@ function View({ panorama, at }: { panorama: Panorama; at: LookingAt | null }) {
         />
         <Toolbar tool={tool} colors={colors} onTool={setTool} onColor={setColor} />
       </div>
-      {!isLoaded && !failed && <LoadingSpinner />}
+      {!isLoaded && !failed && !landed && <LoadingSpinner />}
     </div>
   );
 }
@@ -97,12 +114,14 @@ export default function ViewPage() {
   const panorama = placeByName(place);
   const id = panorama?.id;
   const link = params.get('at');
-  const at = useMemo(() => parseAt(link), [link]);
+  // dived into from the map: opens where it'll land looking, the dive showing through until its photo's up
+  const [dived] = useState(() => takeHandover(id));
+  const at = useMemo(() => parseAt(link) ?? dived?.at ?? null, [link, dived]);
   useEffect(() => { if (id) recordVisit(id); }, [id]);
   // the address stays simple: where a shared link looks was only needed to open it
   useEffect(() => { if (id && link !== null) window.history.replaceState(window.history.state, '', placePath(id)); }, [id, link]);
   if (!panorama) return <div className="panorama-unavailable"><h1>This place isn’t in the current collection.</h1><Link to="/">Explore places to draw</Link></div>;
-  return <View key={`${panorama.id} ${link}`} panorama={panorama} at={at} />;
+  return <View key={`${panorama.id} ${link}`} panorama={panorama} at={at} landed={dived?.landed} />;
 }
 
 /** Addresses from before (/view?imageId=ph-colosseum). */

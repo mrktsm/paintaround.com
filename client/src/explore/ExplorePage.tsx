@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import type maplibregl from 'maplibre-gl';
 import { loadActivity } from '../pool/activity';
-import { MAP_LOCATIONS, placePath } from '../pool/catalog';
+import { MAP_LOCATIONS, PANORAMA_BY_ID, placePath } from '../pool/catalog';
 import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPreviews';
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
+import { canDive, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -24,22 +26,26 @@ function firstCity(from: string | undefined): string {
   return livelyCity() || CITIES.find(c => c.startsWith('Rome')) || CITIES[0];
 }
 
-/** Places with drawings show them in their photos: ask which ones now, then every 30 s. */
-function useDrawnPreviews(): void {
+/** Places with drawings show them in their photos: ask which ones now (and on coming back), then every 30 s. */
+function useDrawnPreviews(active: boolean): void {
   const [, setRevision] = useState(0);
   useEffect(() => {
     const off = onDrawnPreviewsChange(() => {
       setRevision(r => r + 1);
       refreshPinPhotos();
     });
+    if (!active) return off;
     void refreshDrawnPreviews(true);
     const timer = setInterval(() => { if (!document.hidden) void refreshDrawnPreviews(); }, 30_000);
     return () => { off(); clearInterval(timer); };
-  }, []);
+  }, [active]);
 }
 
-/** The home page: a full-screen map with every place on it, and a panel to browse and search them. */
-export default function ExplorePage() {
+/**
+ * The home page: a full-screen map with every place on it, and a panel to browse and search them.
+ * `active`: false while it waits hidden behind a place.
+ */
+export default function ExplorePage({ active = true }: { active?: boolean }) {
   const navigate = useNavigate();
   const phone = useIsPhone();
   const root = useRef<HTMLDivElement>(null);
@@ -75,14 +81,34 @@ export default function ExplorePage() {
     placeControls();
   }, [placeControls]);
   useLayoutEffect(placeControls, [placeControls, phone]); // the sheet is there before the map is
-  const [visited] = useState(() => placesById(readVisited()));
+  const [visited, setVisited] = useState(() => placesById(readVisited()));
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) { // back from a place: you've just been to one
+    setWasActive(active);
+    if (active) setVisited(placesById(readVisited()));
+  }
   const search = useSearch();
-  useDrawnPreviews();
+  useDrawnPreviews(active);
 
+  // experiment: opening a place dives into it from the map (and leaving rises back out)
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const dive = useRef<Dive | null>(null);
+  /** the map's own things (panel, controls, pins) go with the map: while it's the 3D street, hidden */
+  const onStreet = useCallback((street: boolean) => root.current?.classList.toggle('ex--dive-street', street), []);
   const open = useCallback(({ id }: { id: string }) => {
     prefetchPanorama(id);
-    navigate(placePath(id));
-  }, [navigate]);
+    const m = mapRef.current, place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
+    if (!m || !place || !at || !canDive(id) || dive.current) { navigate(placePath(id)); return; }
+    const d = startDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, previewUrl: place.previewUrl, thumbnailView: place.thumbnailView });
+    dive.current = d;
+    root.current?.classList.add('ex--diving'); // nothing on the map is clickable meanwhile
+    let opened = false;
+    const openPlace = () => { if (!opened) { opened = true; navigate(placePath(id)); } };
+    void d.dive(() => onStreet(true), openPlace).then(ok => {
+      if (!ok) { d.remove(); dive.current = null; root.current?.classList.remove('ex--diving'); onStreet(false); } // couldn't: opens as usual
+      openPlace();
+    });
+  }, [navigate, onStreet]);
 
   // the panel's list fades out and the new one in right away; photos fill in as they load
   const swap = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -112,22 +138,49 @@ export default function ExplorePage() {
   const { map, bearing } = useExploreMap(mapEl, {
     city,
     from,
+    active,
     onOpen: open,
     onCity: followCity,
     onUserMove: () => { arriving.current = false; },
+    holdCamera: () => dive.current !== null,
     arriving: () => arriving.current,
     offset: () => phone
       ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
       : [(side.current?.getBoundingClientRect().right ?? 0) / 2, 0],
   });
 
+  useEffect(() => { mapRef.current = map.current; });
+  // back from a place you dived into: rise out of it, then the map is yours again
+  const rising = useRef(false);
+  const rise = useCallback((id: string | undefined) => {
+    const d = dive.current;
+    if (!d || rising.current) return;
+    rising.current = true;
+    // the map's things come back once it's the map again
+    void (id === d.id ? d.rise(() => onStreet(false)) : Promise.resolve()).then(() => {
+      d.remove();
+      dive.current = null;
+      rising.current = false;
+      root.current?.classList.remove('ex--diving');
+      onStreet(false);
+    });
+  }, [onStreet]);
+  // the place asks as you leave it: rising starts at once, under its controls
+  useEffect(() => onLeavePlace(rise), [rise]);
+  // back on the map (else left some other way, the browser's back: rising from as it landed)
+  useLayoutEffect(() => {
+    if (!active) return;
+    placeArrived(); // (the map is the page now)
+    rise(from);
+  }, [active, from, rise]);
+
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
   useEffect(() => {
-    if (!heroId || !panelOpen) return;
+    if (!heroId || !panelOpen || !active) return;
     const timer = setTimeout(() => prefetchPanorama(heroId), 600);
     return () => clearTimeout(timer);
-  }, [heroId, panelOpen]);
+  }, [heroId, panelOpen, active]);
 
   const shared = { city, visited, search, scroll, onCity: pickCity, onOpen: open };
   return (

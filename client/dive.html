@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dive prototype</title>
+    <style>
+      html, body, #map { margin: 0; height: 100%; background: #000; }
+      #hud { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; font: 13px system-ui; color: #fff; z-index: 2; }
+      #hud button { font: inherit; padding: 8px 14px; border-radius: 999px; border: 0; background: #fff; color: #000; cursor: pointer; }
+      #hud span { background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div id="hud">
+      <button id="dive">Dive in</button><button id="out">Back out</button><span id="info"></span>
+    </div>
+    <script type="module" src="/src/lab/dive.ts"></script>
+  </body>
+</html>

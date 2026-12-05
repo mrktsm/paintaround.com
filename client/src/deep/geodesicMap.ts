@@ -18,7 +18,7 @@
  * draws the live stroke, and used on the CPU to bake the finished stroke into an equirect bitmap.
  */
 import { type DeepData } from './surfaceDecal';
-import { sampleSurface, paintReflectance } from './paintSurface';
+import { BODY_R, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, sampleRelief, sampleSurface, paintReflectance, type Relief, type ToolRelief } from './paintSurface';
 
 const W = 2048;
 const H = 1024;
@@ -572,8 +572,11 @@ export class GeodesicMap {
     src: ImageData, // the tool drawing for `rect` only (top-left = rect.x0, rect.y0)
     rect: { x0: number; y0: number; w: number; h: number },
     surface: Float32Array | null,
+    /** paint sitting in the wall (see paintSurface): the surface's relief, and the tool's */
+    relief: { map: Relief; tool: ToolRelief } | null = null,
     ss = 2,
   ): BakedPiece | null {
+    const rs = new Float32Array(4);
     // which region pixels map into the tool's drawn rectangle?
     const { x0, y0, w, h } = rect;
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -634,14 +637,41 @@ export class GeodesicMap {
         }
         if (ca < 0.5) continue;
         let R = cr / ca, G = cg / ca, B = cbb / ca;
+        let cover = 1;
         if (surface) {
           // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
-          sampleSurface(surface, (this.j0 + rx + 0.5) / W, (this.i0 + ry + 0.5) / H, shade);
-          R = srgb8(lin8(R) * shade[0]); G = srgb8(lin8(G) * shade[1]); B = srgb8(lin8(B) * shade[2]);
+          const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
+          sampleSurface(surface, u, v, shade);
+          let k = 1, sheen = 0;
+          if (relief) {
+            sampleRelief(relief.map, u, v, rs);
+            const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
+            cover = m.cover;
+            sheen = m.sheen;
+            // opaque paint hides the surface's own pattern, keeping its light (ToolRelief.texture)
+            const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
+            shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
+            k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
+            if (relief.tool.body > 0) {
+              // the tool drawing's coverage around this point, bilinear like the GPU's
+              const at = (x: number, y: number): number => {
+                const jx = Math.floor(x), jy = Math.floor(y), bx = x - jx, by = y - jy;
+                let acc = 0;
+                for (let n = 0; n < 4; n++) {
+                  const px = jx + (n & 1), py = jy + (n >> 1);
+                  if (px < 0 || py < 0 || px >= SW || py >= SH) continue;
+                  acc += sd[(py * SW + px) * 4 + 3] * ((n & 1) ? bx : 1 - bx) * ((n >> 1) ? by : 1 - by);
+                }
+                return acc / 255;
+              };
+              k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body);
+            }
+          }
+          R = srgb8((lin8(R) * k + sheen) * shade[0]); G = srgb8((lin8(G) * k + sheen) * shade[1]); B = srgb8((lin8(B) * k + sheen) * shade[2]);
         }
         const edge = Math.min(1, (sw - 0.5) * 2);
         const q = (oy * ow + ox) * 4;
-        o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge;
+        o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge * cover;
       }
     }
     octx.putImageData(img, 0, 0);

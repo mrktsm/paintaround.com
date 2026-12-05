@@ -15,7 +15,7 @@ const DEEP_NEAR_RADIUS: Record<string, number> = {
   marker: 26,
   crayon: 22,
   fountainPen: 11,
-  watercolor: 18,
+  watercolor: 30, // the paint brush: 36 px wide (decalTools BRUSH_WIDTH), more where it touches down
 };
 
 /** A point of the path on the surface: where in the panorama, where on the decal, where on screen. */

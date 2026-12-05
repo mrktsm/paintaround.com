@@ -78,7 +78,12 @@ def sharpen_shadows(q, lo):
     t = np.clip((q - low) / c, 0, 1)
     ts = np.clip((np.clip((blur(lo, 0.7) - low) / c, 0, 1) - 0.5) / SNAP_SOFT + 0.5, 0, 1)
     ts = ts * ts * (3 - 2 * ts)
-    band = np.clip((c - SNAP_MIN) / 0.15, 0, 1) * np.clip(1 - np.abs(t - 0.5) / 0.45, 0, 1)
+    # only where the fit itself is fading from one level to the other: a blurred shadow edge falls by
+    # about c over 2R px. On a flat stretch (a painted face next to a lit edge) it isn't, and a
+    # drawing there would otherwise be snapped back in, line by line.
+    gy, gx = np.gradient(q)
+    fading = np.clip(np.hypot(gx, gy) * 2 * R / c - 0.5, 0, 1)
+    band = np.clip((c - SNAP_MIN) / 0.15, 0, 1) * np.clip(1 - np.abs(t - 0.5) / 0.35, 0, 1) * fading
     return q + band * (low + c * ts - q)
 
 

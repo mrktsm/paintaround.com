@@ -42,7 +42,7 @@ test('every place has its own address', () => {
   const names = placeNames(items);
   assert.equal(new Set(names.values()).size, items.length);
   for (const name of names.values()) assert.match(name, /^[a-z0-9-]+$/);
-  assert.equal(names.get('ph-piazza_san_marco'), 'piazza-san-marco');
+  assert.equal(names.get('ph-stone_alley_02'), 'stone-alley-02');
   assert.deepEqual([...placeNames([{ id: 'ph-terms', title: '' }, { id: 'a', title: 'Café Été' }, { id: 'b', title: 'Cafe ete' }]).values()], ['terms-2', 'cafe-ete', 'cafe-ete-2']);
 });
 

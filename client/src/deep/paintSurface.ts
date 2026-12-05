@@ -133,8 +133,14 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';
+/** Experiment (?body=0, remembered; ?body=1 back): no raised film edges on any tool. */
+const BODY_KEY = 'paintaround-paint-body';
+const bodyFlag = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('body');
+if (bodyFlag !== null) { try { if (bodyFlag === '0') localStorage.setItem(BODY_KEY, '0'); else localStorage.removeItem(BODY_KEY); } catch { /* private mode */ } }
+const NO_BODY = (() => { try { return localStorage.getItem(BODY_KEY) === '0'; } catch { return false; } })();
 export function toolRelief(tool: string | undefined): ToolRelief {
-  return PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
+  const t = PAINT_RELIEF ? TOOL_RELIEF[tool ?? 'marker'] ?? NONE : NONE;
+  return NO_BODY && t.body ? { ...t, body: 0 } : t;
 }
 
 /**
@@ -151,6 +157,7 @@ export function toolRelief(tool: string | undefined): ToolRelief {
  */
 import type { Material, Relief } from './relief';
 import { computeReliefGpu } from './reliefGpu';
+import { DEPTH_VARIANT } from './depthVariant';
 export type { Relief } from './relief';
 const reliefs = new WeakMap<Float32Array, Relief>();
 const reliefJobs = new Map<string, Promise<Relief | null>>();
@@ -185,8 +192,15 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
     .then(async (r) => {
       // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
-      const opaque = r && (OPAQUE_LIGHT === 'rgbx' && await readOpaque(`/deep-layers/${imageId}/opaque-rgbx.png`) || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
+      const opaque = r && (OPAQUE_LIGHT && await readOpaque(`/deep-layers/${imageId}/opaque-${OPAQUE_LIGHT}.png`)
+        || DEPTH_VARIANT && await readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`)
+        || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
       if (r && opaque) r.detail = opaque;
+      if (r) {
+        const [hz, hc] = await Promise.all([readOpaque(`/deep-layers/${imageId}/haze.png`),
+          fetch(`/deep-layers/${imageId}/haze.json`).then((x) => (x.ok ? x.json() as Promise<{ color: [number, number, number] }> : null)).catch(() => null)]);
+        if (hz && hc?.color) r.haze = { ...hz, color: hc.color };
+      }
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
       return r;
@@ -325,11 +339,25 @@ export function patternAt(r: Relief, u: number, v: number): number {
   return Math.exp(((val / 255) - 0.5) * 4);
 }
 
+/** How much air is between the camera and this point (Relief.haze), 0 without a haze map. Bilinear. */
+export function hazeAt(r: Relief, u: number, v: number): number {
+  const d = r.haze;
+  if (!d) return 0;
+  const x = u * d.w - 0.5, y = Math.min(d.h - 1, Math.max(0, v * d.h - 0.5));
+  const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
+  const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
+  return ((d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy) / 255;
+}
+
 /** Paint as a layer of its own (ToolRelief.body): from the tool drawing's coverage BODY_R decal px
  * above (up), below (down), left and right of a point, a film whose rim stands slightly proud and
  * catches the light from above: the top edge brighter, the bottom edge darker, the rim a little
  * darker overall (ink gathers there). A factor on the paint's light; the shader does the same. */
 export const BODY_R = 2;
+/** The film's rim is a fixed size on the surface, so it shows less the farther away the surface is:
+ * full up to this many metres, then falling off as 1 / distance (bodyFade). */
+export const BODY_NEAR_M = 4;
+export const bodyFade = (metres: number): number => Math.min(1, BODY_NEAR_M / Math.max(0.1, metres));
 export function paintBody(up: number, down: number, left: number, right: number, body: number): number {
   const slope = down - up; // > 0: the film rises going down, so this face looks up (decal y runs down a wall)
   const edge = Math.min(1, Math.abs(down - up) + Math.abs(right - left));

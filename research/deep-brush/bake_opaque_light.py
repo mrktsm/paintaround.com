@@ -146,8 +146,10 @@ def save_light(path, lo, q, ok):
 def bake(root, pid):
     trial = f'{root}/{pid}/trial'
     meta = json.load(open(f'{root}/{pid}/meta.json'))
-    d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
-    s = np.fromfile(f'{root}/{pid}/{meta["surface"]}', np.float16).astype(np.float32).reshape(H, W, 3)
+    variant = __import__('os').environ.get('DEPTH')  # e.g. moge2: distance-moge2.f32 -> opaque-moge2.png
+    d = np.fromfile(f'{root}/{pid}/distance{"-" + variant if variant else ""}.f32', np.float32).reshape(H, W)
+    surface = meta.get('surface') or Path(f'{root}/{pid}').glob('surface-*.f16').__next__().name  # older meta.json lack it
+    s = np.fromfile(f'{root}/{pid}/{surface}', np.float16).astype(np.float32).reshape(H, W, 3)
     n, valid, ok = normals(d)
     n = model_normals(trial, pid, n)
     lo = np.log(np.maximum(s.mean(-1), 1e-3))
@@ -164,7 +166,9 @@ def bake(root, pid):
     guide = np.concatenate([n, (ld * DEPTH_WEIGHT)[..., None]], -1)
     q = sharpen_shadows(guided(guide, lo, ok, R, EPS), lo)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
-    print(pid, f'{save_light(f"{root}/{pid}/opaque.png", lo, q, ok):.3f} mean |log| taken out')
+    print(pid, f'{save_light(f"{root}/{pid}/opaque{"-" + variant if variant else ""}.png", lo, q, ok):.3f} mean |log| taken out')
+    if variant:
+        return
     if Path(f'{trial}/shading-rgbx.png').exists():
         ls = (np.asarray(Image.open(f'{trial}/shading-rgbx.png')).astype(np.float32) - 200) / 40
         ls = np.where(ok, ls - np.median(ls[ok]) + np.median(lo[ok]), lo)

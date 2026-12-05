@@ -1,0 +1,47 @@
+"""
+Experiment: the light for opaque paint is the photo's own light (opaque-photo.png; ?light=photo).
+
+The light models (bake_opaque_light.py, bake_sim_light.py) work the light out from rough 3D: their
+shadows come out soft and in slightly the wrong places, and paint shaded by them reads as a texture
+on top of the colour rather than paint in the scene (Piazza Bologni, Dec 2026). The photo's own
+brightness has the real shadows, edges and patches of sun.
+
+But the photo is dark where the surface itself is dark (a brown wooden door, stains, signs), not only
+where it's in shade, and opaque paint would look thin there. So where the surface colour map
+(albedo.jpg, Marigold) says the surface is darker than the place's typical surface, the light is
+raised by that much (at most x3.3); in shade the colour map stays bright, so real shadows are kept.
+
+  python bake_photo_light.py DEEP_LAYERS_DIR PHOTO_DIR id [id ...]
+"""
+import json, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+from bake_opaque_light import W, H, blur, normals, save_light
+
+MAX_LIFT = 1.2  # log: how much a dark surface's light may be raised
+
+
+def bake(root, photos, pid):
+    meta = json.load(open(f'{root}/{pid}/meta.json'))
+    surface = meta.get('surface') or next(Path(f'{root}/{pid}').glob('surface-*.f16')).name
+    s = np.fromfile(f'{root}/{pid}/{surface}', np.float16).astype(np.float32).reshape(H, W, 3)
+    lo = np.log(np.maximum(s.mean(-1), 1e-3))
+    d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
+    _, _, ok = normals(d)
+    photo = np.asarray(Image.open(f'{photos}/{pid}.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+    q = np.log(np.maximum((photo ** 2.2) @ np.array([0.2126, 0.7152, 0.0722]), 1e-4))
+    lift = np.zeros((H, W), np.float32)
+    if Path(f'{root}/{pid}/albedo.jpg').exists():
+        alb = np.asarray(Image.open(f'{root}/{pid}/albedo.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+        la = np.log(np.maximum((alb ** 2.2) @ np.array([0.2126, 0.7152, 0.0722]), 1e-4))
+        lift = np.clip(np.median(la[ok]) - la, 0, MAX_LIFT)
+        lift = blur(lift, 1.0, ok)
+    q = q + lift
+    q = q + np.median((lo - q)[ok])  # same overall level as the surface map
+    print(pid, f'{save_light(f"{root}/{pid}/opaque-photo.png", lo, q, ok):.3f} mean |log| from the surface map; dark surfaces lifted {lift[ok].mean():.3f}')
+
+
+if __name__ == '__main__':
+    for pid in sys.argv[3:]:
+        bake(sys.argv[1], sys.argv[2], pid)

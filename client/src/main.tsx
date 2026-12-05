@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import Pages from './Pages.tsx'
+import { initTelemetry } from './telemetry'
+
+initTelemetry()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

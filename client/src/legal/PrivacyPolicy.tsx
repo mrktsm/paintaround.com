@@ -2,7 +2,7 @@ import LegalPage, { Section } from './LegalPage';
 
 export default function PrivacyPolicy() {
   return (
-    <LegalPage title="Privacy Policy" updated="November 23, 2026">
+    <LegalPage title="Privacy Policy" updated="December 5, 2026">
       <p>This Privacy Policy explains what information paintaround.com (the "Service") handles when you use it. In short: there are no accounts, we don't track you, and drawings are kept only temporarily. New drawings may be checked automatically for harmful content.</p>
 
       <Section n={1} heading="No accounts">
@@ -38,8 +38,8 @@ export default function PrivacyPolicy() {
         <p>The Service uses your browser's local storage, not cookies, to remember things on your device: your device ID, the colour you picked for each tool, places you've recently opened, and whether you've seen the tips. This stays on your device.</p>
       </Section>
 
-      <Section n={6} heading="No tracking">
-        <p>No ads, no analytics, no tracking pixels, and no third-party trackers.</p>
+      <Section n={6} heading="Usage statistics">
+        <p>To learn whether and how the Service is used, we count page views and a few actions with <strong>PostHog</strong>, an analytics service: which place was opened, that a stroke was drawn and with which tool, and that the dive into a place was used. Your drawings themselves aren't sent. PostHog keeps a random visitor ID in your browser's local storage (no cookies) and sees your IP address, from which it estimates your country. No session recordings, no ads, no tracking pixels, and no other third-party trackers. If your browser sends "Do Not Track", none of this is collected.</p>
       </Section>
 
       <Section n={7} heading="Your choices">

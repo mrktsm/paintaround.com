@@ -14,6 +14,7 @@ import { PAINT_LAYER } from '../../../shared/realtime';
 import { drawingsVersion } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
 import { DEPTH_VARIANT } from '../deep/depthVariant';
+import { track } from '../telemetry';
 
 const KEY = 'paintaround-dive';
 const flag = new URLSearchParams(location.search).get('dive');
@@ -311,6 +312,7 @@ export interface Dive {
  * the full photo for the landing.
  */
 export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
+  track('dive_started', { place: place.id });
   const heading = HEADINGS[place.id];
   const CENTER: [number, number] = [place.lng, place.lat];
   let shell: Shell | null = null, failed = false, readyAt = 0;

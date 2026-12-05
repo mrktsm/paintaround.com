@@ -23,6 +23,7 @@
     "mapillary-js": "^4.1.2",
     "maplibre-gl": "^5.17.0",
     "perfect-freehand": "^1.2.3",
+    "posthog-js": "^1.457.11",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.13.0",

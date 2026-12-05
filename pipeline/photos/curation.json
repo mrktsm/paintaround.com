@@ -1,24 +1,502 @@
 {
-  "reviewedAt": "2026-11-15",
+  "reviewedAt": "2026-12-05",
   "excluded": [
-    { "id": "ph-abandoned_tank_farm_03", "reason": "Mostly empty open ground and distant structures." },
-    { "id": "ph-abandoned_hopper_terminal_04", "reason": "Mostly empty open ground, little nearby drawing detail." },
-    { "id": "ph-derelict_airfield_02", "reason": "Empty airfield; weak fit for the user's busy-place brief." },
-    { "id": "ph-abandoned_tank_farm_01", "reason": "Mostly empty open ground and distant structures." },
-    { "id": "ph-derelict_airfield_01", "reason": "Empty road and distant structures." },
-    { "id": "ph-abandoned_waterworks", "reason": "Open scrubland with few useful nearby surfaces." },
-    { "id": "ph-abandoned_hopper_terminal_01", "reason": "Mostly empty open ground and distant structures." },
-    { "id": "ph-gothic_manor_01", "reason": "Manor is distant; scene mostly open ground." },
-    { "id": "ph-gothic_manor_02", "reason": "Manor is distant; scene mostly open ground." },
-    { "id": "ph-limpopo_golf_course", "reason": "Open grass and water; weak fit for the user's busy-place brief." },
-    { "id": "ph-derelict_overpass", "reason": "Empty road and distant structures." },
-    { "id": "ph-furry_clouds", "reason": "Dominated by sky and open waterfront." },
-    { "id": "ph-air_museum_playground", "reason": "Mostly empty grass, distant museum objects." }
+    {
+      "id": "ph-abandoned_tank_farm_03",
+      "reason": "Mostly empty open ground and distant structures."
+    },
+    {
+      "id": "ph-abandoned_hopper_terminal_04",
+      "reason": "Mostly empty open ground, little nearby drawing detail."
+    },
+    {
+      "id": "ph-derelict_airfield_02",
+      "reason": "Empty airfield; weak fit for the user's busy-place brief."
+    },
+    {
+      "id": "ph-abandoned_tank_farm_01",
+      "reason": "Mostly empty open ground and distant structures."
+    },
+    {
+      "id": "ph-derelict_airfield_01",
+      "reason": "Empty road and distant structures."
+    },
+    {
+      "id": "ph-abandoned_waterworks",
+      "reason": "Open scrubland with few useful nearby surfaces."
+    },
+    {
+      "id": "ph-abandoned_hopper_terminal_01",
+      "reason": "Mostly empty open ground and distant structures."
+    },
+    {
+      "id": "ph-gothic_manor_01",
+      "reason": "Manor is distant; scene mostly open ground."
+    },
+    {
+      "id": "ph-gothic_manor_02",
+      "reason": "Manor is distant; scene mostly open ground."
+    },
+    {
+      "id": "ph-limpopo_golf_course",
+      "reason": "Open grass and water; weak fit for the user's busy-place brief."
+    },
+    {
+      "id": "ph-derelict_overpass",
+      "reason": "Empty road and distant structures."
+    },
+    {
+      "id": "ph-furry_clouds",
+      "reason": "Dominated by sky and open waterfront."
+    },
+    {
+      "id": "ph-air_museum_playground",
+      "reason": "Mostly empty grass, distant museum objects."
+    },
+    {
+      "id": "ph-museum_of_ethnography",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-small_cathedral",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-urban_courtyard_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-courtyard_night",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-small_cathedral_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-old_outdoor_theater",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-laufenurg_church",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-outdoor_umbrellas",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-courtyard",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-museum_of_history",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-royal_esplanade",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-sculpture_exhibition",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-hall_of_finfish",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-theater_01",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-hall_of_mammals",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-cinema_hall",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-theater_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-whale_skeleton",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-wide_street_01",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-german_town_street",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_slipway",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-peppermint_powerplant",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-old_bus_depot",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-burnt_warehouse",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_greenhouse",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_factory_canteen_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_factory_canteen_01",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-pump_station",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_workshop_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-distribution_board",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-abandoned_construction",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-summer_stage_02",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-summer_stage_01",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-pylons",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-ballroom",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-dancing_hall",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-circus_arena",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-comfy_cafe",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-aft_lounge",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-decor_shop",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-cinema_lobby",
+      "reason": "No position: not on the map and no dive into it."
+    },
+    {
+      "id": "ph-potsdamer_platz",
+      "reason": "Too open to draw on walls: a wall within 15 m in 3% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-dresden_square",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-palermo_square",
+      "reason": "Too open to draw on walls: a wall within 15 m in 3% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-hansaplatz",
+      "reason": "Too open to draw on walls: a wall within 15 m in 42% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-rotes_rathaus",
+      "reason": "Too open to draw on walls: a wall within 15 m in 11% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-piazza_san_marco",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-teatro_massimo",
+      "reason": "Too open to draw on walls: a wall within 15 m in 18% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-venice_dawn_2",
+      "reason": "Too open to draw on walls: a wall within 15 m in 4% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-amphitheatre_zanzibar_fort",
+      "reason": "Too open to draw on walls: a wall within 15 m in 42% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-konzerthaus",
+      "reason": "Too open to draw on walls: a wall within 15 m in 29% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-zhengyang_gate",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-shanghai_bund",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-abandoned_church",
+      "reason": "Too open to draw on walls: a wall within 15 m in 46% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-neuer_zollhof",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-vignaioli_night",
+      "reason": "Too open to draw on walls: a wall within 15 m in 12% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-st_peters_square_night",
+      "reason": "Too open to draw on walls: a wall within 15 m in 1% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-castel_st_angelo_roof",
+      "reason": "Too open to draw on walls: a wall within 15 m in 17% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-ulmer_muenster",
+      "reason": "Too open to draw on walls: a wall within 15 m in 1% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-venice_dawn_1",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-round_platform",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-rathaus",
+      "reason": "Too open to draw on walls: a wall within 15 m in 3% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-circus_maximus_2",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-zwinger_night",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-circus_maximus_1",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-belvedere",
+      "reason": "Too open to draw on walls: a wall within 15 m in 21% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-piazza_bologni",
+      "reason": "Too open to draw on walls: a wall within 15 m in 31% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-urban_courtyard",
+      "reason": "Too open to draw on walls: a wall within 15 m in 46% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-cambridge",
+      "reason": "Too open to draw on walls: a wall within 15 m in 43% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-plac_wolnosci",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-irish_institute",
+      "reason": "Too open to draw on walls: a wall within 15 m in 4% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-overcast_industrial_courtyard",
+      "reason": "Too open to draw on walls: a wall within 15 m in 25% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-ushaka_dolphin_stadium",
+      "reason": "Too open to draw on walls: a wall within 15 m in 35% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-alte_veste_station",
+      "reason": "Too open to draw on walls: a wall within 15 m in 46% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-wide_street_02",
+      "reason": "Too open to draw on walls: a wall within 15 m in 3% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-urban_street_04",
+      "reason": "Too open to draw on walls: a wall within 15 m in 43% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-modern_evening_street",
+      "reason": "Too open to draw on walls: a wall within 15 m in 46% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-crosswalk",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-modern_buildings_night",
+      "reason": "Too open to draw on walls: a wall within 15 m in 32% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-pretville_street",
+      "reason": "Too open to draw on walls: a wall within 15 m in 46% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-afrikaans_church_exterior",
+      "reason": "Too open to draw on walls: a wall within 15 m in 19% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-red_church",
+      "reason": "Too open to draw on walls: a wall within 15 m in 31% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-brick_factory_01",
+      "reason": "Too open to draw on walls: a wall within 15 m in 38% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-old_quarry_gerlingen",
+      "reason": "Too open to draw on walls: a wall within 15 m in 6% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-teufelsberg_ground_2",
+      "reason": "Too open to draw on walls: a wall within 15 m in 40% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-teufelsberg_roof",
+      "reason": "Too open to draw on walls: a wall within 15 m in 43% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-smelting_tower_01",
+      "reason": "Too open to draw on walls: a wall within 15 m in 8% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-smelting_tower_02",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-the_sky_is_on_fire",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-canary_wharf",
+      "reason": "Too open to draw on walls: a wall within 15 m in 17% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-buikslotermeerplein",
+      "reason": "Too open to draw on walls: a wall within 15 m in 7% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-sunset_jhbcentral",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-shanghai_riverside",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-tears_of_steel_bridge",
+      "reason": "Too open to draw on walls: a wall within 15 m in 40% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-docklands_02",
+      "reason": "Too open to draw on walls: a wall within 15 m in 1% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-portland_landing_pad",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-golden_bay",
+      "reason": "Too open to draw on walls: a wall within 15 m in 8% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-stuttgart_suburbs",
+      "reason": "Too open to draw on walls: a wall within 15 m in 15% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-lake_pier",
+      "reason": "Too open to draw on walls: a wall within 15 m in 3% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-forgotten_miniland",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-blue_lagoon_night",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-bell_park_pier",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-small_harbor_01",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-dusseldorf_bridge",
+      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
+    },
+    {
+      "id": "ph-konigsallee",
+      "reason": "Too open to draw on walls: a wall within 15 m in 22% of directions (measured Dec 2026; kept if 50% or more)."
+    }
   ],
   "prefer": [
-    "ph-decor_shop", "ph-phone_shop", "ph-warm_restaurant_night", "ph-georgentor",
-    "ph-konigsallee", "ph-glass_passage", "ph-cinema_lobby", "ph-mosaic_tunnel",
-    "ph-pillars", "ph-vestibule", "ph-solitude_interior", "ph-aft_lounge",
-    "ph-dusseldorf_bridge", "ph-entrance_hall", "ph-bush_restaurant"
+    "ph-phone_shop",
+    "ph-warm_restaurant_night",
+    "ph-georgentor",
+    "ph-glass_passage",
+    "ph-mosaic_tunnel",
+    "ph-pillars",
+    "ph-vestibule",
+    "ph-solitude_interior",
+    "ph-entrance_hall",
+    "ph-bush_restaurant",
+    "ph-concrete_tunnel",
+    "ph-concrete_tunnel_02",
+    "ph-little_paris_under_tower",
+    "ph-outdoor_chapel",
+    "ph-qwantani_patio",
+    "ph-short_tunnel",
+    "ph-zwartkops_pit",
+    "ph-graffiti_shelter",
+    "ph-stone_alley",
+    "ph-bellapais_abbey_ruins",
+    "ph-floral_tent",
+    "ph-birbeck_street_underpass",
+    "ph-vignaioli"
   ]
 }

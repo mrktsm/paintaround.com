@@ -1,62 +1,62 @@
 {
   "commons-40024840": {
-    "surface": "surface-c6ac6485ef59.f16",
+    "surface": "surface-762e504e38f9.f16",
     "sourceSha256": "2b8079b37e3f41235c275bc5705496993817282877a16002291faa65ae9a49f8",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "commons-40026727": {
-    "surface": "surface-b00839989acb.f16",
+    "surface": "surface-3e4ab974965b.f16",
     "sourceSha256": "5c51ae73aa4a63c646bb3d84e2a4aef9b2b5e1270d3a0859ccf7f89282e28cbb",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "commons-40051341": {
-    "surface": "surface-789ca3d229ab.f16",
+    "surface": "surface-38464e5e98d4.f16",
     "sourceSha256": "5851e1b9b10cc262a7f96a2539ffd8270de7ecf5087085a8c3e835f9f9f60f3e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "commons-40204019": {
-    "surface": "surface-ba5b46189fd6.f16",
+    "surface": "surface-1125478c81b4.f16",
     "sourceSha256": "caccec51ae15ed1cd5f6150cea33731d1d6dae3d4821df0b6ae7ddf6ed1f3a4a",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "commons-brompton": {
-    "surface": "surface-28e957f15fe1.f16",
+    "surface": "surface-7d242f56a02c.f16",
     "sourceSha256": "a028f8b3739bc7617d8a45e0e4fdfaf542435e140bee746318de01ee9d4cb99e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "commons-marche-butte": {
-    "surface": "surface-4884de310aad.f16",
+    "surface": "surface-2d76c3737cae.f16",
     "sourceSha256": "8a6f9c7b5b9d24d57380d9e5fb84a22cde04f143629ee280d61c214386f716df",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9651
   },
   "ph-abandoned_bakery": {
-    "surface": "surface-df57a22f36a4.f16",
+    "surface": "surface-7d0a67ca5616.f16",
     "sourceSha256": "b5464b03cbc2d9e56d46bdd8453a0a594c92c5b4722e77cf1ca8ab3bb196b6a1",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -99,27 +99,27 @@
     "coverageFraction": 0.916
   },
   "ph-abandoned_games_room_01": {
-    "surface": "surface-680fba26fd50.f16",
+    "surface": "surface-507c309ddf0a.f16",
     "sourceSha256": "746bc00e49d8e1235f009cd1b79a8b6594e2e06b8c6d80dcd22d531e278154e8",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-abandoned_games_room_02": {
-    "surface": "surface-ff93d498c380.f16",
+    "surface": "surface-f675af62cbad.f16",
     "sourceSha256": "d6f273088587310331b22f94501a338c8da0b717e1f80a1ebaa4760546cd667e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-abandoned_garage": {
-    "surface": "surface-14828c97e7c8.f16",
+    "surface": "surface-2d4016c6e465.f16",
     "sourceSha256": "7b97e25fa027babb52cb801fbf5eddcde98e15072f1b2414a9a2f847c8825ad6",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -135,9 +135,9 @@
     "coverageFraction": 0.916
   },
   "ph-abandoned_hall_01": {
-    "surface": "surface-dbb14c9d69b8.f16",
+    "surface": "surface-3e77a143e67a.f16",
     "sourceSha256": "1a01f3e5f1acc8d031edd381d6c74f5713d579ffd778046562300b821f65658d",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -153,9 +153,9 @@
     "coverageFraction": 0.9982
   },
   "ph-abandoned_workshop": {
-    "surface": "surface-3743ec0a3b87.f16",
+    "surface": "surface-eac4f9eafa96.f16",
     "sourceSha256": "54a40c74a98912d644f0daf5e42d35ceddb4535bf2e6e10ec77e223e29e2127c",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -171,9 +171,9 @@
     "coverageFraction": 0.916
   },
   "ph-adams_place_bridge": {
-    "surface": "surface-3e8dd388019d.f16",
-    "sourceSha256": "8c72b6595e6797c82204db20863cf89834f797064e3cc70f9d4b3382cd5907c4",
-    "depth": "DA360_large",
+    "surface": "surface-4feab9333c80.f16",
+    "sourceSha256": "ff6facdf6ddf93d7e1a166a3fee638d53755f843bcd68f5c8f32d359215c9482",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -189,9 +189,9 @@
     "coverageFraction": 0.9984
   },
   "ph-afrikaans_church_interior": {
-    "surface": "surface-87652f968c26.f16",
+    "surface": "surface-7d7a291f93d7.f16",
     "sourceSha256": "9b8de0358e24139a72159700dba6ad622b8d21012de8e1897c9f8040df04cced",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -243,13 +243,22 @@
     "coverageFraction": 0.9982
   },
   "ph-bell_tower": {
-    "surface": "surface-66a2dfe9b00f.f16",
+    "surface": "surface-86cfff16f0f0.f16",
     "sourceSha256": "d7afae2d3cee251bce35914e88ee8f0beaf31e77a26cb04379de61a1dbde4198",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
+  },
+  "ph-bellapais_abbey_ruins": {
+    "surface": "surface-57630511666d.f16",
+    "sourceSha256": "0cb611b4dfdf859c2d8e99c9f9b8b137735a927875612651e629ca37fd9f9907",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9732
   },
   "ph-belvedere": {
     "surface": "surface-f881249a1655.f16",
@@ -260,19 +269,28 @@
     "format": "f16",
     "coverageFraction": 0.9962
   },
+  "ph-birbeck_street_underpass": {
+    "surface": "surface-df21390ced59.f16",
+    "sourceSha256": "a3f6883eb7c8f443497b5bd6a876201b72211753971c4882b717d4b70eeef1be",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9154
+  },
   "ph-blaubeuren_church_square": {
-    "surface": "surface-56e5e74aa440.f16",
-    "sourceSha256": "cf01ca2669b1de73345eda40aa6c6e19a6c6e9c230de581ea705ac071fff1a5f",
-    "depth": "DA360_large",
+    "surface": "surface-00f704038d4b.f16",
+    "sourceSha256": "7c14cf64793d3b6523d3a2723a7bf412031b4204f1186981a33e7bb06b4795df",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9809
   },
   "ph-bloem_olive_house": {
-    "surface": "surface-e8db3d07e314.f16",
-    "sourceSha256": "09a3e6403931656142a214b48fb2ce4587f1bdcf08d225be9d8bbee2a3bd7f2b",
-    "depth": "DA360_large",
+    "surface": "surface-ba0a6d7d1012.f16",
+    "sourceSha256": "5b861f37269ae92d554ddbbdcac27ef9565638d7021ba56445c24b402094a1cb",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -288,9 +306,9 @@
     "coverageFraction": 0.9287
   },
   "ph-braustuble_alley": {
-    "surface": "surface-91097942ff11.f16",
-    "sourceSha256": "5423f9944a3ce348fbb877e30a4782e4f1861c9d40be385464d654ac4feff2bf",
-    "depth": "DA360_large",
+    "surface": "surface-f4c44c339a86.f16",
+    "sourceSha256": "dddf01698165389719fcb28a72bc7f880e8f5791088a39b89ecf7bcb4a7d4a0d",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -324,9 +342,9 @@
     "coverageFraction": 0.916
   },
   "ph-bush_restaurant": {
-    "surface": "surface-dca7444ef062.f16",
+    "surface": "surface-cc41c61cf55e.f16",
     "sourceSha256": "db71808239009eb443a79a633eb92ecdb61e658fd69ef59438ce7756587f2b55",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -360,45 +378,45 @@
     "coverageFraction": 0.9956
   },
   "ph-castle_zavelstein_cellar": {
-    "surface": "surface-5826ee4b1e70.f16",
+    "surface": "surface-60dd736ead9f.f16",
     "sourceSha256": "8c545ddb0160044f4165d2e795f26105f8a06f1242a8c16654c721d26c2cf712",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-chapel_day": {
-    "surface": "surface-20ebef810606.f16",
+    "surface": "surface-99aee6748e82.f16",
     "sourceSha256": "e7e55f08b346be03a964e09dbc90806e24ec63d194cb3e8f54fb179366ed3a53",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-church_meeting_room": {
-    "surface": "surface-6abc4a86d1e4.f16",
+    "surface": "surface-7ef785469edd.f16",
     "sourceSha256": "0ddd4a578cb1544df5db60d1eae2fa146a5514f2887eceb55b4fdef2869ce684",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-church_museum": {
-    "surface": "surface-2b04d072ee01.f16",
+    "surface": "surface-fece27a2c28f.f16",
     "sourceSha256": "13b4e668a257c2bd6c5615583554fc4eeea8a6d3fec08ec3ee4cef09cfcfa12c",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-church_stairway": {
-    "surface": "surface-72be95258720.f16",
+    "surface": "surface-6aedc8e0e774.f16",
     "sourceSha256": "423cb9dd7a55148e67473f14d44c4044198fe3b54213c2d33ce1086736055d9c",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -450,27 +468,27 @@
     "coverageFraction": 0.9983
   },
   "ph-cobblestone_parish_road": {
-    "surface": "surface-9fa3cbf469a3.f16",
-    "sourceSha256": "223fcbad7710c6218944def831d6271df06622d7263a11991389e86bc0ef62e6",
-    "depth": "DA360_large",
+    "surface": "surface-72631553e7f7.f16",
+    "sourceSha256": "b413230520a170dca3e2c8ce85544157f7383b5fbf47605ef653abdc87db0361",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9427
   },
   "ph-cobblestone_street_night": {
-    "surface": "surface-f4101b67c0b8.f16",
-    "sourceSha256": "927731d4ec8e2bd4ddd3fe7f3be0321a2eb0dd38cd60b79faf7e64fd50463e89",
-    "depth": "DA360_large",
+    "surface": "surface-2450f59ca9c5.f16",
+    "sourceSha256": "727a3c1b544979bcba68d56d8be663b9773d7e85a1744aed8d00a546ab615758",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9455
   },
   "ph-colosseum": {
-    "surface": "surface-30afe34aa5bc.f16",
-    "sourceSha256": "688bf1a08bdb81194080281ccdbd2134679d5b2db0927d7a19d94e192f83db6a",
-    "depth": "DA360_large",
+    "surface": "surface-4bea608fba18.f16",
+    "sourceSha256": "dce5db96bee2495360a72bcadd9096427d4c20e932523e64968d6b2d7944a845",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -480,6 +498,24 @@
     "surface": "surface-8e35b1d602f6.f16",
     "sourceSha256": "4a440bfb5b2bdca65973b1442aafdf463db255379eec343a92317630d9a2e44c",
     "depth": "DA360_large",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
+  },
+  "ph-concrete_tunnel": {
+    "surface": "surface-c790f90ae5ce.f16",
+    "sourceSha256": "48423d369126ec2a0feeb93cc1a0384ce3886531c8bb57dae275b19b644e6d2c",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
+  },
+  "ph-concrete_tunnel_02": {
+    "surface": "surface-c5033a618e35.f16",
+    "sourceSha256": "fc5ffe256f8e07e23d99779ccdf9631792536a0cb08c486e3aa1c3de4813d2e1",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -522,9 +558,9 @@
     "coverageFraction": 0.916
   },
   "ph-debris_basement_corridor": {
-    "surface": "surface-0d8f32f5c6fd.f16",
+    "surface": "surface-61e0055a1062.f16",
     "sourceSha256": "f8b1279313e07eb32d2cca363dd1c97b98f96d6807a40fe04c6e0481745c1088",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -558,9 +594,9 @@
     "coverageFraction": 0.9937
   },
   "ph-drachenfels_cellar": {
-    "surface": "surface-72e77bccbef4.f16",
+    "surface": "surface-7e125885e9c3.f16",
     "sourceSha256": "049fb100b1a48052827eb82b7ec6af4d98e768de289fe0cfa8c69aacd283500a",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -576,9 +612,9 @@
     "coverageFraction": 0.9983
   },
   "ph-dresden_station_night": {
-    "surface": "surface-831798e4b46b.f16",
+    "surface": "surface-0771d7a5f400.f16",
     "sourceSha256": "d9e0dac4fc6a6804865b738340ddbd9cf377297e00258baa7506ff105f2e9933",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -594,13 +630,22 @@
     "coverageFraction": 0.9966
   },
   "ph-evening_museum_courtyard": {
-    "surface": "surface-164ceda2f5a1.f16",
-    "sourceSha256": "d7c749a9bf50f385debb89f689fb0bb6752d59e87e6423a0285c2160e401bf55",
-    "depth": "DA360_large",
+    "surface": "surface-063d9f644a2c.f16",
+    "sourceSha256": "056453b1a819c8057457417995bbdfba89fbb12cea3ac44b4dd7b2ae2a0b695d",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9936
+  },
+  "ph-floral_tent": {
+    "surface": "surface-1da2aed694ba.f16",
+    "sourceSha256": "d0b0141a9c795d484d78b70ed194bc07043450bf8301304e209cdd01add0d2fa",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
   },
   "ph-forgotten_miniland": {
     "surface": "surface-3ff144fd6c57.f16",
@@ -612,9 +657,9 @@
     "coverageFraction": 0.9982
   },
   "ph-georgentor": {
-    "surface": "surface-0e464d98b881.f16",
-    "sourceSha256": "99f85a229931959d373bb530bf492e336555af5a0dd8f482d2b3b76d31f347b9",
-    "depth": "DA360_large",
+    "surface": "surface-533caa0bd1af.f16",
+    "sourceSha256": "4c15678b24fee298d23caee9e0cbbb4e0ca92dedc3e1b1173b884f7ea7d591e8",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -630,13 +675,13 @@
     "coverageFraction": 0.9982
   },
   "ph-glass_passage": {
-    "surface": "surface-b20ec5026d71.f16",
-    "sourceSha256": "46b50854375a531681369a8c76994b29c29afea70a1dec903e893e43f686ec41",
-    "depth": "DA360_large",
+    "surface": "surface-327ac1b90090.f16",
+    "sourceSha256": "282648e033f806c1ab81c6429d1cc16a72f21063aa2efa3ca6a5626189e593a4",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9821
+    "coverageFraction": 0.9812
   },
   "ph-golden_bay": {
     "surface": "surface-51fc4d118e4e.f16",
@@ -648,9 +693,18 @@
     "coverageFraction": 0.9984
   },
   "ph-graaff_reinet_groote_kerk": {
-    "surface": "surface-73d6f4058155.f16",
+    "surface": "surface-100e3aa145ec.f16",
     "sourceSha256": "0d6f5651907e2de8b62ce8b7e1d6a462c597fd9422f62691ff1402c5115b6e2e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
+  },
+  "ph-graffiti_shelter": {
+    "surface": "surface-ef6589550f82.f16",
+    "sourceSha256": "eed37732b16cb3039295e6e679c918f99f350352737bc883c17ef6a5a6b8b82c",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -675,9 +729,9 @@
     "coverageFraction": 0.916
   },
   "ph-hamburg_hbf": {
-    "surface": "surface-f02443d2dbec.f16",
+    "surface": "surface-a80951c32db9.f16",
     "sourceSha256": "987841c8eb675655353da6463069c0e1b809f66c0aa1966351838514cf69017e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -693,18 +747,18 @@
     "coverageFraction": 0.9687
   },
   "ph-historic_cloister_passage": {
-    "surface": "surface-574a1141e604.f16",
+    "surface": "surface-fadbb204ecc7.f16",
     "sourceSha256": "23e2708818294fab4aeed7a45ecc021c57f9f36f41e24b77aa50eff8fba79bda",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-industrial_wooden_attic": {
-    "surface": "surface-5e9bb2c5edfd.f16",
+    "surface": "surface-82f4608bc825.f16",
     "sourceSha256": "a6bff23bbe48125767b4bbaad00c9113a1498b1a2d449aabac0d0a01e581ccc5",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -747,9 +801,9 @@
     "coverageFraction": 0.9972
   },
   "ph-large_corridor": {
-    "surface": "surface-16c6ab675f78.f16",
+    "surface": "surface-3ee2fc4a29ac.f16",
     "sourceSha256": "a53ec8aa2cc0bcc815d74b3769e1aa4b101b5b2ce79263becf3b29d299aba183",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -765,67 +819,76 @@
     "coverageFraction": 0.9972
   },
   "ph-leadenhall_market": {
-    "surface": "surface-3cf0dc43c1a6.f16",
+    "surface": "surface-8a40a6fec5bf.f16",
     "sourceSha256": "582dab2cd589bade8aac268f63bca099884b3607a2d3d4ba1f1fd8c0a7a31ac3",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
+  "ph-little_paris_under_tower": {
+    "surface": "surface-847ab53ce024.f16",
+    "sourceSha256": "a5febd2942bc4d39ad9f33d6d15f965f7f5223b0941652a4b8dfafc69e505b0f",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9581
+  },
   "ph-medieval_cafe": {
-    "surface": "surface-4500bbf683a3.f16",
-    "sourceSha256": "9bab506df62cc47bb16224b42d31676314b47f548494104e32f99062e9b11022",
-    "depth": "DA360_large",
+    "surface": "surface-d9bbf402b422.f16",
+    "sourceSha256": "48da600636d06f436b34fb34773b904de5de7e02fe581f7fa344a59f18c9f1cf",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.959
   },
   "ph-metro_noord": {
-    "surface": "surface-af091c6c15e2.f16",
+    "surface": "surface-fabb9986ee33.f16",
     "sourceSha256": "8cc62a6363395245dc8c05f7b010badca8197b9d3f7250a895b523ccb2150cbe",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-metro_vijzelgracht": {
-    "surface": "surface-851550ad3b81.f16",
+    "surface": "surface-fb3d769ffb42.f16",
     "sourceSha256": "2492ba676eb95c0bba8ed4f0be8114135e07a30a36947f34f7ad416e9bf350cb",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-mirrored_hall": {
-    "surface": "surface-bc1b9e7a8ca9.f16",
+    "surface": "surface-b0ac9d5cac1d.f16",
     "sourceSha256": "7189939e4b9a721a7a9a2838ca086aa57c499e067c7b7463edf50b6c7a62cc2e",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-missile_launch_facility_01": {
-    "surface": "surface-656007300056.f16",
+    "surface": "surface-10a0d10087c8.f16",
     "sourceSha256": "29d26802720f758406be1eada1844b069f2bb371c507ac5fba8f2b06411e7b07",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9156
   },
   "ph-modern_buildings_2": {
-    "surface": "surface-c056d62bb658.f16",
-    "sourceSha256": "d84a92454e1d82e5bd9a048f0ca1209dccef246649eac3568abdd9a727b93ed8",
-    "depth": "DA360_large",
+    "surface": "surface-d7c2c697b416.f16",
+    "sourceSha256": "110251f59786fe1e67b6db88414f4e707e3bc05f9b24632e376f01015d7d36e4",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9448
+    "coverageFraction": 0.9449
   },
   "ph-modern_buildings_night": {
     "surface": "surface-216c2616c009.f16",
@@ -846,18 +909,27 @@
     "coverageFraction": 0.9434
   },
   "ph-monkstown_castle": {
-    "surface": "surface-eee84f6bc06d.f16",
-    "sourceSha256": "c6f4025be6de88a9ceb5054421cd43598bba30a719f3b726bf48dccb39151b86",
-    "depth": "DA360_large",
+    "surface": "surface-7a0aff599884.f16",
+    "sourceSha256": "4b1cf3ece82a5f54bcb8d358a100b1b17dec9ee80faad33a019364f665514413",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9256
   },
   "ph-moon_lab": {
-    "surface": "surface-867f2e92e525.f16",
+    "surface": "surface-c05ef28d94ae.f16",
     "sourceSha256": "b609508f56c9e7ab9a84e522f4d5cf45557fa7f60b90fd7c621aa5c4fbcbf786",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
+  },
+  "ph-mosaic_tunnel": {
+    "surface": "surface-23cd0042a14c.f16",
+    "sourceSha256": "f1f743c296a70d8f6f48fb2f11340dfd99f7dcba75928f2c97ad390f18fc3b3b",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -882,9 +954,9 @@
     "coverageFraction": 0.9963
   },
   "ph-mutianyu": {
-    "surface": "surface-31cb976cad42.f16",
+    "surface": "surface-72dd51e0fe9a.f16",
     "sourceSha256": "7540f81440116d341e609ea3c7493faeaae6835e1766fec01e0bb3dce6be0372",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -900,13 +972,13 @@
     "coverageFraction": 0.9888
   },
   "ph-old_apartments_walkway": {
-    "surface": "surface-5fbac8fa2010.f16",
-    "sourceSha256": "fe1dc1598bdecadd58fbc371bd249582b82aa140fd982b31c7e1df038f98a7e5",
-    "depth": "DA360_large",
+    "surface": "surface-a113f9e91da4.f16",
+    "sourceSha256": "63628887949edef353c10271ef28de276da001043bb70048d06a9d0478abe797",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9103
+    "coverageFraction": 0.9102
   },
   "ph-old_bus_depot": {
     "surface": "surface-3c2fdf47f6f5.f16",
@@ -918,18 +990,18 @@
     "coverageFraction": 0.916
   },
   "ph-old_depot": {
-    "surface": "surface-b9389902013b.f16",
+    "surface": "surface-de0aa4e2f886.f16",
     "sourceSha256": "1a010725f8b620867a7dc7a3c87801eb934189e009622969fd66c9ba6fe92842",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9159
   },
   "ph-old_hall": {
-    "surface": "surface-51f63b12c79c.f16",
+    "surface": "surface-400bdbed4506.f16",
     "sourceSha256": "79e26ab44f2fc3d5bb2c6d7a6a279e107c2d25fc3b59832cfda7b94301606222",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -954,9 +1026,18 @@
     "coverageFraction": 0.9984
   },
   "ph-old_room": {
-    "surface": "surface-9bbd830572e1.f16",
+    "surface": "surface-8af742589a56.f16",
     "sourceSha256": "f939e84a419edcbd318a30d08172efbf1546250eada0b853789a38fdddb484bd",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
+  },
+  "ph-outdoor_chapel": {
+    "surface": "surface-7d88fc6331d4.f16",
+    "sourceSha256": "44f00505f8f3abd179283002895371ebb10e83b2087942199af33729c524aa9e",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -981,9 +1062,9 @@
     "coverageFraction": 0.9984
   },
   "ph-palermo_sidewalk": {
-    "surface": "surface-8c85964c564e.f16",
-    "sourceSha256": "7cd9a82e44ee8a6043a85cd93979fbc1ef1ba27c24b234639881434133479280",
-    "depth": "DA360_large",
+    "surface": "surface-d9b115cdec13.f16",
+    "sourceSha256": "47f41ebf33773a0919558a805c1643318ba3a65d72cc62438d103db34b6d99dc",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -999,18 +1080,18 @@
     "coverageFraction": 0.9935
   },
   "ph-paul_lobe_haus": {
-    "surface": "surface-4936252cdc8a.f16",
+    "surface": "surface-fe14dd2072b4.f16",
     "sourceSha256": "767074292b17aa6a99314069f8d94b8783f9eddce87a92b27b87ad7f6511f1db",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9309
   },
   "ph-penguin_museum": {
-    "surface": "surface-7489d1d583ce.f16",
+    "surface": "surface-c9ff027317d3.f16",
     "sourceSha256": "e61b7332ccce6c99344fd7f4468f091efa721253c9c1b580bf119d2c9c08f28a",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1026,18 +1107,18 @@
     "coverageFraction": 0.916
   },
   "ph-pergola_walkway": {
-    "surface": "surface-85e912075958.f16",
-    "sourceSha256": "f14c5d6bf02e4b916da97a66c99036bc795e6a83b46b4a1b398fc8e165fb0609",
-    "depth": "DA360_large",
+    "surface": "surface-b87a3c2360ee.f16",
+    "sourceSha256": "41fc71132ac6037e0fcae3477dbefbff2c95670dc408960d423387d94b4c2b80",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9264
+    "coverageFraction": 0.9265
   },
   "ph-phone_shop": {
-    "surface": "surface-b6085fc8a345.f16",
+    "surface": "surface-0906e3ef5b74.f16",
     "sourceSha256": "010ee992de0ad0b9e461c1a580199d38b7f9dd733908b9fe028917000583bad0",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1062,9 +1143,9 @@
     "coverageFraction": 0.9937
   },
   "ph-pillars": {
-    "surface": "surface-a4b1ca422ca7.f16",
+    "surface": "surface-840664d83e97.f16",
     "sourceSha256": "ad56efb7be3610d5ded39595c2129b2b9372f16b517a98d03637684ec8376b6f",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1098,9 +1179,9 @@
     "coverageFraction": 0.9727
   },
   "ph-pretville_cinema": {
-    "surface": "surface-2a96bb77ae6d.f16",
+    "surface": "surface-54a3a27a3672.f16",
     "sourceSha256": "0b3023ba11ebd662ea27af95001e86ea2da5d335e2823deb635697e1908e0d3c",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1134,31 +1215,40 @@
     "coverageFraction": 0.9114
   },
   "ph-quadrangle_cloudy": {
-    "surface": "surface-883158750c12.f16",
-    "sourceSha256": "0c8e3f3d4d5bfba1691327b630bef3d3dcb1f26b1335c07ed9a9822e3a766a4e",
-    "depth": "DA360_large",
+    "surface": "surface-6cf0b4bd7117.f16",
+    "sourceSha256": "e6bb4a52aac5faf4c6eb93b1934b41cfeaa3ef62d79636947d15428dfa9d5c71",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9985
   },
   "ph-quadrangle_sunny": {
-    "surface": "surface-8bc931458b77.f16",
-    "sourceSha256": "51cd45e880edc71024bbfd04a9283ac21b6bc90a0a2811582cab5072fd5615fa",
-    "depth": "DA360_large",
+    "surface": "surface-cf607fbf3e1d.f16",
+    "sourceSha256": "f6184f508d20f43deb0351a4d3e21d1d357d328512b307e24b3194b88ed6e1e1",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9985
   },
   "ph-quattro_canti": {
-    "surface": "surface-9c5ac9249186.f16",
-    "sourceSha256": "fd735ddbd307a818d9f41f296f93e894dafac0156ba7d046d95cf093dd331bdf",
-    "depth": "DA360_large",
+    "surface": "surface-5dfe052b47ff.f16",
+    "sourceSha256": "b303639a42348a03a4d8213de0f354b7737e6a3e990f4a5fa568d4cf83d7dc31",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9776
+  },
+  "ph-qwantani_patio": {
+    "surface": "surface-955281db4664.f16",
+    "sourceSha256": "81c08c3cc1d04646f89e7172ff2b76d2cee551c09d82ab923b7e926eeac8d22c",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9198
   },
   "ph-rathaus": {
     "surface": "surface-7b03348ad333.f16",
@@ -1179,45 +1269,45 @@
     "coverageFraction": 0.9899
   },
   "ph-red_wall": {
-    "surface": "surface-9d194a30c901.f16",
-    "sourceSha256": "ea0ef31ba21068a408006e8c2afa7d192458454d0e6f2c461b42f4fd42d994ab",
-    "depth": "DA360_large",
+    "surface": "surface-8415a0712154.f16",
+    "sourceSha256": "a27c611d3195bbca9f0dfdb131bbfd016fb22848a9e06249299db4d612bbf0f4",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.949
   },
   "ph-reinforced_concrete_01": {
-    "surface": "surface-de8585791d6e.f16",
+    "surface": "surface-a0ec29ca554d.f16",
     "sourceSha256": "4da4c1ce6b8c9d0ab2c9a72a79eec825692f89a883c45baa124ea4462ed5dd33",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9245
   },
   "ph-reinforced_concrete_02": {
-    "surface": "surface-c710c30efb73.f16",
-    "sourceSha256": "9b0bb609fcb88af3d5359f6950d93245e0ca48b861aa91e04799a85f9e3fec28",
-    "depth": "DA360_large",
+    "surface": "surface-1d5ff89b5eb5.f16",
+    "sourceSha256": "8014322c7b379fb6e0ac7e3f323d2d355bbec42d66af9b30621f75407e8e1512",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9086
+    "coverageFraction": 0.9085
   },
   "ph-roofless_ruins": {
-    "surface": "surface-42c423949bc6.f16",
-    "sourceSha256": "4e1d102462f9e890628104bcb9964f824abda6bc28512ea17f1f3bcafb0ae89b",
-    "depth": "DA360_large",
+    "surface": "surface-665dde716fa9.f16",
+    "sourceSha256": "e3e3e1d45b5b0a3542d3ee0f460702e37b249484af9e1a5575dcebb15769d541",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9918
   },
   "ph-rostock_laage_airport": {
-    "surface": "surface-8b69c3c2391c.f16",
+    "surface": "surface-b97c2ff53f48.f16",
     "sourceSha256": "dbb344e07abb403556bd32bfdc0c131c1c0a5cf404494734bdd15a03d8b1c3a7",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1251,18 +1341,18 @@
     "coverageFraction": 0.916
   },
   "ph-san_giuseppe_bridge": {
-    "surface": "surface-ae73eb344371.f16",
-    "sourceSha256": "060329977aa25fd748c6ad70159405a45082b390093bc06e91b3dcb0548d6fff",
-    "depth": "DA360_large",
+    "surface": "surface-47f9f2f81699.f16",
+    "sourceSha256": "315c84792039b81e0bcdb6550966e3c8bc2b1c4d8b8eb9f6840cfd2ed133f01e",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9936
   },
   "ph-schadowplatz": {
-    "surface": "surface-67634832a2d8.f16",
-    "sourceSha256": "cd85774d486948aa082cc3a18a5f4e7ccd355b61177ef4102e4ff7ef6a4f2605",
-    "depth": "DA360_large",
+    "surface": "surface-dc028189f55b.f16",
+    "sourceSha256": "29a4ce96538ccec60a23bdf3c5341953f4c6b5059f43cd7e4bfb615c2e546e15",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1278,18 +1368,18 @@
     "coverageFraction": 0.916
   },
   "ph-sepulchral_chapel_basement": {
-    "surface": "surface-60000bbb88c9.f16",
+    "surface": "surface-62642f481050.f16",
     "sourceSha256": "13b59b18f5cedd0b2b5ab5f5b3b6603c7bf83ef0dc9511dc30a368a7efbfc538",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-sepulchral_chapel_rotunda": {
-    "surface": "surface-596996929974.f16",
+    "surface": "surface-14ce7f7f4500.f16",
     "sourceSha256": "85d4ba8eef635e89498269d06a2cd7d6612e50b62d6f4f6a342b3de8d1cf1328",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1312,6 +1402,15 @@
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9981
+  },
+  "ph-short_tunnel": {
+    "surface": "surface-8b44f4c70f84.f16",
+    "sourceSha256": "c8dfd142232e7794c6332d03874196f3cd2d67f89aba2b9c0bda46c45a1a5c01",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.916
   },
   "ph-small_cathedral": {
     "surface": "surface-db860ff2a179.f16",
@@ -1359,27 +1458,27 @@
     "coverageFraction": 0.9568
   },
   "ph-smelting_tower_interior": {
-    "surface": "surface-2134ead1c6cc.f16",
+    "surface": "surface-6ee63f41be15.f16",
     "sourceSha256": "87f53670b5788d5c2bc77db32017fc895ee76cb4464701a9949ae09d3cb18fc5",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9156
   },
   "ph-solitude_interior": {
-    "surface": "surface-c65dad1b3eb4.f16",
+    "surface": "surface-c5e778c6603a.f16",
     "sourceSha256": "8560e1cdc0eafb3c9d323d57c1b9e518e85ddd6321a53c717385ace0808eca78",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-st_fagans_interior": {
-    "surface": "surface-6b9fe690ba35.f16",
+    "surface": "surface-4962a5e0e913.f16",
     "sourceSha256": "157dad3eaa97f7678adbb372d477c36389d5f5624d02f0cf143644fb704bc3c2",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1394,19 +1493,28 @@
     "format": "f16",
     "coverageFraction": 0.9984
   },
-  "ph-stone_alley_02": {
-    "surface": "surface-d943e065d757.f16",
-    "sourceSha256": "8fc6046f6ac23ac1e054f9360691e4aa19300f03c28c53cc5a9764eaffb2cd2e",
-    "depth": "DA360_large",
+  "ph-stone_alley": {
+    "surface": "surface-c0724ae76470.f16",
+    "sourceSha256": "abc3d410c157af35ab8beba4bec4883ae8c458d16813e030d430095bde6e94ae",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9227
+    "coverageFraction": 0.9332
+  },
+  "ph-stone_alley_02": {
+    "surface": "surface-354074f6511c.f16",
+    "sourceSha256": "18ddb68b00d9d7bd67809e85643a37fe7a989c1a607c2bd0e9b68f054e59295c",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9226
   },
   "ph-stone_alley_03": {
-    "surface": "surface-7f644aa63694.f16",
-    "sourceSha256": "0b5e455ba8c9510079f57416d03e95706b2782590db8c766b56e6fa19c250230",
-    "depth": "DA360_large",
+    "surface": "surface-e4b79923f189.f16",
+    "sourceSha256": "35eae6ad4f4dc6a4e950d3db3d91e8cfbe2a79e4b39cfb6accc347d006572393",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1422,9 +1530,9 @@
     "coverageFraction": 0.9983
   },
   "ph-subway_entrance": {
-    "surface": "surface-210508027d21.f16",
+    "surface": "surface-bc8e1ad37ebe.f16",
     "sourceSha256": "2a02d2984b461602938554060132761d3c27b115c3b715e3f99c487ef5a40dda",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1476,9 +1584,9 @@
     "coverageFraction": 0.9984
   },
   "ph-teufelsberg_ground_1": {
-    "surface": "surface-b6a05047986c.f16",
-    "sourceSha256": "c81ee65f406d80feba78e17b8e491596e889ad11d5bc126409ea3ac148ffcc63",
-    "depth": "DA360_large",
+    "surface": "surface-85d42ba82523.f16",
+    "sourceSha256": "cbe4de59023af1ea519ce0510bc3d1d566dad87a3427f4b98fa7084f53125899",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1494,18 +1602,18 @@
     "coverageFraction": 0.9945
   },
   "ph-teufelsberg_inner": {
-    "surface": "surface-df006c6e9b97.f16",
+    "surface": "surface-fb93a834b10d.f16",
     "sourceSha256": "5e895695e0aca5cc80539a59f170a2bdb9b511b4236add4be9601eb76ef58bc2",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9156
   },
   "ph-teufelsberg_lookout": {
-    "surface": "surface-c05c4b2ef2e5.f16",
+    "surface": "surface-b856559f009c.f16",
     "sourceSha256": "4f5a9f12bb00db6732de625655024ce87a9f171122ba6b71dce53dccfe532b8a",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1521,18 +1629,18 @@
     "coverageFraction": 0.9985
   },
   "ph-teutonic_castle_moat": {
-    "surface": "surface-37978f8b002d.f16",
-    "sourceSha256": "a91382425ae2009a425af77963e699954c15b0a4ceede2873c91c594b6ee1032",
-    "depth": "DA360_large",
+    "surface": "surface-7f5b6a94a025.f16",
+    "sourceSha256": "11a71cbc566a47c7643feaa0c62852b70f1921adf6c6682a3119a768106cf5cf",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9984
   },
   "ph-thatch_chapel": {
-    "surface": "surface-d105505ad3f0.f16",
+    "surface": "surface-5f173b341462.f16",
     "sourceSha256": "aec0f09865f09b585f4020b91bdd5b597e4a9dbfc3833ab1d90b12e1e0a9763d",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1566,9 +1674,9 @@
     "coverageFraction": 0.916
   },
   "ph-trekker_monument": {
-    "surface": "surface-867e6ac59c80.f16",
+    "surface": "surface-274b064c6ae6.f16",
     "sourceSha256": "7a97846a972c0cbdad3e20cfaa0f1b15d530eb196e376917fca4ae7ac23bae2c",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1584,9 +1692,9 @@
     "coverageFraction": 0.9974
   },
   "ph-urban_alley_01": {
-    "surface": "surface-df67f29eb197.f16",
-    "sourceSha256": "40d56d3537eb40a3bfde1bc72a6e8e449dc013a6eb15a991f840892574c9f4b9",
-    "depth": "DA360_large",
+    "surface": "surface-2b98ee0e24b3.f16",
+    "sourceSha256": "8f74873a69fa57f7f1938322e9f26f5de59d53f308aca917b97b30351e133232",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1611,13 +1719,13 @@
     "coverageFraction": 0.9686
   },
   "ph-urban_street_01": {
-    "surface": "surface-fdd322cc1327.f16",
-    "sourceSha256": "c74966464017013565f57a3c16651d7a76c7e28815a85c4627fc479fb380f91e",
-    "depth": "DA360_large",
+    "surface": "surface-296fe3fb81c2.f16",
+    "sourceSha256": "884379d2cfd96f9e5ae0bce41e0e172a65e724234bb26213183e3322174db752",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9523
+    "coverageFraction": 0.9524
   },
   "ph-urban_street_04": {
     "surface": "surface-67291c5f67bc.f16",
@@ -1638,27 +1746,27 @@
     "coverageFraction": 0.9204
   },
   "ph-ushaka_sea_world_aquarium": {
-    "surface": "surface-a4ef5fffa399.f16",
+    "surface": "surface-c16d829cedd8.f16",
     "sourceSha256": "25a3713d1c5fe91e38b544a2fe58178d6ec872ebd7f530e61ee94f86bac1216b",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-vatican_road": {
-    "surface": "surface-5484390044d7.f16",
-    "sourceSha256": "dd23b0b88c73d33cc903d6055a7b5bf0937361ef4f455e2d20c09eeacf23f5c8",
-    "depth": "DA360_large",
+    "surface": "surface-11bb788ed1cb.f16",
+    "sourceSha256": "3bd7d06ba650bfcbd36e08931136fef68dd6b59e0b77f569cebabd70196a6a1e",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9961
   },
   "ph-venetian_crossroads": {
-    "surface": "surface-00b01b75eec5.f16",
-    "sourceSha256": "bdce4b986bb148d884ad0fd32c788c7537fb6587c83d6f3a0b885b89f47da92d",
-    "depth": "DA360_large",
+    "surface": "surface-59b5b28fd478.f16",
+    "sourceSha256": "d7d5fd5883f96229e805c5ccd5e588a9b4806baf6356068fbcd2b70953328e6e",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1683,13 +1791,22 @@
     "coverageFraction": 0.9923
   },
   "ph-vestibule": {
-    "surface": "surface-fd04f9a53688.f16",
+    "surface": "surface-e4c3fbae7538.f16",
     "sourceSha256": "4326e617c15a56c05bffa4a29e001ac803798d0accf52f07bdcc0fc53bd3c7a2",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
+  },
+  "ph-vignaioli": {
+    "surface": "surface-8e6cad5c1910.f16",
+    "sourceSha256": "c952323e3230f35814be6ed338e450ee585b46b6583e1bb03570d71f16585540",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9835
   },
   "ph-vignaioli_night": {
     "surface": "surface-70b702ec732d.f16",
@@ -1701,18 +1818,18 @@
     "coverageFraction": 0.9883
   },
   "ph-voortrekker_interior": {
-    "surface": "surface-421ee856e71a.f16",
+    "surface": "surface-2f7770ef3bfb.f16",
     "sourceSha256": "919f26fa66c3ea11a99ec4c78452deeb03f9c3dac05f7bcae54c13f95be3e2e3",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-warm_restaurant_night": {
-    "surface": "surface-981129c330ec.f16",
+    "surface": "surface-647defb70ea6.f16",
     "sourceSha256": "6a9b525dd007be8329003218d2b716fc05c28703de076e141855215ca4daf271",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1728,9 +1845,9 @@
     "coverageFraction": 0.916
   },
   "ph-white_chapel": {
-    "surface": "surface-03c5fef5ccec.f16",
+    "surface": "surface-4149009cd9a3.f16",
     "sourceSha256": "052d400b3465e1326a04f952992980e13b5f369aee218e47c6ea410ec93a5645",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
@@ -1755,31 +1872,31 @@
     "coverageFraction": 0.9982
   },
   "ph-winter_evening": {
-    "surface": "surface-ac2cce8ef818.f16",
-    "sourceSha256": "6daf3771766e32945094bb10e2f76d15edddc7f3b0b8ce3eeb106041b4d3828f",
-    "depth": "DA360_large",
+    "surface": "surface-f3a877237c2a.f16",
+    "sourceSha256": "5e55773772e145d66c9aa02992723594672ac90431e74f9877b89237b87653bf",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9682
   },
   "ph-wooden_lounge": {
-    "surface": "surface-60cd17531f40.f16",
+    "surface": "surface-c1cdeed73ca1.f16",
     "sourceSha256": "ed52ee29400d6f012a924883fd1b36aced6dc3f90479eae532f60b35861e1d23",
-    "depth": "DA360_large",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.916
   },
   "ph-zavelstein": {
-    "surface": "surface-8def1f22b5be.f16",
-    "sourceSha256": "8c3ddceeb03ad6b423d50830c5d7a2441d44daa8375205f52a4c3fa883966d45",
-    "depth": "DA360_large",
+    "surface": "surface-b52472449ece.f16",
+    "sourceSha256": "30a8e33f670ffc92e567c3e39264ba42f41f6318c2a7c7dbdd55daba580b00dc",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",
-    "coverageFraction": 0.9574
+    "coverageFraction": 0.9575
   },
   "ph-zhengyang_gate": {
     "surface": "surface-93886989782a.f16",
@@ -1789,6 +1906,15 @@
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9983
+  },
+  "ph-zwartkops_pit": {
+    "surface": "surface-fcc6bc9a5fa8.f16",
+    "sourceSha256": "b66e2375d626e201b35ff84dd3ea6f5349994a46c435291308e893994c2a3561",
+    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
+    "lighting": "360 views, colour",
+    "channels": 3,
+    "format": "f16",
+    "coverageFraction": 0.9124
   },
   "ph-zwinger_night": {
     "surface": "surface-f7c50e5bf39b.f16",

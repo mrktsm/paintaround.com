@@ -660,15 +660,18 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
    * the descent: one straight line to the spot, so what you clicked stays put on screen and grows.
    * Returns the path and how long its flight part should take (ms).
    */
-  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number } => {
+  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number; fly: boolean } => {
     const d0 = distanceTo(start);
     const toward = unwrap(streetBearing, start.bearing);
     const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * mPerLng, (start.lat - CENTER[1]) * 111_320) * 180 / Math.PI : 0;
     const alt0 = Math.max(start.alt, EYE * 2), lnB = Math.log(EYE);
-    // the descent starts here: as high as you were if that's lower, and as far out as it's high / 2.5
-    const top = Math.min(alt0, HANDOVER_M), dTop = Math.min(d0, top / 2.5);
+    // the place on screen already: straight down the line of sight to it from where you are, so it
+    // stays put and grows (a flight first panned and zoomed out, then came back in: Dec 2026)
+    const onScreen = d0 <= alt0 * 1.3;
+    // else the descent starts here: as high as you were if that's lower, and as far out as it's high / 2.5
+    const top = onScreen ? alt0 : Math.min(alt0, HANDOVER_M), dTop = onScreen ? d0 : Math.min(d0, top / 2.5);
     const u1 = d0 - dTop; // ground to cross before that
-    const fly = u1 > top * 0.1 || alt0 > top * 1.01;
+    const fly = !onScreen && (u1 > top * 0.1 || alt0 > top * 1.01);
     // van Wijk & Nuij in (u, w): u across the ground, w the width on view (here: the height)
     const R = 1.42, w0 = alt0, w1 = top;
     let S = 0, at: (s: number) => [number, number];
@@ -688,11 +691,13 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       };
     }
     // a steady pace: ~1.3 widths of view a second, but not so long a flight drags
-    const flightMs = fly ? Math.min(FLIGHT_MAX_MS, Math.max(900, (S / 1.3) * 1000)) : 0;
-    const share = flightMs / (flightMs + DIVE_MS);
+    // (from high up, straight down takes a little longer)
+    const flightMs = fly ? Math.min(FLIGHT_MAX_MS, Math.max(900, (S / 1.3) * 1000)) : onScreen ? 500 * Math.max(0, Math.log10(alt0 / HANDOVER_M)) : 0;
+    const share = fly ? flightMs / (flightMs + DIVE_MS) : 0;
     const sStreet = share + (1 - share) * Math.max(0, Math.log(top / STREET_M) / Math.log(top / EYE)); // where it stops being the map
     return {
       flightMs,
+      fly,
       at(s) {
         let alt: number, away: number;
         if (s < share) {
@@ -766,7 +771,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const ok = await run(p0, 0, 1, DIVE_MS + flight.flightMs, (at, left) => {
         if (p0.at(at).alt < STREET_M) tell();
         if (left < PLACE_MS) open();
-      }, flight.flightMs ? glide : ease);
+      }, flight.fly ? glide : ease);
       if (!ok) return false;
       tell();
       landed = path.at(1);

@@ -7,6 +7,7 @@ import { BrushCursor } from "./BrushCursor";
 import { Eraser } from "./eraser";
 import { FlatPen } from "./FlatPen";
 import { LiveRoom } from "./LiveRoom";
+import { track } from "../telemetry";
 import type { ProjectionContext, Scene } from "./scene";
 import { StrokeRenderer } from "./StrokeRenderer";
 import { Strokes } from "./strokes";
@@ -43,6 +44,7 @@ export class DrawingOverlay {
   private stroke = 0;
   private last: [number, number] = [0, 0];
   private moved = false;
+  private strokeTool: ToolType | null = null;
   private frameId: number | null = null;
   private subscriptions: Subscription[] = [];
   private cleanUp: (() => void)[] = [];
@@ -152,6 +154,7 @@ export class DrawingOverlay {
 
   setImageId(imageId: string): void {
     this.imageId = imageId;
+    track("place_opened", { place: imageId });
     this.deep = null;
     void loadDeepData(imageId).then((data) => {
       if (this.imageId !== imageId) return;
@@ -167,6 +170,7 @@ export class DrawingOverlay {
   /** `size`: how much bigger than usual. */
   startStroke(x: number, y: number, color: string, lineWidth: number, toolType: ToolType, size = 1): void {
     if (!this.viewer) return;
+    this.strokeTool = toolType;
     this.last = [x, y];
     this.moved = false;
     this.surface.active = null;
@@ -190,6 +194,7 @@ export class DrawingOverlay {
   }
 
   endStroke(): void {
+    if (this.moved && this.imageId) track("stroke_drawn", { place: this.imageId, tool: this.strokeTool ?? "unknown", on_3d: !!this.surface.active });
     if (this.surface.active) this.surface.end(this.moved);
     else this.flat.end();
   }

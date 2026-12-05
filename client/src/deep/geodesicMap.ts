@@ -77,7 +77,16 @@ export class GeodesicMap {
    * perspective, strokes balloon up close), 1 = fixed screen size (flat look), between = blend.
    * Live-tunable in dev via `window.__brushPerspective = 0.5`.
    */
-  static SCREEN_LOCK = 0.5;
+  static SCREEN_LOCK = (() => {
+    // experiment: ?lock=0 (real-world size, full perspective) .. ?lock=1; remembered, ?lock=default back
+    const KEY = 'paintaround-brush-lock';
+    const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lock');
+    try {
+      if (q === 'default') localStorage.removeItem(KEY); else if (q !== null && Number.isFinite(Number(q))) localStorage.setItem(KEY, q);
+      const v = Number(localStorage.getItem(KEY) ?? NaN);
+      return Number.isFinite(v) ? v : 0.5;
+    } catch { return 0.5; }
+  })();
   private alpha: number;
   // binary heap (key = geodesic distance, lazy deletion)
   private hk: number[] = [];

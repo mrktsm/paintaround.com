@@ -13,6 +13,7 @@ import { START_ZOOM } from '../../../shared/startView';
 import { PAINT_LAYER } from '../../../shared/realtime';
 import { drawingsVersion } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
+import { DEPTH_VARIANT } from '../deep/depthVariant';
 
 const KEY = 'paintaround-dive';
 const flag = new URLSearchParams(location.search).get('dive');
@@ -103,7 +104,14 @@ interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index
 async function buildShell(id: string): Promise<Shell> {
   // the small file made for dives (scripts/dive-depth.mjs, 0.5 MB), else the full depth (8 MB)
   let at: (i: number, j: number) => number, down: number;
-  const small = await fetch(`/deep-layers/${id}/dive.f32`);
+  const fetchSmall = async () => {
+    if (DEPTH_VARIANT) {
+      const r = await fetch(`/deep-layers/${id}/dive-${DEPTH_VARIANT}.f32`);
+      if (r.ok && r.headers.get('content-type')?.includes('html') !== true) return r;
+    }
+    return fetch(`/deep-layers/${id}/dive.f32`);
+  };
+  const small = await fetchSmall();
   if (small.ok && small.headers.get('content-type')?.includes('html') !== true) {
     const d = new Float32Array(await small.arrayBuffer());
     if (d.length !== 1 + (GW + 1) * (GH + 1)) throw new Error(`bad dive depth for ${id}`);

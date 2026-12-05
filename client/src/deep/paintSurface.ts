@@ -151,6 +151,7 @@ export function toolRelief(tool: string | undefined): ToolRelief {
  */
 import type { Material, Relief } from './relief';
 import { computeReliefGpu } from './reliefGpu';
+import { DEPTH_VARIANT } from './depthVariant';
 export type { Relief } from './relief';
 const reliefs = new WeakMap<Float32Array, Relief>();
 const reliefJobs = new Map<string, Promise<Relief | null>>();
@@ -185,7 +186,9 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
     .then(async (r) => {
       // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
-      const opaque = r && (OPAQUE_LIGHT === 'rgbx' && await readOpaque(`/deep-layers/${imageId}/opaque-rgbx.png`) || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
+      const opaque = r && (OPAQUE_LIGHT && await readOpaque(`/deep-layers/${imageId}/opaque-${OPAQUE_LIGHT}.png`)
+        || DEPTH_VARIANT && await readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`)
+        || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
       if (r && opaque) r.detail = opaque;
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);

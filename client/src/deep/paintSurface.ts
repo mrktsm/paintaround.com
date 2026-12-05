@@ -129,11 +129,11 @@ export const TOOL_RELIEF: Record<string, ToolRelief> = {
 // photo pattern through the paint (texture 0), no reflections through it (reflect 0), and a lit edge
 // as thick as the tool's paint. What's left of each tool is how it skips (dry, tooth) and pools; the
 // skipping follows the wall's real grooves (reliefGpu divides out the surface's colour).
-  crayon: { dry: 0.95, pool: 0, tooth: 0.6, sheen: 0.35, texture: 0, body: 0.35, reflect: 0 },
-  pencil: { dry: 0.75, pool: 0, tooth: 0.45, sheen: 0.4, texture: 0, body: 0.15, reflect: 0 },
+  crayon: { dry: 0.6, pool: 0, tooth: 0.35, sheen: 0.45, texture: 0, body: 0.8, reflect: 0 },
+  pencil: { dry: 0.5, pool: 0, tooth: 0.3, sheen: 0.45, texture: 0, body: 0.6, reflect: 0 },
   marker: { dry: 0, pool: 0, tooth: 0, sheen: 0.5, texture: 0, body: 1, reflect: 0 },
-  fountainPen: { dry: 0.3, pool: 0, tooth: 0, sheen: 0.3, texture: 0, body: 0.6, reflect: 0 },
-  watercolor: { dry: 0.1, pool: 0.35, tooth: 0, sheen: 0.1, texture: 0, body: 0.2, reflect: 0 },
+  fountainPen: { dry: 0.15, pool: 0, tooth: 0, sheen: 0.45, texture: 0, body: 1, reflect: 0 },
+  watercolor: { dry: 0.05, pool: 0.15, tooth: 0, sheen: 0.25, texture: 0, body: 0.7, reflect: 0 },
 };
 
 export { SURFACES, SUBSTRATE, type Substrate } from './relief';

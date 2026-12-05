@@ -542,6 +542,42 @@ export class GeodesicMap {
     }
   }
 
+  /**
+   * Seams between surfaces: paint spreads along one surface and stops at a jump in depth, so where
+   * two painted surfaces meet (a column and the wall behind it), the pixel or two at the seam belong
+   * to neither and stay bare, a thin line that's hard to reach. A bare surface pixel with paint on
+   * both sides of it, at most SEAM px away on each (across, down or either diagonal), is painted with
+   * the two sides' decal coordinates averaged. Paint on one side only (an object nobody painted)
+   * doesn't spread. Over `box` (default: what changed since the renderer last took it).
+   */
+  fillSeams(box: { r0: number; c0: number; r1: number; c1: number } | null = this.dirty): void {
+    if (!box) return;
+    const RW = this.RW, RH = this.RH, tex = this.tex, S = GeodesicMap.SEAM;
+    const r0 = Math.max(0, box.r0 - S), r1 = Math.min(RH - 1, box.r1 + S);
+    const c0 = Math.max(0, box.c0 - S), c1 = Math.min(RW - 1, box.c1 + S);
+    const painted = (r: number, c: number) => r >= 0 && r < RH && c >= 0 && c < RW && tex[(r * RW + c) * 4 + 2] > 0.5;
+    const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const n = r * RW + c;
+      if (tex[n * 4 + 2] > 0.5) continue;
+      const j = this.j0 + c;
+      const d = this.data.dist[(this.i0 + r) * W + (j >= 0 ? (j < W ? j : j - W) : j + W)];
+      if (!(d > 0)) continue; // sky stays bare
+      for (const [dr, dc] of DIRS) {
+        let a = -1, b = -1;
+        for (let s = 1; s <= S && a < 0; s++) if (painted(r - dr * s, c - dc * s)) a = (r - dr * s) * RW + (c - dc * s);
+        for (let s = 1; s <= S && b < 0; s++) if (painted(r + dr * s, c + dc * s)) b = (r + dr * s) * RW + (c + dc * s);
+        if (a < 0 || b < 0) continue;
+        tex[n * 4] = (tex[a * 4] + tex[b * 4]) / 2;
+        tex[n * 4 + 1] = (tex[a * 4 + 1] + tex[b * 4 + 1]) / 2;
+        tex[n * 4 + 3] = d * this.metres;
+        this.mark(n);
+        break;
+      }
+    }
+  }
+  static SEAM = 3;
+
   private mark(n: number): void {
     const t = n * 4 + 2;
     if (this.tex[t] !== 0) return;
@@ -590,6 +626,7 @@ export class GeodesicMap {
     ss = 2,
   ): BakedPiece | null {
     const rs = new Float32Array(4);
+    this.fillSeams(this.paintBox);
     // which region pixels map into the tool's drawn rectangle?
     const { x0, y0, w, h } = rect;
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;

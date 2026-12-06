@@ -8,6 +8,7 @@ import { placeNames } from '../../shared/placePath.ts';
 import { formatAt, parseAt } from '../../shared/shareView.ts';
 import { dab, fakeGemini, relay, until, wait } from './helpers.ts';
 
+const SITE_TITLE = 'Paintaround – Draw Together on Real 360° Places';
 const PLACE = 'ph-colosseum'; // in the catalog
 /** A folder with a panorama: grey, with a white wall around u = 0.25. */
 async function photos(): Promise<string> {
@@ -18,7 +19,7 @@ async function photos(): Promise<string> {
 }
 function site(): string {
   const dir = mkdtempSync(join(tmpdir(), 'site-'));
-  writeFileSync(join(dir, 'index.html'), '<html><head><title>paintaround.com</title><meta property="og:title" content="x" /><meta property="og:description" content="x" /><meta property="og:url" content="x" /><meta name="twitter:title" content="x" /></head><body></body></html>');
+  writeFileSync(join(dir, 'index.html'), `<html><head><title>${SITE_TITLE}</title><meta property="og:title" content="x" /><meta property="og:description" content="x" /><meta property="og:url" content="x" /><meta property="og:image" content="default.jpg" /><meta name="twitter:title" content="x" /></head><body></body></html>`);
   return dir;
 }
 async function colour(jpeg: Buffer, x = 600, y = 315): Promise<number[]> {
@@ -144,6 +145,8 @@ test('the page tells chat apps about the place and its picture', async t => {
   assert.match(html, /<title>Colosseum · paintaround\.com<\/title>/);
   assert.match(html, /og:title" content="Colosseum"/);
   assert.match(html, /og:image" content="http:\/\/test\.local\/api\/share\/ph-colosseum\.jpg\?v=0&amp;at=0\.2500,0\.5000,0\.35"/);
+  assert.equal((html.match(/property="og:image"/g) ?? []).length, 1);
+  assert.match(html, /rel="canonical" href="http:\/\/test\.local\/colosseum"/);
   assert.match(html, /rel="preload" as="image"[^>]*at=0\.2500,0\.5000,0\.35/);
   assert.match(html, /og:url" content="http:\/\/test\.local\/colosseum\?at=0\.2500,0\.5000,0\.35"/);
   assert.match(await (await r.get(`/view?imageId=${PLACE}`)).text(), /og:title" content="Colosseum"/); // links from before
@@ -151,7 +154,7 @@ test('the page tells chat apps about the place and its picture', async t => {
   const evil = await (await r.get(`/colosseum?at=${encodeURIComponent('"><script>alert(1)</script>')}`)).text();
   assert.ok(!evil.includes('script>alert') && evil.includes('og:title" content="Colosseum"'));
   const unknown = await (await r.get('/nowhere')).text();
-  assert.ok(unknown.includes('<title>paintaround.com</title>') && !unknown.includes('<script>'));
+  assert.ok(unknown.includes(`<title>${SITE_TITLE}</title>`) && !unknown.includes('<script>'));
 });
 
 test('without the site there, the page says so (the web server then sends the plain one)', async t => {

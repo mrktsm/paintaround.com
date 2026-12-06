@@ -1,10 +1,11 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { mapKeptUnderPlace, onMapKeptChange } from './explore/dive'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import ViewPage, { OldViewLink } from './view/ViewPage.tsx' // before Explore: the order of their CSS matters
 import PrivacyPolicy from './legal/PrivacyPolicy.tsx'
 import Terms from './legal/Terms.tsx'
 import ExplorePage from './explore/ExplorePage.tsx'
+import { placeByName } from './pool/catalog'
 
 const onMap = (path: string) => path === '/' || path === '/explore';
 
@@ -13,7 +14,20 @@ const onMap = (path: string) => path === '/' || path === '/explore';
  * empty grid until its tiles came in again, and it's back where you left it.
  */
 export default function Pages() {
-  const onMapPage = onMap(useLocation().pathname);
+  const { pathname } = useLocation();
+  const onMapPage = onMap(pathname);
+  const canonicalPath = onMapPage ? '/' : placeByName(pathname.slice(1)) ? pathname : null;
+  useEffect(() => {
+    const current = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalPath) {
+      current?.remove();
+      return;
+    }
+    const canonical = current ?? document.createElement('link');
+    canonical.rel = 'canonical';
+    canonical.href = `https://paintaround.com${canonicalPath}`;
+    if (!current) document.head.append(canonical);
+  }, [canonicalPath]);
   // diving into a place: the map stays on show under it until the place's photo is up
   const kept = useSyncExternalStore(onMapKeptChange, mapKeptUnderPlace);
   const showMap = onMapPage || kept;

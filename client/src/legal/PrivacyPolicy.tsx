@@ -3,7 +3,7 @@ import LegalPage, { Section } from './LegalPage';
 export default function PrivacyPolicy() {
   return (
     <LegalPage title="Privacy Policy" updated="December 5, 2026">
-      <p>This Privacy Policy explains what information paintaround.com (the "Service") handles when you use it. In short: there are no accounts, we don't track you, and drawings are kept only temporarily. New drawings may be checked automatically for harmful content.</p>
+      <p>This Privacy Policy explains what information paintaround.com (the "Service") handles when you use it. In short: there are no accounts, and drawings are kept only temporarily. New drawings may be checked automatically for harmful content.</p>
 
       <Section n={1} heading="No accounts">
         <p>You never sign up. We don't ask for your name, email address, phone number or password, and we don't use sign-in services.</p>
@@ -39,7 +39,8 @@ export default function PrivacyPolicy() {
       </Section>
 
       <Section n={6} heading="Usage statistics">
-        <p>To learn whether and how the Service is used, we count page views and a few actions with <strong>PostHog</strong>, an analytics service: which place was opened, that a stroke was drawn and with which tool, and that the dive into a place was used. Your drawings themselves aren't sent. PostHog keeps a random visitor ID in your browser's local storage (no cookies) and sees your IP address, from which it estimates your country. No session recordings, no ads, no tracking pixels, and no other third-party trackers. If your browser sends "Do Not Track", none of this is collected.</p>
+        <p>To learn whether and how the Service is used, we count page views and a few actions with <strong>PostHog</strong>, an analytics service: which place was opened, that a stroke was drawn and with which tool, and that the dive into a place was used. PostHog keeps a random visitor ID in your browser's local storage (no cookies) and sees your IP address, from which it estimates your country. If your browser sends "Do Not Track", none of this is collected.</p>
+        <p>When enabled, PostHog session replay can reconstruct what happened inside the Paintaround tab, including page changes, clicks and taps. Form inputs, including place search, are masked. If canvas recording is enabled, the recording can also include artwork visible on the drawing canvas. This helps us see where the site is hard to use.</p>
       </Section>
 
       <Section n={7} heading="Your choices">

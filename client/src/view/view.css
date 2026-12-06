@@ -921,3 +921,31 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
 .app--leaving, .app--leaving * { pointer-events: none !important; }
 .app--leaving .viewer-container { opacity: 0 !important; } /* the rising map shows through */
 .app--leaving > :not(.viewer-container) { opacity: 0 !important; transition-delay: 0.2s; } /* a moment, then they go */
+
+/* Firefox: a pen sliding out on hover briefly showed where the slide ends (pulled out, as if picked)
+   before sliding. The slide runs on the GPU, and the shadow growing at the same moment repainted the
+   pen mid-start. In Firefox the hover leaves the shadow alone; picking a pen still lifts it. (Dec 2026) */
+@supports (-moz-appearance: none) {
+  .pen-tip { transition: none; }
+  @media (hover: hover) {
+    .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.6px rgba(0, 0, 0, 0.22)) drop-shadow(3px 0 5px rgba(0, 0, 0, 0.14)); }
+    .app--dark .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.6px rgba(0, 0, 0, 0.45)) drop-shadow(3px 0 6px rgba(0, 0, 0, 0.3)); }
+  }
+}
+
+/* Firefox: the pens slide by `top`, not by transform. Firefox runs transform transitions on the GPU,
+   apart from the page; inside this rotated, zoomed, clipped bar their first frame came out of place
+   (the pen shown pulled out, as if picked, then sliding), as GPU-run transforms have in Firefox before
+   (bugzilla 1345017, 1596103, 1167519; zoom only arrived in Firefox in 2024). `top` is laid out with
+   the page, zoom and all. Every pen moves the same: 7px out on hover, 20px when picked, so the
+   transform stays at each pen's resting place and `top` adds the slide. (Dec 2026) */
+@supports (-moz-appearance: none) {
+  .toolbar .pen-btn { transform: translateY(70px) !important; top: 0; transition: top 0.2s ease-out; will-change: auto; }
+  .toolbar .pen-btn.eraser { transform: translateY(48px) !important; }
+  .toolbar .pen-btn.fountainPen, .toolbar .pen-btn.watercolor { transform: translateY(46px) !important; }
+  .app--dark .toolbar .pen-btn.eraser { transform: translateY(70px) !important; }
+  @media (hover: hover) {
+    .toolbar .pen-btn:hover { top: -7px; }
+  }
+  .toolbar .pen-btn.active, .toolbar .pen-btn.active:hover { top: -20px; }
+}

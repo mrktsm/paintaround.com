@@ -5,7 +5,7 @@
  */
 import { useEffect } from 'react';
 import { panoramaThumbnail } from './catalog';
-import { onDrawnPreviewsChange } from './drawnPreviews';
+import { onDrawnPreviewsChange, refreshDrawnPreviews } from './drawnPreviews';
 
 const SIZE = 64;
 const STATIC = '/favicon.png?v=wheel-1'; // (as in index.html)
@@ -51,6 +51,7 @@ function draw(url: string): Promise<string | null> {
 /** Show this place in the tab's icon (null: the logo). */
 export function setFaviconPlace(id: string | null): void {
   place = id;
+  void refreshDrawnPreviews(); // (which places have drawings: throttled; when it answers, the icon follows)
   const url = id ? panoramaThumbnail(id) : null;
   wanted = url;
   if (!url) { link().href = STATIC; return; }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFaviconPlace } from '../pool/favicon';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import 'mapillary-js/dist/mapillary.css';
 import './view.css';
@@ -118,6 +119,7 @@ export default function ViewPage() {
   const [dived] = useState(() => takeHandover(id));
   const at = useMemo(() => parseAt(link) ?? dived?.at ?? null, [link, dived]);
   useEffect(() => { if (id) recordVisit(id); }, [id]);
+  useFaviconPlace(id ?? null); // the tab's icon: this place
   // the address stays simple: where a shared link looks was only needed to open it
   useEffect(() => { if (id && link !== null) window.history.replaceState(window.history.state, '', placePath(id)); }, [id, link]);
   if (!panorama) return <div className="panorama-unavailable"><h1>This place isn’t in the current collection.</h1><Link to="/">Explore places to draw</Link></div>;

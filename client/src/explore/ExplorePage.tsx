@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFaviconPlace } from '../pool/favicon';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type maplibregl from 'maplibre-gl';
 import { loadActivity } from '../pool/activity';
@@ -177,6 +178,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
 
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
+  useFaviconPlace(active ? heroId ?? null : undefined); // the tab's icon: the place shown first (in a place: that one's)
   useEffect(() => {
     if (!heroId || !panelOpen || !active) return;
     const timer = setTimeout(() => prefetchPanorama(heroId), 600);

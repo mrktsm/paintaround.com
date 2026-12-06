@@ -51,6 +51,18 @@ export function setLocalPreview(id: string, card: Blob, loading: Blob): void {
   setTimeout(() => { void refreshDrawnPreviews(true).then(() => { for (const l of listeners) l(); }); }, LOCAL_FIRST_MS + 500);
 }
 
+/** Everything painted in a place as you left it, laid flat like the photo (localPreview.ts). */
+const localPaint = new Map<string, { canvas: HTMLCanvasElement; at: number }>();
+export function setLocalPaint(id: string, canvas: HTMLCanvasElement): void { localPaint.set(id, { canvas, at: Date.now() }); }
+/**
+ * Your own paint for a place, while the server's may still lack it (the same rule as the previews:
+ * for a while after you left, and after that while the server's is older). Null: the server's is it.
+ */
+export function ownPaint(id: string): HTMLCanvasElement | null {
+  const own = localPaint.get(id), v = versions.get(id);
+  return own && (!v || v < own.at || Date.now() - own.at < LOCAL_FIRST_MS) ? own.canvas : null;
+}
+
 /** URL of a place's card / loading image with its drawings, or null if it has none. */
 /** The version of a place's drawings the server last told of (none: it has none). */
 export const drawingsVersion = (id: string): number | undefined => versions.get(id);

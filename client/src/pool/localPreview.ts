@@ -7,10 +7,11 @@
 import type { DrawingOverlay } from '../drawing/DrawingOverlay';
 import type { Panorama } from './catalog';
 import { drewHere } from './activity';
-import { setLocalPreview } from './drawnPreviews';
+import { setLocalPaint, setLocalPreview } from './drawnPreviews';
 import { START_ZOOM } from '../../../shared/startView';
 
-export interface PreviewView { u: number; v: number; horizontalFov: number; width: number; height: number }
+/** equirect: the whole panorama laid flat (as the photo), not a view of it */
+export interface PreviewView { u: number; v: number; horizontalFov: number; width: number; height: number; equirect?: boolean }
 
 /** The wide loading frame's view (see loadingViewFor in shared/panoramaProjection.mjs). */
 function loadingView(card: { u: number; v: number }): PreviewView {
@@ -43,6 +44,9 @@ export function showOwnDrawing(panorama: Panorama, overlay: DrawingOverlay): voi
   try {
     // the drawings are read now; photo and encoding follow while the page moves on
     const cardPaint = overlay.renderPreview(card, 2), widePaint = overlay.renderPreview(wide, 1);
+    // and the whole panorama's, for diving back in before the server has it
+    const all = overlay.renderPreview({ u: 0.5, v: 0.5, horizontalFov: 360, width: 2048, height: 1024, equirect: true }, 1);
+    if (all) setLocalPaint(panorama.id, all);
     if (!cardPaint || !widePaint) return;
     void Promise.all([
       withPhoto(cardUrl, cardPaint, card),

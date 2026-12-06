@@ -439,12 +439,16 @@ in vec2 a_texCoord;
 out vec2 v_texCoord;
 uniform vec4 u_look;  // sin lon, cos lon, sin lat, cos lat of the view centre
 uniform vec2 u_scale;
+uniform float u_flat;  // > 0.5: the panorama laid flat (equirect), shifted by u_shift turns
+uniform float u_shift;
 void main() {
+    v_texCoord = a_texCoord;
+    // (readPixels reads bottom row first: v runs up here, as -y does below)
+    if (u_flat > 0.5) { gl_Position = vec4((a_basic.x + u_shift) * 2.0 - 1.0, 2.0 * a_basic.y - 1.0, 0.0, 1.0); return; }
     float lon = (a_basic.x - 0.5) * 6.283185307179586, lat = (0.5 - a_basic.y) * 3.141592653589793;
     vec3 d = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
     float sl = u_look.x, cl = u_look.y, sp = u_look.z, cp = u_look.w;
     float x = dot(d, vec3(cl, 0.0, -sl)), y = dot(d, vec3(-sp * sl, cp, -sp * cl)), w = dot(d, vec3(cp * sl, sp, cp * cl));
-    v_texCoord = a_texCoord;
     gl_Position = vec4(x * u_scale.x, -y * u_scale.y, 0.0, w);
 }
 `;
@@ -1172,10 +1176,37 @@ export class WebGLDrawingRenderer {
             gl.uniform2f(gl.getUniformLocation(prog, 'u_scale'), 1 / scale, w / h / scale);
             gl.uniform1f(gl.getUniformLocation(prog, 'u_opacity'), d.opacity);
             gl.uniform1i(gl.getUniformLocation(prog, 'u_texture'), 0);
+            gl.uniform1f(gl.getUniformLocation(prog, 'u_flat'), view.equirect ? 1 : 0);
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.bindVertexArray(geo.vao);
-            gl.drawArrays(gl.TRIANGLES, 0, d.basic.length / 2);
+            if (!view.equirect) {
+                gl.bindVertexArray(geo.vao);
+                gl.drawArrays(gl.TRIANGLES, 0, d.basic.length / 2);
+                continue;
+            }
+            // laid flat: a triangle over the seam (u 1 -> 0) is moved past 1 whole, and drawn again a
+            // turn to the left, so both edges get their half (as it was, it spanned the whole width)
+            const basic = new Float32Array(d.basic);
+            for (let i = 0; i + 5 < basic.length; i += 6) {
+                const x0 = basic[i], x1 = basic[i + 2], x2 = basic[i + 4];
+                if (Math.max(x0, x1, x2) - Math.min(x0, x1, x2) > 0.5) for (const k of [i, i + 2, i + 4]) if (basic[k] < 0.5) basic[k] += 1;
+            }
+            const vao = gl.createVertexArray()!, bufs = [gl.createBuffer()!, gl.createBuffer()!];
+            gl.bindVertexArray(vao);
+            ([['a_basic', basic], ['a_texCoord', d.uv]] as const).forEach(([name, data], k) => {
+                const at = gl.getAttribLocation(prog, name);
+                gl.bindBuffer(gl.ARRAY_BUFFER, bufs[k]);
+                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+                gl.enableVertexAttribArray(at);
+                gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+            });
+            for (const shift of [0, -1]) {
+                gl.uniform1f(gl.getUniformLocation(prog, 'u_shift'), shift);
+                gl.drawArrays(gl.TRIANGLES, 0, basic.length / 2);
+            }
+            gl.bindVertexArray(null);
+            gl.deleteVertexArray(vao);
+            for (const buf of bufs) gl.deleteBuffer(buf);
         }
         gl.bindVertexArray(null);
         const px = new Uint8ClampedArray(w * h * 4);

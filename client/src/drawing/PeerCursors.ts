@@ -123,7 +123,7 @@ export class PeerCursors {
       const at = now - Math.min(DELAY_MAX, Math.max(DELAY_MIN, gap * 1.5));
       const last = s[s.length - 1];
       let u = last.u, v = last.v, radius = last.radius;
-      if (at < last.t) {
+      if (s.length > 1 && at < last.t) { // one position so far: just show it
         moving = true;
         let i = s.length - 2;
         while (i > 0 && s[i].t > at) i--;

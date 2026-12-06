@@ -1,6 +1,8 @@
 /** The places as Explore shows them: on the map, in the panel and in search. */
-import { greatness, liveliness, pull } from '../pool/activity';
-import { readVisited } from '../pool/visited';
+import { greatness, lastDrawn, liveliness, pull } from '../pool/activity';
+import { drawingsVersion } from '../pool/drawnPreviews';
+import { readVisitTimes } from '../pool/visited';
+import { cityOrder, cityShares, continentOf, homeFromTimeZone, weightedOrder, worldCities, type CityInfo, type Signals } from './discovery';
 import { MAP_LOCATIONS, PANORAMAS, type MapLocation } from '../pool/catalog';
 import type { CityOption } from './CityMenu';
 
@@ -39,52 +41,61 @@ export const CITIES = (() => {
 /** A city's places, the best first. */
 export const placesIn = (city: string): MapLocation[] => MAP_LOCATIONS.filter(l => l.city === city).sort((a, b) => a.tier - b.tier);
 
-/** This visit's luck: which of the top places the map opens on, and the order of the lists (the same all visit). */
+/** This visit's luck: which city and place Explore opens on, and the order of the lists (the same all visit). */
 const VISIT_LUCK = Math.random();
 
-/** A number in (0, 1) for this place this visit (the same all visit, different the next). */
-function luck(id: string): number {
-  let h = Math.floor(VISIT_LUCK * 2 ** 31) ^ 0x9e3779b9;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x5bd1e995) ^ (h >>> 13);
-  return ((h >>> 0) + 1) / (2 ** 32 + 2);
+/** Roughly where you are, from the time zone (see homeFromTimeZone). */
+const HOME = (() => {
+  try {
+    return homeFromTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, -new Date().getTimezoneOffset());
+  } catch {
+    return null;
+  }
+})();
+
+const ADDED = new Map(PANORAMAS.map(p => [p.id, p.addedAt]));
+
+/** What's known about a place right now (see discovery.ts). */
+function signalsAt(now: number, visits: Map<string, number>) {
+  return (l: { id: string }): Signals => {
+    const at = visits.get(l.id), added = ADDED.get(l.id);
+    return {
+      live: liveliness(l.id, now),
+      great: greatness(l.id, now),
+      sinceVisit: at === undefined ? Infinity : Math.max(0, now - at),
+      age: added ? Math.max(0, now - added) : Infinity,
+      drawn: lastDrawn(l.id) > 0 || drawingsVersion(l.id) !== undefined,
+    };
+  };
+}
+
+/** A city's places in the order Explore shows them: the draw's winner, then two kept for discovery (see cityOrder). */
+export function placesByActivity(city: string): MapLocation[] {
+  return cityOrder(placesIn(city), signalsAt(Date.now(), readVisitTimes()), VISIT_LUCK);
+}
+
+/** Every city with what pulls to it now. */
+function cityInfos(): CityInfo[] {
+  const now = Date.now();
+  return CITIES.map(city => {
+    const ls = placesIn(city);
+    return {
+      city, lat: ls[0].lat, lng: ls[0].lng, size: ls.length,
+      live: Math.max(...ls.map(l => liveliness(l.id, now))),
+      great: Math.max(...ls.map(l => greatness(l.id, now))),
+    };
+  });
 }
 
 /**
- * How likely a place is to come first. People drawing there right now pull hard (you'd meet them),
- * great drawings some, with less and less for more; every place has a fair chance, a little more
- * the ones you haven't opened yet. (Sorted outright, the same few always led and the rest were
- * never seen: Dec 2026.)
+ * The city Explore opens on: a weighted draw, fixed for this visit (see cityShares): people drawing
+ * there now pull hardest, then nearness to you; every city has a chance. (It used to be the single
+ * liveliest city, so once anyone drew, everyone opened in the same place: Dec 2026.)
  */
-function weight(l: MapLocation, now: number, visited: Set<string>): number {
-  return 0.5 * (l.tier === 1 ? 1.3 : l.tier === 2 ? 1 : 0.8)
-    + 8 * liveliness(l.id, now)
-    + 0.8 * Math.sqrt(greatness(l.id, now) / 3)
-    + (visited.has(l.id) ? 0 : 0.25);
-}
-
-/** Places in a weighted random order, drawn once per visit (Efraimidis & Spirakis: log(luck) / weight, highest first). */
-function drawOrder(ls: MapLocation[]): MapLocation[] {
-  const now = Date.now(), visited = new Set(readVisited());
-  const key = new Map(ls.map(l => [l.id, Math.log(luck(l.id)) / weight(l, now, visited)]));
-  return [...ls].sort((a, b) => key.get(b.id)! - key.get(a.id)!);
-}
-
-/** A city's places in the order Explore shows them (see weight). */
-export function placesByActivity(city: string): MapLocation[] {
-  return drawOrder(placesIn(city));
-}
-
-/** The city that pulls most (great drawings, people drawing lately; fresher counts more), or null. */
-export function livelyCity(): string | null {
-  const score = new Map<string, number>();
-  const now = Date.now();
-  for (const l of MAP_LOCATIONS) {
-    const w = pull(l.id, now);
-    if (w > 0) score.set(l.city, (score.get(l.city) ?? 0) + w);
-  }
-  let best: string | null = null, top = 0;
-  for (const [city, s] of score) if (s > top) { top = s; best = city; }
-  return best;
+export function startCity(): string {
+  const shares = cityShares(cityInfos(), HOME);
+  const order = weightedOrder(CITIES.map(c => ({ id: c })), c => shares.get(c.id)!, VISIT_LUCK);
+  return order[0]?.id ?? CITIES[0];
 }
 
 /**
@@ -108,25 +119,14 @@ export function middleOf(places: MapLocation[]): [number, number] | null {
   return [places.reduce((sum, l) => sum + l.lng, 0) / places.length, places.reduce((sum, l) => sum + l.lat, 0) / places.length];
 }
 
-/** A few other cities' places: great drawings and people drawing lately first, then one of the best of each. */
+/** Four other cities' places, one each: cities drawn first (different continents first), then each one's first place. */
 export function aroundTheWorld(city: string): MapLocation[] {
-  // one place from each of four other cities, all drawn the same way
-  const picks: MapLocation[] = [];
-  for (const l of drawOrder(MAP_LOCATIONS.filter(l => l.city !== city))) {
-    if (picks.length >= 4) break;
-    if (!picks.some(p => p.city === l.city)) picks.push(l);
-  }
-  return picks;
+  return worldCities(cityInfos(), city, 4, VISIT_LUCK).flatMap(c => placesByActivity(c.city)[0] ?? []);
 }
 
-/** Continent from coordinates (city names don't always include a country). */
-function continentOf(lat: number, lng: number): string {
-  if (lng < -30) return lat > 12 ? 'North America' : 'South America';
-  if (lat > 35 && lng < 45) return 'Europe';
-  if (lng < 55 && lat <= 37) return 'Africa';
-  if (lat < -10 && lng > 110) return 'Oceania';
-  return 'Asia';
-}
+/** Your continent (from the time zone), or null. */
+export const homeContinent = HOME && continentOf(HOME.lat, HOME.lng);
+
 /** City picker options: name + country line, grouped by continent (bigger continents first). */
 export const CITY_OPTIONS: CityOption[] = (() => {
   const opts = CITIES.map(city => {
@@ -136,5 +136,7 @@ export const CITY_OPTIONS: CityOption[] = (() => {
   });
   const size = new Map<string, number>();
   for (const o of opts) size.set(o.continent, (size.get(o.continent) ?? 0) + 1);
-  return opts.sort((a, b) => (size.get(b.continent)! - size.get(a.continent)!) || a.continent.localeCompare(b.continent) || a.name.localeCompare(b.name));
+  // your continent first, then the bigger ones
+  const rank = (c: string) => (c === homeContinent ? 1e9 : size.get(c)!);
+  return opts.sort((a, b) => (rank(b.continent) - rank(a.continent)) || a.continent.localeCompare(b.continent) || a.name.localeCompare(b.name));
 })();

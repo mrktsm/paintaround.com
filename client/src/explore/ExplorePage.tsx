@@ -14,17 +14,17 @@ import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
 import PhonePanel from './PhonePanel';
 import { refreshPinPhotos } from './PhotoPins';
-import { CITIES, livelyCity, placesByActivity, placesById } from './places';
+import { CITIES, placesByActivity, placesById, startCity } from './places';
 import SidePanel from './SidePanel';
 import { useExploreMap } from './useExploreMap';
 import { useIsPhone } from './useIsPhone';
 import { useSearch } from './useSearch';
 import './explore.css';
 
-/** The place you came back from, else where people have drawn lately, else Rome. */
+/** The place you came back from, else a city drawn for this visit (people drawing there, near you; see startCity). */
 function firstCity(from: string | undefined): string {
   if (from) return MAP_LOCATIONS.find(l => l.id === from)?.city || CITIES[0];
-  return livelyCity() || CITIES.find(c => c.startsWith('Rome')) || CITIES[0];
+  return startCity();
 }
 
 /** Places with drawings show them in their photos: ask which ones now (and on coming back), then every 30 s. */
@@ -65,8 +65,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   useEffect(() => {
     void loadActivity().then(() => {
       if (!arriving.current) return;
-      const next = livelyCity();
-      if (next) setCity(next);
+      setCity(startCity());
     });
   }, []);
   const [panelOpen, setPanelOpen] = useState(true);

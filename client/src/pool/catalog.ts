@@ -10,6 +10,8 @@ export type Panorama = {
   thumbnailView?: { u: number; v: number; horizontalFov?: number };
   originalWidth: number; originalHeight: number; width: number; height: number;
   capturedAt: number | null;
+  /** when it joined paintaround (ms); new places are shown more for their first weeks */
+  addedAt?: number;
 };
 
 export const PANORAMAS: readonly Panorama[] = data.items;

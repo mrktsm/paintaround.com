@@ -751,13 +751,11 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
   margin: 0 -16px;
   padding: 0 16px 2px;
   overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scroll-padding: 0 16px;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
 }
 .ex-row::-webkit-scrollbar { display: none; }
-.ex-row > * { flex: none; scroll-snap-align: start; }
+.ex-row > * { flex: none; } /* free scrolling with momentum, no stopping card by card */
 .ex-row .ex-card--tile { width: 42vw; max-width: 200px; }
 .ex-row--recents { gap: 14px; }
 .ex-recent {

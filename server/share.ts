@@ -98,16 +98,22 @@ export async function placePage(id: string, at: LookingAt | null, changed: numbe
   if (!place) return html;
   const where = place.location === 'Location not recorded' ? '' : `${place.location.replace(/^Near /, '').replace(/, Location recorded$/, '')}. `;
   const picture = `${origin}/api/share/${id}.jpg?v=${changed}${at ? `&at=${formatAt(at)}` : ''}`;
-  const set = (name: string, content: string) => {
-    html = html.replace(new RegExp(`(<meta (?:property|name)="${name}" content=")[^"]*`), (_, start: string) => start + escape(content));
+  const set = (name: string, content: string, attribute = 'name') => {
+    const existing = new RegExp(`(<meta (?:property|name)="${name}" content=")[^"]*`);
+    const value = escape(content);
+    html = existing.test(html)
+      ? html.replace(existing, (_, start: string) => start + value)
+      : html.replace('</head>', () => `<meta ${attribute}="${name}" content="${value}" />\n</head>`);
   };
-  for (const name of ['og:title', 'twitter:title']) set(name, place.title);
-  for (const name of ['og:description', 'twitter:description', 'description']) set(name, `${where}Draw on it, live with other people.`);
-  set('og:url', `${origin}/${names.get(id)}${at ? `?at=${formatAt(at)}` : ''}`);
-  return html.replace('<title>paintaround.com</title>', `<title>${escape(place.title)} · paintaround.com</title>`).replace('</head>', () => [
-    `<meta property="og:image" content="${escape(picture)}" />`,
+  for (const name of ['og:title', 'twitter:title']) set(name, place.title, name.startsWith('og:') ? 'property' : 'name');
+  for (const name of ['og:description', 'twitter:description', 'description']) set(name, `${where}Draw on it, live with other people.`, name.startsWith('og:') ? 'property' : 'name');
+  const canonical = `${origin}/${names.get(id)}`;
+  set('og:url', `${canonical}${at ? `?at=${formatAt(at)}` : ''}`, 'property');
+  set('og:image', picture, 'property');
+  set('twitter:image', picture);
+  return html.replace(/<title>[^<]*<\/title>/, () => `<title>${escape(place.title)} · paintaround.com</title>`).replace('</head>', () => [
+    `<link rel="canonical" href="${escape(canonical)}" />`,
     '<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />',
-    `<meta name="twitter:image" content="${escape(picture)}" />`,
     // it's also what's shown while the place loads
     ...(at ? [`<link rel="preload" as="image" fetchpriority="high" href="${escape(`/api/share/${id}.jpg?at=${formatAt(at)}`)}" />`] : []),
     '</head>',

@@ -38,6 +38,8 @@ jobs:
           # usage telemetry (client/src/telemetry.ts); a PostHog project token is public, so a variable
           VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
           VITE_POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+          VITE_POSTHOG_REPLAY_ENABLED: ${{ github.ref == 'refs/heads/main' && vars.POSTHOG_REPLAY_ENABLED || '' }}
+          VITE_POSTHOG_REPLAY_CANVAS: ${{ vars.POSTHOG_REPLAY_CANVAS }}
       - uses: actions/upload-artifact@v4
         with:
           name: dist

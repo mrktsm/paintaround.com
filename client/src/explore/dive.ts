@@ -206,6 +206,8 @@ const DIVE_MS = 2800;
 const HANDOVER_M = 1500;
 /** the longest a flight across the map takes, ms (then the descent) */
 const FLIGHT_MAX_MS = 5500;
+/** how much of the way down the place takes to come to the middle of the screen */
+const CENTRE_SHARE = 0.4;
 /** the place (its controls) opens this long before landing, ms */
 const PLACE_MS = 750; // (the easing barely moves in its last third of a second: it has to be while it visibly lands)
 const RISE_MS = 2300;
@@ -660,6 +662,11 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
    * the descent: one straight line to the spot, so what you clicked stays put on screen and grows.
    * Returns the path and how long its flight part should take (ms).
    */
+  /** Is the place on screen right now? */
+  const seen = () => {
+    const pt = map.project(CENTER), c = map.getCanvas();
+    return pt.x >= 0 && pt.y >= 0 && pt.x <= c.clientWidth && pt.y <= c.clientHeight;
+  };
   const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number; fly: boolean } => {
     const d0 = distanceTo(start);
     const toward = unwrap(streetBearing, start.bearing);
@@ -667,9 +674,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const alt0 = Math.max(start.alt, EYE * 2), lnB = Math.log(EYE);
     // the place on screen already: straight down the line of sight to it from where you are, so it
     // stays put and grows (a flight first panned and zoomed out, then came back in: Dec 2026)
-    const onScreen = d0 <= alt0 * 1.3;
-    // else the descent starts here: as high as you were if that's lower, and as far out as it's high / 2.5
-    const top = onScreen ? alt0 : Math.min(alt0, HANDOVER_M), dTop = onScreen ? d0 : Math.min(d0, top / 2.5);
+    const onScreen = d0 < 5 || seen(); // (rising starts above the place: d0 0)
+    // else the flight ends right above it, as high as you were if that's lower
+    const top = onScreen ? alt0 : Math.min(alt0, HANDOVER_M), dTop = onScreen ? d0 : 0;
     const u1 = d0 - dTop; // ground to cross before that
     const fly = !onScreen && (u1 > top * 0.1 || alt0 > top * 1.01);
     // van Wijk & Nuij in (u, w): u across the ground, w the width on view (here: the height)
@@ -706,7 +713,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         } else {
           const q = share < 1 ? (s - share) / (1 - share) : 1;
           alt = Math.exp(mix(Math.log(top), lnB, q));
-          away = dTop * (alt - EYE) / (top - EYE);
+          // the place comes to the middle of the screen over the first part of the way down, then it's
+          // straight down into it (along the line of sight it stayed off to the side until the last
+          // metres, and on a narrow phone screen off it: Dec 2026)
+          away = alt * (dTop / top) * (1 - smoothstep(0, CENTRE_SHARE, q));
         }
         const [lng, lat] = offset(from, away);
         const tq = Math.min(1, Math.max(0, Math.log(TILT_M / alt) / Math.log(TILT_M / EYE)));

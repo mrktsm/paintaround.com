@@ -926,5 +926,8 @@ html.short-screen .ex { position: absolute; bottom: auto; height: var(--screen-h
    controls, pins) go with the map, once the 3D street takes over, and come back with it */
 .ex--diving, .ex--diving * { pointer-events: none !important; }
 .ex > *:not(.ex-map), .ex-map > *:not(.ex-map__canvas), .ex-map__canvas .maplibregl-ctrl, .ex-map__canvas .maplibregl-marker { transition: opacity 0.3s ease; } /* the place's controls: the same pace */
+/* (the sheet keeps its spring: the line above would have it only fade) */
+.ex > .ex-sheet { transition: transform 0.48s cubic-bezier(0.2, 0.9, 0.25, 1), background-color 0.3s ease, opacity 0.3s ease; }
+.ex > .ex-sheet.is-dragging { transition: none; }
 .ex--dive-street > *:not(.ex-map), .ex--dive-street .ex-map > *:not(.ex-map__canvas), .ex--dive-street .ex-map__canvas .maplibregl-ctrl,
 .ex--dive-street .ex-map__canvas .maplibregl-marker { opacity: 0 !important; }

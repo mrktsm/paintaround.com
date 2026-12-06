@@ -11,7 +11,7 @@
 import maplibregl, { MercatorCoordinate, type CustomLayerInterface } from 'maplibre-gl';
 import { START_ZOOM } from '../../../shared/startView';
 import { PAINT_LAYER } from '../../../shared/realtime';
-import { drawingsVersion } from '../pool/drawnPreviews';
+import { drawingsVersion, ownPaint } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
 import { DEPTH_VARIANT } from '../deep/depthVariant';
 import { track } from '../telemetry';
@@ -393,9 +393,14 @@ const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 3
 
 /** The place's paint layer (older strokes, flattened by the server into tiles over the whole photo):
  * the tiles it has, where they go. None if it has no drawings. */
-async function loadPaint(id: string): Promise<{ x: number; y: number; bitmap: ImageBitmap }[]> {
+/** a paint tile of the layer, or (x -1) all of it at once: your own, from leaving the place */
+type PaintTile = { x: number; y: number; bitmap: CanvasImageSource };
+async function loadPaint(id: string): Promise<PaintTile[]> {
   const v = drawingsVersion(id);
-  if (!v) return [];
+  // what you drew yourself shows on the way in, even before the server has it (Dec 2026)
+  const own = ownPaint(id);
+  const mine: PaintTile[] = own ? [{ x: -1, y: -1, bitmap: own }] : [];
+  if (!v) return mine;
   const { width: LW, height: LH, tile: T } = PAINT_LAYER;
   const keys: [number, number][] = [];
   for (let y = 0; y < LH / T; y++) for (let x = 0; x < LW / T; x++) keys.push([x, y]);
@@ -406,11 +411,11 @@ async function loadPaint(id: string): Promise<{ x: number; y: number; bitmap: Im
       return { x, y, bitmap: await createImageBitmap(await res.blob()) };
     } catch { return null; }
   }));
-  return tiles.filter(t => t !== null);
+  return [...tiles.filter(t => t !== null), ...mine];
 }
 
 /** the photo with its paint on, as the place shows it */
-function withPaint(photo: HTMLImageElement, paint: { x: number; y: number; bitmap: ImageBitmap }[]): TexImageSource {
+function withPaint(photo: HTMLImageElement, paint: PaintTile[]): TexImageSource {
   if (!paint.length) return photo;
   const c = document.createElement('canvas');
   c.width = photo.naturalWidth; c.height = photo.naturalHeight;
@@ -418,7 +423,10 @@ function withPaint(photo: HTMLImageElement, paint: { x: number; y: number; bitma
   ctx.drawImage(photo, 0, 0);
   const { width: LW, height: LH, tile: T } = PAINT_LAYER;
   const sx = c.width / LW, sy = c.height / LH;
-  for (const { x, y, bitmap } of paint) ctx.drawImage(bitmap, x * T * sx, y * T * sy, T * sx, T * sy);
+  for (const { x, y, bitmap } of paint) {
+    if (x < 0) ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+    else ctx.drawImage(bitmap, x * T * sx, y * T * sy, T * sx, T * sy);
+  }
   return c;
 }
 

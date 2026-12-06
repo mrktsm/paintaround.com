@@ -33,6 +33,8 @@ const DECIDE = { ZOOM_PX: 24, PAN_PX: 16, SWITCH_PX: 64 };
 /** How much of its speed the view keeps per millisecond after letting go: fingers flick it far, like scrolling. */
 const GLIDE = { touch: 0.9972, mouse: 0.993 };
 const MAX_ZOOM = 3;
+/** past this far from the horizon (in the photo's height, 0.5 = straight up/down: here 63°) a drag turns by screen distance */
+const POLE_V = 0.35;
 
 const middle = ([a, b]: Point[]): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = ([a, b]: Point[]): number => Math.hypot(b.x - a.x, b.y - a.y);
@@ -230,7 +232,11 @@ export class Camera {
    */
   private grab(from: Point, to: Point, fov: number): { dx: number; dy: number } {
     const a = this.toPanorama(from.x, from.y), b = a && this.toPanorama(to.x, to.y);
-    if (a && b) {
+    // near straight up or down every direction meets in one point: there a finger's few pixels are
+    // half a turn of the photo, and keeping that spot under the finger spun the view about (Dec 2026).
+    // Turning by the screen distance instead behaves the same everywhere.
+    const nearPole = (p: [number, number]) => Math.abs(p[1] - 0.5) > POLE_V;
+    if (a && b && !nearPole(a) && !nearPole(b)) {
       const du = a[0] - b[0];
       return { dx: du - Math.round(du), dy: a[1] - b[1] }; // (the short way across the seam)
     }

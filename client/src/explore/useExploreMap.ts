@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
 import { dressMap, MAP_STYLE } from './mapStyles';
+import { rightDragPan } from './rightDragPan';
 import { PhotoPins } from './PhotoPins';
 import { middleOf, placesIn, startView } from './places';
 import { heatmapRadius, PHOTO_ZOOM, SPOTS, spotsHeatmapLayer } from './spotsHeatmap';
@@ -82,6 +83,9 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       attributionControl: false,
       fadeDuration: 0, // tiles and labels right away instead of a 300ms fade
       maxTileCacheSize: 800, // keep more tiles around so zooming back is instant
+      // satellite tiles are 256 px pictures: past 2x a 3x phone only spends memory on them (with the
+      // street on top, that got Safari to reload the page: Dec 2026)
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     });
     // an offset rather than camera padding, which would shift the map when the panel opens or closes
     m.easeTo({ center, offset: latest.current.offset(), duration: 0 });
@@ -95,6 +99,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       if (!m.getLayer('spots-heatmap')) m.addLayer(spotsHeatmapLayer(), m.getStyle().layers?.find(l => l.type === 'symbol')?.id);
     });
     new PhotoPins(m, (place) => latest.current.onOpen(place));
+    const unRightPan = rightDragPan(m);
 
     // you moved the map: once it settles the panel switches to the city in view. Moves we start
     // ourselves (flying to a city you picked) don't count, so they never override what you picked.
@@ -129,6 +134,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     if (import.meta.env.DEV) (window as unknown as { __map: maplibregl.Map }).__map = m;
     return () => {
       labels.abort();
+      unRightPan();
       m.remove();
       map.current = null;
     };

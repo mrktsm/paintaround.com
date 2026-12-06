@@ -1,5 +1,6 @@
 /** The places as Explore shows them: on the map, in the panel and in search. */
-import { lastDrawn, pull } from '../pool/activity';
+import { greatness, liveliness, pull } from '../pool/activity';
+import { readVisited } from '../pool/visited';
 import { MAP_LOCATIONS, PANORAMAS, type MapLocation } from '../pool/catalog';
 import type { CityOption } from './CityMenu';
 
@@ -38,10 +39,39 @@ export const CITIES = (() => {
 /** A city's places, the best first. */
 export const placesIn = (city: string): MapLocation[] => MAP_LOCATIONS.filter(l => l.city === city).sort((a, b) => a.tier - b.tier);
 
-/** A city's places: great drawings and people drawing lately first, then the freshest, then the best. */
+/** This visit's luck: which of the top places the map opens on, and the order of the lists (the same all visit). */
+const VISIT_LUCK = Math.random();
+
+/** A number in (0, 1) for this place this visit (the same all visit, different the next). */
+function luck(id: string): number {
+  let h = Math.floor(VISIT_LUCK * 2 ** 31) ^ 0x9e3779b9;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x5bd1e995) ^ (h >>> 13);
+  return ((h >>> 0) + 1) / (2 ** 32 + 2);
+}
+
+/**
+ * How likely a place is to come first. People drawing there right now pull hard (you'd meet them),
+ * great drawings some, with less and less for more; every place has a fair chance, a little more
+ * the ones you haven't opened yet. (Sorted outright, the same few always led and the rest were
+ * never seen: Dec 2026.)
+ */
+function weight(l: MapLocation, now: number, visited: Set<string>): number {
+  return 0.5 * (l.tier === 1 ? 1.3 : l.tier === 2 ? 1 : 0.8)
+    + 8 * liveliness(l.id, now)
+    + 0.8 * Math.sqrt(greatness(l.id, now) / 3)
+    + (visited.has(l.id) ? 0 : 0.25);
+}
+
+/** Places in a weighted random order, drawn once per visit (Efraimidis & Spirakis: log(luck) / weight, highest first). */
+function drawOrder(ls: MapLocation[]): MapLocation[] {
+  const now = Date.now(), visited = new Set(readVisited());
+  const key = new Map(ls.map(l => [l.id, Math.log(luck(l.id)) / weight(l, now, visited)]));
+  return [...ls].sort((a, b) => key.get(b.id)! - key.get(a.id)!);
+}
+
+/** A city's places in the order Explore shows them (see weight). */
 export function placesByActivity(city: string): MapLocation[] {
-  const now = Date.now();
-  return placesIn(city).sort((a, b) => pull(b.id, now) - pull(a.id, now) || lastDrawn(b.id) - lastDrawn(a.id));
+  return drawOrder(placesIn(city));
 }
 
 /** The city that pulls most (great drawings, people drawing lately; fresher counts more), or null. */
@@ -56,9 +86,6 @@ export function livelyCity(): string | null {
   for (const [city, s] of score) if (s > top) { top = s; best = city; }
   return best;
 }
-
-/** This visit's luck: which of the top places the map opens on (the same all visit). */
-const VISIT_LUCK = Math.random();
 
 /**
  * Where the map opens on a city: on one of its three places that pull most (great drawings, people
@@ -83,16 +110,11 @@ export function middleOf(places: MapLocation[]): [number, number] | null {
 
 /** A few other cities' places: great drawings and people drawing lately first, then one of the best of each. */
 export function aroundTheWorld(city: string): MapLocation[] {
+  // one place from each of four other cities, all drawn the same way
   const picks: MapLocation[] = [];
-  const now = Date.now();
-  const drawn = MAP_LOCATIONS.filter(l => pull(l.id, now) > 0).sort((a, b) => pull(b.id, now) - pull(a.id, now));
-  for (const l of drawn) {
-    if (picks.length >= 2) break;
-    if (l.city !== city && !picks.some(p => p.city === l.city)) picks.push(l);
-  }
-  for (const l of MAP_LOCATIONS) {
+  for (const l of drawOrder(MAP_LOCATIONS.filter(l => l.city !== city))) {
     if (picks.length >= 4) break;
-    if (l.tier === 1 && l.city !== city && !picks.some(p => p.city === l.city)) picks.push(l);
+    if (!picks.some(p => p.city === l.city)) picks.push(l);
   }
   return picks;
 }

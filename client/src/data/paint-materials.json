@@ -1,43 +1,7 @@
 {
-  "commons-40024840": {
-    "surface": "surface-762e504e38f9.f16",
-    "sourceSha256": "2b8079b37e3f41235c275bc5705496993817282877a16002291faa65ae9a49f8",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "commons-40026727": {
-    "surface": "surface-3e4ab974965b.f16",
-    "sourceSha256": "5c51ae73aa4a63c646bb3d84e2a4aef9b2b5e1270d3a0859ccf7f89282e28cbb",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "commons-40051341": {
-    "surface": "surface-38464e5e98d4.f16",
-    "sourceSha256": "5851e1b9b10cc262a7f96a2539ffd8270de7ecf5087085a8c3e835f9f9f60f3e",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
   "commons-40204019": {
     "surface": "surface-1125478c81b4.f16",
     "sourceSha256": "caccec51ae15ed1cd5f6150cea33731d1d6dae3d4821df0b6ae7ddf6ed1f3a4a",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "commons-brompton": {
-    "surface": "surface-7d242f56a02c.f16",
-    "sourceSha256": "a028f8b3739bc7617d8a45e0e4fdfaf542435e140bee746318de01ee9d4cb99e",
     "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
@@ -188,15 +152,6 @@
     "format": "f16",
     "coverageFraction": 0.9984
   },
-  "ph-afrikaans_church_interior": {
-    "surface": "surface-7d7a291f93d7.f16",
-    "sourceSha256": "9b8de0358e24139a72159700dba6ad622b8d21012de8e1897c9f8040df04cced",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
   "ph-aft_lounge": {
     "surface": "surface-f4e8a50f98b8.f16",
     "sourceSha256": "972099df8d12d2087c4d4cfc4ffefed709f8245234d4dfc53a7bd5318ec80ce7",
@@ -241,15 +196,6 @@
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9982
-  },
-  "ph-bell_tower": {
-    "surface": "surface-86cfff16f0f0.f16",
-    "sourceSha256": "d7afae2d3cee251bce35914e88ee8f0beaf31e77a26cb04379de61a1dbde4198",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
   },
   "ph-bellapais_abbey_ruins": {
     "surface": "surface-57630511666d.f16",
@@ -386,36 +332,9 @@
     "format": "f16",
     "coverageFraction": 0.916
   },
-  "ph-chapel_day": {
-    "surface": "surface-99aee6748e82.f16",
-    "sourceSha256": "e7e55f08b346be03a964e09dbc90806e24ec63d194cb3e8f54fb179366ed3a53",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "ph-church_meeting_room": {
-    "surface": "surface-7ef785469edd.f16",
-    "sourceSha256": "0ddd4a578cb1544df5db60d1eae2fa146a5514f2887eceb55b4fdef2869ce684",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
   "ph-church_museum": {
     "surface": "surface-fece27a2c28f.f16",
     "sourceSha256": "13b4e668a257c2bd6c5615583554fc4eeea8a6d3fec08ec3ee4cef09cfcfa12c",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "ph-church_stairway": {
-    "surface": "surface-6aedc8e0e774.f16",
-    "sourceSha256": "423cb9dd7a55148e67473f14d44c4044198fe3b54213c2d33ce1086736055d9c",
     "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
@@ -691,15 +610,6 @@
     "channels": 3,
     "format": "f16",
     "coverageFraction": 0.9984
-  },
-  "ph-graaff_reinet_groote_kerk": {
-    "surface": "surface-100e3aa145ec.f16",
-    "sourceSha256": "0d6f5651907e2de8b62ce8b7e1d6a462c597fd9422f62691ff1402c5115b6e2e",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
   },
   "ph-graffiti_shelter": {
     "surface": "surface-ef6589550f82.f16",
@@ -1637,15 +1547,6 @@
     "format": "f16",
     "coverageFraction": 0.9984
   },
-  "ph-thatch_chapel": {
-    "surface": "surface-5f173b341462.f16",
-    "sourceSha256": "aec0f09865f09b585f4020b91bdd5b597e4a9dbfc3833ab1d90b12e1e0a9763d",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
   "ph-the_sky_is_on_fire": {
     "surface": "surface-3bcc00101a8a.f16",
     "sourceSha256": "c2209c32da226987fe7b10111d3a3383d67c88038855f09933b5dbe98c98cd82",
@@ -1839,15 +1740,6 @@
     "surface": "surface-09e1107a77ff.f16",
     "sourceSha256": "dcfbede7d4432a6c3238e135dc6b940d05e101bc69bbc6b9d0f628ed181144b9",
     "depth": "DA360_large",
-    "lighting": "360 views, colour",
-    "channels": 3,
-    "format": "f16",
-    "coverageFraction": 0.916
-  },
-  "ph-white_chapel": {
-    "surface": "surface-4149009cd9a3.f16",
-    "sourceSha256": "052d400b3465e1326a04f952992980e13b5f369aee218e47c6ea410ec93a5645",
-    "depth": "MoGe-2 x82 narrow views (sharp_depth.py)",
     "lighting": "360 views, colour",
     "channels": 3,
     "format": "f16",

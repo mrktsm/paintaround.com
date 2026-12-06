@@ -3,12 +3,15 @@ import CityPlaces from './CityPlaces';
 import { ChevronRight } from './icons';
 import MobileSheet, { CitiesModal, type Detent } from './MobileSheet';
 import { VisitedTile } from './placeCards';
-import { CITIES, type Place } from './places';
+import { CITY_OPTIONS, homeContinent, type Place } from './places';
 import SearchField from './SearchField';
 import SearchResults from './SearchResults';
 import type { Search } from './useSearch';
 
-const SORTED_CITIES = [...CITIES].sort((a, b) => a.localeCompare(b));
+/** Cities in your part of the world first (from the time zone), then the rest; each A to Z. */
+const SORTED_CITIES = [...CITY_OPTIONS]
+  .sort((a, b) => Number(b.continent === homeContinent) - Number(a.continent === homeContinent) || a.city.localeCompare(b.city))
+  .map(o => o.city);
 
 interface Props {
   city: string;

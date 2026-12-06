@@ -5,8 +5,26 @@ import type { Scene } from "./scene";
 /** Other people's rings fade in/out over this long instead of popping. */
 const FADE_MS = 250;
 
+/**
+ * Cursors arrive ~20 times a second, unevenly (the network bunches them), which looks like 10 fps.
+ * So each ring is shown a little in the past and moved in straight lines between the positions that
+ * really arrived, every frame: the real path at the screen's rate, no easing added and nothing
+ * guessed ahead (games show other players the same way). The delay follows how often their
+ * updates actually come, within these bounds (ms).
+ */
+const DELAY_MIN = 60, DELAY_MAX = 160;
+/** A gap longer than this is a pause, not a slow move: the ring jumps (ms). */
+const PAUSE_MS = 300;
+/** Positions kept per person. */
+const KEEP = 8;
+
+interface Sample { t: number; u: number; v: number; radius: number }
+
 /** Someone's cursor: an outline the size of their brush, wrapped onto the surface. */
 interface Ring {
+  samples: Sample[];
+  /** where it's drawn now (u, v, radius), to skip rebuilding when nothing moved */
+  shown: [number, number, number] | null;
   pts: [number, number][];
   paint: string | null;
   path: SVGPathElement;
@@ -25,6 +43,7 @@ export class PeerCursors {
   private readonly rings = new Map<string, Ring>();
   private svg: SVGSVGElement | null = null;
   private readonly scene: Scene;
+  private frame = 0;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -63,7 +82,7 @@ export class PeerCursors {
       }
       svg.append(halo, path);
       requestAnimationFrame(() => { halo.style.opacity = "1"; path.style.opacity = "1"; });
-      rc = { pts: [], paint: null, path, halo, timer: setTimeout(() => {}, 0), fadeOut: null };
+      rc = { samples: [], shown: null, pts: [], paint: null, path, halo, timer: setTimeout(() => {}, 0), fadeOut: null };
       this.rings.set(id, rc);
     } else if (rc.fadeOut) {
       // came back while fading out: cancel and fade back in
@@ -72,23 +91,6 @@ export class PeerCursors {
       rc.halo.style.opacity = "1";
       rc.path.style.opacity = "1";
     }
-    // ring in panorama coords on the surface, sized from their brush angle at our zoom
-    const { radPerPx, deep } = this.scene;
-    const radiusPx = Math.max(2, c.radius / radPerPx);
-    let pts: [number, number][] = [];
-    if (deep) {
-      const decal = SurfaceDecal.create(deep, c.u, c.v, radPerPx);
-      if (decal) pts = surfaceRing(deep, decal.basis, radiusPx * decal.basis.s, 64);
-    }
-    if (!pts.length) {
-      // no depth here: a small ring in panorama space around the point
-      const r = c.radius / (2 * Math.PI);
-      for (let k = 0; k <= 64; k++) {
-        const a = (k / 64) * Math.PI * 2;
-        pts.push([c.u + Math.cos(a) * r, c.v + Math.sin(a) * r * 2]);
-      }
-    }
-    rc.pts = pts;
     rc.paint = c.paint;
     // Ring = this person's colour only, never their paint (like tldraw/Figma: identity on the
     // cursor, content colour only in the stroke itself). Their paint shows once they draw.
@@ -97,6 +99,68 @@ export class PeerCursors {
     rc.path.dataset.peer = id;
     clearTimeout(rc.timer);
     rc.timer = setTimeout(() => this.remove(id), 5000); // idle -> fade away
+    const now = performance.now();
+    // back after a pause (or the first time): start from here instead of sliding over from where they stopped
+    if (rc.samples.length && now - rc.samples[rc.samples.length - 1].t > PAUSE_MS) rc.samples = [];
+    const fresh = !rc.samples.length;
+    rc.samples.push({ t: now, u: c.u, v: c.v, radius: c.radius });
+    if (rc.samples.length > KEEP) rc.samples.shift();
+    if (fresh) this.shape(rc, c.u, c.v, c.radius); // first sighting: right where they are
+    this.frame ||= requestAnimationFrame(this.tick);
+  }
+
+  /** Every frame while someone's ring is still catching up: move it along their real path. */
+  private readonly tick = (): void => {
+    this.frame = 0;
+    const now = performance.now();
+    let moving = false;
+    for (const rc of this.rings.values()) {
+      const s = rc.samples;
+      if (!s.length) continue;
+      // a little behind their latest position: about one and a half of their usual gaps
+      const gaps = s.slice(1).map((x, i) => x.t - s[i].t).sort((a, b) => a - b);
+      const gap = gaps.length ? gaps[gaps.length >> 1] : 50;
+      const at = now - Math.min(DELAY_MAX, Math.max(DELAY_MIN, gap * 1.5));
+      const last = s[s.length - 1];
+      let u = last.u, v = last.v, radius = last.radius;
+      if (at < last.t) {
+        moving = true;
+        let i = s.length - 2;
+        while (i > 0 && s[i].t > at) i--;
+        const a = s[i], b = s[i + 1];
+        const k = Math.min(1, Math.max(0, (at - a.t) / Math.max(1, b.t - a.t)));
+        let du = b.u - a.u;
+        if (du > 0.5) du -= 1; else if (du < -0.5) du += 1; // the short way across the panorama's seam
+        u = (((a.u + du * k) % 1) + 1) % 1;
+        v = a.v + (b.v - a.v) * k;
+        radius = a.radius + (b.radius - a.radius) * k;
+      }
+      const shown = rc.shown;
+      if (!shown || shown[0] !== u || shown[1] !== v || shown[2] !== radius) this.shape(rc, u, v, radius);
+    }
+    if (moving) this.frame = requestAnimationFrame(this.tick);
+  };
+
+  /** Build their ring at (u, v) on the surface and draw it. */
+  private shape(rc: Ring, u: number, v: number, radius: number): void {
+    rc.shown = [u, v, radius];
+    // ring in panorama coords on the surface, sized from their brush angle at our zoom
+    const { radPerPx, deep } = this.scene;
+    const radiusPx = Math.max(2, radius / radPerPx);
+    let pts: [number, number][] = [];
+    if (deep) {
+      const decal = SurfaceDecal.create(deep, u, v, radPerPx);
+      if (decal) pts = surfaceRing(deep, decal.basis, radiusPx * decal.basis.s, 64);
+    }
+    if (!pts.length) {
+      // no depth here: a small ring in panorama space around the point
+      const r = radius / (2 * Math.PI);
+      for (let k = 0; k <= 64; k++) {
+        const a = (k / 64) * Math.PI * 2;
+        pts.push([u + Math.cos(a) * r, v + Math.sin(a) * r * 2]);
+      }
+    }
+    rc.pts = pts;
     this.place(rc);
   }
 
@@ -124,9 +188,9 @@ export class PeerCursors {
     rc.halo.setAttribute("d", d);
   }
 
-  /** The camera moved: keep every ring on its spot in the scene. */
+  /** The camera moved (or zoomed: the ring's size depends on it): keep every ring on its spot in the scene. */
   reproject(): void {
-    for (const rc of this.rings.values()) this.place(rc);
+    for (const rc of this.rings.values()) if (rc.shown) this.shape(rc, ...rc.shown);
   }
 
   /** Fade their ring out (idle, finger lifted, over the sky, left); instant when switching rooms. */
@@ -152,6 +216,8 @@ export class PeerCursors {
   }
 
   dispose(): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
     this.clear();
     this.svg?.remove();
     this.svg = null;

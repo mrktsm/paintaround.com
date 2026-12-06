@@ -216,7 +216,7 @@ const MAP_PITCH = 84;
 /** the viewer's field of view (top to bottom) at a zoom: 90° at 0, each step halves tan(fov / 2) */
 const viewerFov = (zoom: number) => 2 * Math.atan(1 / 2 ** zoom) * 180 / Math.PI;
 
-interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number; ceiling: number; ceilingM: number }
+interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number; ceiling: number; ceilingM: number; roofM: number }
 
 async function buildShell(id: string): Promise<Shell> {
   // the small file made for dives (scripts/dive-depth.mjs, 0.5 MB), else the full depth (8 MB)
@@ -293,6 +293,13 @@ async function buildShell(id: string): Promise<Shell> {
   for (let j = 0; j < GH / 4; j++) for (let i = 0; i < GW; i += 4) { const q = j * (GW + 1) + i; if (r[q] > 0) zs.push(pos[q * 3 + 2]); }
   zs.sort((x, y) => x - y);
   const ceilingM = zs.length ? zs[Math.floor(zs.length * 0.1)] : CUTAWAY_M;
+  // the roof straight overhead: the dive comes down through it, and the room is whole once it's under it
+  // (from the lowest ceiling seen anywhere, walls near the camera, it came back metres too late and
+  // looking up at landing the top was missing: Dec 2026)
+  const zz: number[] = [];
+  for (let j = 0; j < GH / 12; j++) for (let i = 0; i < GW; i += 2) { const q = j * (GW + 1) + i; if (r[q] > 0) zz.push(pos[q * 3 + 2]); }
+  zz.sort((x, y) => x - y);
+  const roofM = Math.max(ceilingM, zz.length ? zz[Math.floor(zz.length / 2)] : ceilingM);
   // cut under a low ceiling too (a subway's, 3 m up)
   const cut = Math.min(CUTAWAY_M, ceilingM - 0.4);
   const high = (q: number) => indoor && pos[q * 3 + 2] > cut;
@@ -311,7 +318,7 @@ async function buildShell(id: string): Promise<Shell> {
   }
   const index = new Uint32Array(ns + nj + nc);
   index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns); index.set(ceil.subarray(0, nc), ns + nj);
-  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: indoor ? nc : 0, ceilingM };
+  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: indoor ? nc : 0, ceilingM, roofM };
 }
 
 // ── matrices (doubles, so metres stay exact at Earth scale) ──
@@ -467,6 +474,20 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   let base: HTMLImageElement | null = null, paint: Awaited<ReturnType<typeof loadPaint>> = [];
   const show = (photo: HTMLImageElement) => { base = photo; img = withPaint(photo, paint); texDirty = true; map.triggerRepaint(); };
   const painted = loadPaint(place.id).then(p => { paint = p; if (base && p.length) show(base); }, () => {});
+  /**
+   * Landed: the place has its own full photo now. The 3D keeps a half-size one for rising out (a
+   * phone counts every big texture against the page; two full photos at once, with the map kept
+   * under the place, got Safari to reload it: Dec 2026).
+   */
+  const shrink = () => {
+    const src = img as (TexImageSource & { width: number; height: number }) | null;
+    if (!src || src.width <= 2048) return;
+    const c = document.createElement('canvas');
+    c.width = 2048; c.height = Math.round(2048 * src.height / src.width);
+    c.getContext('2d')!.drawImage(src as CanvasImageSource, 0, 0, c.width, c.height);
+    base = null; img = c; texDirty = true;
+    map.triggerRepaint();
+  };
   let photoGround = [128, 128, 128];
   let satGround: number[] | null = null;
   const fullPhoto = loadImage(place.imageUrl).then(full => { imgFull = true; show(full); }, () => {});
@@ -641,8 +662,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
     state.satMix = g * g * (3 - 2 * g);
     state.offspot = smoothstep(3, 12, away);
-    // indoors: the ceiling once under it
-    state.ceiling = shell ? 1 - smoothstep(shell.ceilingM - 1.5, shell.ceilingM - 0.2, p.alt) : 0;
+    // indoors: the ceiling the moment the camera is under the roof
+    state.ceiling = shell ? 1 - smoothstep(shell.roofM - 0.6, shell.roofM + 0.2, p.alt) : 0;
     state.round = 1 - smoothstep(0.2, 4, away); // (the last few metres: it barely moves by then)
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
@@ -790,6 +811,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       await Promise.race([painted, new Promise(r => setTimeout(r, 1000))]); // (its paint too, if it's coming)
       open();
       landedNow();
+      shrink();
       return true;
     },
     async rise(onMap) {

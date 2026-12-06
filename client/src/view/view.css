@@ -921,3 +921,14 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
 .app--leaving, .app--leaving * { pointer-events: none !important; }
 .app--leaving .viewer-container { opacity: 0 !important; } /* the rising map shows through */
 .app--leaving > :not(.viewer-container) { opacity: 0 !important; transition-delay: 0.2s; } /* a moment, then they go */
+
+/* Firefox: a pen sliding out on hover briefly showed where the slide ends (pulled out, as if picked)
+   before sliding. The slide runs on the GPU, and the shadow growing at the same moment repainted the
+   pen mid-start. In Firefox the hover leaves the shadow alone; picking a pen still lifts it. (Dec 2026) */
+@supports (-moz-appearance: none) {
+  .pen-tip { transition: none; }
+  @media (hover: hover) {
+    .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.6px rgba(0, 0, 0, 0.22)) drop-shadow(3px 0 5px rgba(0, 0, 0, 0.14)); }
+    .app--dark .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.6px rgba(0, 0, 0, 0.45)) drop-shadow(3px 0 6px rgba(0, 0, 0, 0.3)); }
+  }
+}

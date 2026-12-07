@@ -13,7 +13,12 @@ The fit blurs cast shadows' edges; sharpen_shadows puts them back where the map 
 opaque.png: 8-bit grey, 2048x1024, log(surface map luminance / opaque light) as 128 + 63.5 x,
 clamped to +-2. The client divides it out of the surface map for opaque tools (ToolRelief.texture).
 
+Then dark materials come out of the light (not_dark_material): the fit still read black railings,
+bollards and a graffiti tag's outlines as shadow, and opaque paint over them showed them through.
+
   python bake_opaque_light.py DEEP_LAYERS_DIR id [id ...]
+  python bake_opaque_light.py --refine DEEP_LAYERS_DIR id [id ...]   (only that last step, on an
+      opaque.png already baked; the one it replaces is kept as opaque-shape.png)
 
 Uses trial_models.py's outputs when a place has them in DEEP_LAYERS_DIR/<id>/trial/
 (normals-marigold_normals.png, shading-rgbx.png).
@@ -28,7 +33,7 @@ import json, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, grey_dilation, grey_erosion, uniform_filter
+from scipy.ndimage import gaussian_filter, grey_closing, grey_dilation, grey_erosion, uniform_filter
 
 W, H = 2048, 1024
 R, EPS, DEPTH_WEIGHT = 16, 0.01, 1.5
@@ -126,15 +131,56 @@ def model_normals(trial, pid, fallback):
 UNLEAK_R = 8
 
 
-def without_colour_pattern(ls, albedo_log):
-    """ls minus its part that moves with the surface colour's fine pattern, fitted per window."""
-    Ab = albedo_log - blur(albedo_log, 6)
-    Sb = ls - blur(ls, 6)
+def without_colour_pattern(ls, albedo_log, r=UNLEAK_R, s=6):
+    """ls minus its part that moves with the surface colour's pattern (finer than s px), fitted per window."""
+    Ab = albedo_log - blur(albedo_log, s)
+    Sb = ls - blur(ls, s)
     one = np.ones_like(Ab)
-    cnt = box(one, UNLEAK_R)
-    mA, mS = box(Ab, UNLEAK_R) / cnt, box(Sb, UNLEAK_R) / cnt
-    a = np.clip((box(Ab * Sb, UNLEAK_R) / cnt - mA * mS) / (box(Ab * Ab, UNLEAK_R) / cnt - mA * mA + 1e-3), 0, 1.5)
-    return ls - box(a, UNLEAK_R) / cnt * Ab
+    cnt = box(one, r)
+    mA, mS = box(Ab, r) / cnt, box(Sb, r) / cnt
+    a = np.clip((box(Ab * Sb, r) / cnt - mA * mS) / (box(Ab * Ab, r) / cnt - mA * mA + 1e-3), 0, 1.5)
+    return ls - box(a, r) / cnt * Ab
+
+
+SKY, PLANT = 7, 5  # CLASSES.index('sky'), ('plant') in batch_materials.py
+LEAF_R, LEAF_EPS = 6, 0.02
+THIN = np.array([[0, 1, 1, 1, 0], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [0, 1, 1, 1, 0]], bool)
+
+
+def not_dark_material(q, root, pid):
+    """A dark thing isn't a shadow. Two steps, both leaving the sky alone:
+    - light that gets darker together with the surface's own colour (albedo.jpg) is that colour, not
+      light: without_colour_pattern at two sizes (fine marks; then a bollard, a black car);
+    - a thin line much darker than right around it (a tag's outline, a railing's bars, a joint) is a
+      mark, not a shadow: shadows are wider than a few px. A rounded closing, softened, faded in by
+      how much darker the line is, so a soft shadow edge is left alone and there are no blocks."""
+    try:
+        alb = np.asarray(Image.open(f'{root}/{pid}/albedo.jpg').convert('RGB').resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+        out = without_colour_pattern(q, np.log(np.maximum((alb ** 2.2).mean(-1), 1e-3)))
+        out = without_colour_pattern(out, np.log(np.maximum((alb ** 2.2).mean(-1), 1e-3)), r=16, s=14)
+    except FileNotFoundError:
+        out = q.copy()
+    try:
+        cls = np.asarray(Image.open(f'{root}/{pid}/material.png').convert('RGB'))[..., 1]
+        if cls.shape != (H, W):
+            cls = np.asarray(Image.fromarray(cls).resize((W, H), Image.NEAREST))
+        sky = cls == SKY
+    except FileNotFoundError:
+        cls = None
+        sky = np.zeros((H, W), bool)
+    c = blur(grey_closing(np.where(sky, -9, out), footprint=THIN, mode='wrap'), 1.0)
+    t = np.clip((c - out - 0.12) / 0.25, 0, 1)
+    out = out + t * t * (3 - 2 * t) * (c - out)
+    # leaves: the gaps between them aren't shade on a coat of paint over the tree. Smoothed along the
+    # tree's shape (log distance as the guide), so a trunk keeps its outline and roundness
+    try:
+        d = np.fromfile(f'{root}/{pid}/distance.f32', np.float32).reshape(H, W)
+        ld = np.log(np.maximum(d, 1e-3))[..., None] * 4
+        plant = np.clip(blur((cls == PLANT).astype(np.float32), 2) * 1.5, 0, 1) if cls is not None else 0
+        out = out * (1 - plant) + guided(ld, out, ~sky, LEAF_R, LEAF_EPS) * plant
+    except (FileNotFoundError, NameError):
+        pass
+    return np.where(sky, q, out)
 
 
 def save_light(path, lo, q, ok):
@@ -147,7 +193,8 @@ def bake(root, pid):
     trial = f'{root}/{pid}/trial'
     meta = json.load(open(f'{root}/{pid}/meta.json'))
     variant = __import__('os').environ.get('DEPTH')  # e.g. moge2: distance-moge2.f32 -> opaque-moge2.png
-    d = np.fromfile(f'{root}/{pid}/distance{"-" + variant if variant else ""}.f32', np.float32).reshape(H, W)
+    suffix = '-' + variant if variant else ''
+    d = np.fromfile(f'{root}/{pid}/distance{suffix}.f32', np.float32).reshape(H, W)
     surface = meta.get('surface') or Path(f'{root}/{pid}').glob('surface-*.f16').__next__().name  # older meta.json lack it
     s = np.fromfile(f'{root}/{pid}/{surface}', np.float16).astype(np.float32).reshape(H, W, 3)
     n, valid, ok = normals(d)
@@ -164,9 +211,9 @@ def bake(root, pid):
         n = n * (1 - flat[..., None]) + n_s * flat[..., None]
         ld = ld * (1 - flat) + blur(ld, FLAT_BLUR, ok) * flat
     guide = np.concatenate([n, (ld * DEPTH_WEIGHT)[..., None]], -1)
-    q = sharpen_shadows(guided(guide, lo, ok, R, EPS), lo)
+    q = not_dark_material(sharpen_shadows(guided(guide, lo, ok, R, EPS), lo), root, pid)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
-    print(pid, f'{save_light(f"{root}/{pid}/opaque{"-" + variant if variant else ""}.png", lo, q, ok):.3f} mean |log| taken out')
+    print(pid, f'{save_light(f"{root}/{pid}/opaque{suffix}.png", lo, q, ok):.3f} mean |log| taken out')
     if variant:
         return
     if Path(f'{trial}/shading-rgbx.png').exists():
@@ -177,6 +224,27 @@ def bake(root, pid):
         print(pid, f'rgbx: {save_light(f"{root}/{pid}/opaque-rgbx.png", lo, q2, ok):.3f} mean |log| taken out')
 
 
+def refine(root, pid):
+    """not_dark_material on an opaque.png already baked (no depth, normals or models needed)."""
+    meta = json.load(open(f'{root}/{pid}/meta.json')) if Path(f'{root}/{pid}/meta.json').exists() else {}
+    surface = meta.get('surface') or Path(f'{root}/{pid}').glob('surface-*.f16').__next__().name
+    s = np.fromfile(f'{root}/{pid}/{surface}', np.float16).astype(np.float32).reshape(H, W, 3)
+    lo = np.log(np.maximum(s.mean(-1), 1e-3))
+    old, keep = Path(f'{root}/{pid}/opaque.png'), Path(f'{root}/{pid}/opaque-shape.png')
+    if not keep.exists():
+        keep.write_bytes(old.read_bytes())
+    x = (np.asarray(Image.open(keep)).astype(np.float32) - 128) / 63.5
+    q2 = not_dark_material(lo - x, root, pid)
+    x2 = np.where(x == 0, 0, lo - q2)  # still nothing where the bake left the surface map as it is
+    old.unlink()  # a new file: the deploys hardlink the old one
+    Image.fromarray(np.clip(np.round(128 + 63.5 * x2), 0, 255).astype(np.uint8), 'L').save(old, optimize=True)
+    print(pid, f'refined: {np.abs(x2 - x).mean():.3f} mean |log| changed')
+
+
 if __name__ == '__main__':
-    for pid in sys.argv[2:]:
-        bake(sys.argv[1], pid)
+    if sys.argv[1] == '--refine':
+        for pid in sys.argv[3:]:
+            refine(sys.argv[2], pid)
+    else:
+        for pid in sys.argv[2:]:
+            bake(sys.argv[1], pid)

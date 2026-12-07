@@ -15,7 +15,7 @@
  *    exactly like any other stroke.
  */
 
-import { loadPaintSurface, sampleSurface, paintReflectance } from './paintSurface';
+import { hazeAt, loadPaintSurface, patternAt, sampleSurface, paintReflectance, type Relief } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 
 /** Load the surface multiplier for a panorama, or null if none has been precomputed. Cached. */
@@ -38,6 +38,8 @@ const toSrgb8 = (c: number) => TO_SRGB[c >= 1 ? SRGB_LUT_SIZE : c <= 0 ? 0 : (c 
  * Shade the rectangle (x, y, w, h) of a 2D context in place.
  * gridBasic is (rows+1) x (cols+1) basic coords spanning that rectangle corner to corner;
  * entries may be null where the projection failed (those cells are left unshaded).
+ * relief: the place's relief, when known: the paint is lit like an opaque stroke (the surface's own
+ * pattern divided out, the air's haze added, as the deep shader does), not like see-through ink.
  */
 export function shadeRegion(
   ctx: CanvasRenderingContext2D,
@@ -47,6 +49,7 @@ export function shadeRegion(
   h: number,
   gridBasic: ([number, number] | null)[][],
   surface: Float32Array,
+  relief: Relief | null = null,
 ): void {
   x = Math.floor(x);
   y = Math.floor(y);
@@ -80,9 +83,18 @@ export function shadeRegion(
         (gv[r][c] * (1 - tx) + gv[r][c + 1] * tx) * (1 - ty) + (gv[r + 1][c] * (1 - tx) + gv[r + 1][c + 1] * tx) * ty;
       if (!(v >= 0 && v <= 1)) continue; // also skips NaN (failed projection)
       sampleSurface(surface, u, v, s);
-      d[q] = toSrgb8(TO_LIN[d[q]] * s[0]);
-      d[q + 1] = toSrgb8(TO_LIN[d[q + 1]] * s[1]);
-      d[q + 2] = toSrgb8(TO_LIN[d[q + 2]] * s[2]);
+      let lr = TO_LIN[d[q]] * s[0], lg = TO_LIN[d[q + 1]] * s[1], lb = TO_LIN[d[q + 2]] * s[2];
+      if (relief) {
+        const hide = 1 / patternAt(relief, u, v); // every tool is opaque (ToolRelief.texture 0)
+        lr *= hide; lg *= hide; lb *= hide;
+        if (relief.haze) {
+          const h = hazeAt(relief, u, v), c = relief.haze.color;
+          lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
+        }
+      }
+      d[q] = toSrgb8(lr);
+      d[q + 1] = toSrgb8(lg);
+      d[q + 2] = toSrgb8(lb);
     }
   }
   ctx.putImageData(img, x, y);

@@ -1,3 +1,4 @@
+import { reliefFor } from "../deep/paintSurface";
 import { shadeRegion } from "../deep/strokeShading";
 import { SurfaceDecal, surfaceRing } from "../deep/surfaceDecal";
 import type { Scene } from "./scene";
@@ -140,8 +141,8 @@ export class BrushCursor {
 
   /**
    * Fill the outline polygon (screen px) with the paint colour and light it per pixel with the
-   * same surface map and shadeRegion as live strokes, so the preview darkens and cools in shadow,
-   * warms in sun and picks up the surface texture — before anything is drawn.
+   * same surface map and shadeRegion as live strokes, so the preview darkens and cools in shadow and
+   * warms in sun, and covers the wall's own pattern the way the opaque paint does: before anything is drawn.
    */
   private drawFill(poly: [number, number][] | null): void {
     const canvas = this.fill;
@@ -186,7 +187,7 @@ export class BrushCursor {
         for (let c = 0; c <= G; c++) row.push(this.scene.toPanorama(x0 + (c / G) * w, y0 + (r / G) * h));
         grid.push(row);
       }
-      shadeRegion(ctx, 0, 0, cw, ch, grid, surface);
+      shadeRegion(ctx, 0, 0, cw, ch, grid, surface, reliefFor(surface));
     }
     canvas.style.display = "";
   }

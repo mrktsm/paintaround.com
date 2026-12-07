@@ -20,7 +20,7 @@ export const SUBSTRATE: Substrate[] = [
   { porous: 1, stick: 1, patchy: 0, mirror: 0 }, // ground: paving, asphalt
   { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // glass
   { porous: 0.15, stick: 1, patchy: 0, mirror: 1 }, // metal: cars, poles, railings
-  { porous: 0.6, stick: 1, patchy: 1, mirror: 0 }, // plants
+  { porous: 0.6, stick: 1, patchy: 0, mirror: 0 }, // plants: paint covers them like any surface (patchy made a speckle)
   { porous: 0, stick: 0, patchy: 0, mirror: 0 }, // people: paint goes behind them
   { porous: 0, stick: 1, patchy: 0, mirror: 0 }, // sky
   { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // water

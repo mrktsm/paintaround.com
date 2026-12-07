@@ -11,7 +11,7 @@ export const BRUSH_RADIUS: Record<Tool, number> = {
   marker: 14,
   crayon: 12,
   fountainPen: 3,
-  watercolor: 5,
+  watercolor: 16, // the paint brush (deep/decalTools BRUSH_WIDTH x its size: about 34 px wide)
   eraser: 12,
 };
 

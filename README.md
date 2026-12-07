@@ -1,4 +1,4 @@
-# <img src="client/public/favicon.png" alt="" width="40" align="absmiddle"> paintaround.com
+# paintaround.com
 
 [![Build](https://img.shields.io/github/check-runs/mrktsm/paintaround.com/main?nameFilter=build&label=build&logo=github)](https://github.com/mrktsm/paintaround.com/actions)
 [![Tests](https://img.shields.io/github/check-runs/mrktsm/paintaround.com/main?nameFilter=tests&label=tests)](https://github.com/mrktsm/paintaround.com/actions)
@@ -8,7 +8,7 @@ Draw on 360° photos of real places, together with whoever else is there.
 
 [**Try it live**](https://paintaround.com) · [How it works](#how-it-works) · [Run it](#run-it)
 
-[![A wall by the Colosseum painted by several people at once: a mural of clownfish, a tag, scribbles, and three people's cursors](docs/cover.webp)](https://paintaround.com)
+[![Three people painting a wall by the Colosseum at once, next to a mural of clownfish and a "ciao" tag: a heart and arrows on the bricks, and paint that wraps over the rocks and darkens in their shadows](docs/cover.webp)](https://paintaround.com)
 
 ## Features
 

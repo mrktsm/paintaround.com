@@ -20,6 +20,7 @@
 import { loadPaintSurface, loadRelief, sampleSurface, paintReflectance } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 import { DEPTH_VARIANT } from './depthVariant';
+import { smoothClutter } from './clutter';
 
 const W = 2048;
 const H = 1024;
@@ -49,6 +50,8 @@ export function loadDeepData(imageId: string): Promise<DeepData | null> {
     const dist = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
     p = Promise.all([dist, loadPaintSurface(imageId, photo)]).then(([dist, surface]) => {
       if (!dist || !surface) return null;
+      // leaves, the sky between them and railings: one surface for paint (no holes, no stripes)
+      smoothClutter(dist);
       // paint sitting in the wall (experiment): its relief, from the photo, worked out once
       if (photo) loadRelief(imageId, photo, surface);
       return { dist, surface, normals: computeNormals(dist) };

@@ -29,6 +29,7 @@ export interface DecalState {
   tool: DecalTool;
   toolType: ToolType;
   seed: number;
+  scale: number; // brush size (see startPiece)
   params: { color: string; lineWidth: number; toolType: ToolType };
   geom: { key: string; basic: Float32Array; tex: Float32Array } | null; // cached draw geometry
   fov: number; // fov at stroke start
@@ -76,15 +77,17 @@ export function isSky(d: DeepData | null, u: number, v: number): boolean {
 export function startPiece(
   deep: DeepData, b: [number, number], radPerPx: number, worldPerPx: number | undefined, exact: boolean,
   params: { color: string; lineWidth: number; toolType: ToolType }, seed: number, group: number, fov: number,
+  /** the brush size (1 = usual): the brush is this much wider, its paint as sharp as at any size */
+  scale = 1,
 ): DecalState | null {
   const decal = SurfaceDecal.create(deep, b[0], b[1], radPerPx, worldPerPx, exact);
   if (!decal) return null;
   const geo = new GeodesicMap(deep, b[0], b[1], decal.basis);
   geo.openTo(b[0], b[1]);
-  const near = DEEP_NEAR_RADIUS[params.toolType] ?? 14;
+  const near = (DEEP_NEAR_RADIUS[params.toolType] ?? 14) * scale;
   geo.markNear(b[0], b[1], near * geo.s);
   const layer = new DecalLayer();
-  const tool = makeDecalTool(params.toolType, layer, params.color, params.lineWidth, seed);
+  const tool = makeDecalTool(params.toolType, layer, params.color, params.lineWidth, seed, scale);
   const c: [number, number] = [geo.cx, geo.cy];
   tool.begin(c[0], c[1]);
   return {
@@ -93,6 +96,7 @@ export function startPiece(
     layer,
     tool,
     seed,
+    scale,
     params,
     toolType: params.toolType,
     geom: null,

@@ -71,13 +71,16 @@ export abstract class DecalTool {
   protected layer: DecalLayer;
   protected color: string;
   protected size: number;
+  /** brush size (1 = usual): sizes in decal px are this much bigger; speeds are judged per brush width */
+  protected scale: number;
   protected rand: () => number;
   /** spots away from the path that got paint (splatters): the surface must be opened up there */
   spots: { x: number; y: number; radius: number }[] = [];
-  constructor(layer: DecalLayer, color: string, size: number, seed: number) {
+  constructor(layer: DecalLayer, color: string, size: number, seed: number, scale = 1) {
     this.layer = layer;
     this.color = color;
-    this.size = size;
+    this.size = size * scale;
+    this.scale = scale;
     this.rand = mulberry32(seed);
   }
   begin(x: number, y: number): void {
@@ -126,7 +129,7 @@ class PencilTool extends DecalTool {
   }
   protected paint(pts: Pt[], dist: number): void {
     const look = pencilLook();
-    const target = this.size * (1.2 - 0.4 * Math.min(dist / 60, 1)) * look.width;
+    const target = this.size * (1.2 - 0.4 * Math.min(dist / (60 * this.scale), 1)) * look.width;
     const from = this.width || this.size * look.width;
     this.width = target;
     let p = this.last;
@@ -178,9 +181,9 @@ class MarkerTool extends DecalTool {
   private hairShade: number[] = [];
   private shades: string[] = [];
   private readonly ink: number;
-  constructor(layer: DecalLayer, color: string, size: number, seed: number) {
-    super(layer, color, size * 4, seed);
-    this.ink = size;
+  constructor(layer: DecalLayer, color: string, size: number, seed: number, scale = 1) {
+    super(layer, color, size * 4, seed, scale);
+    this.ink = size * scale;
     const rad = this.size * 0.5, a1 = Math.PI * 2 * this.rand();
     const n = Math.max(1, ((rad * rad * Math.PI) / this.ink) | 0);
     for (let i = 0; i < n; i++) {
@@ -216,12 +219,13 @@ class MarkerTool extends DecalTool {
       });
       ctx.stroke();
     }
-    if (dist > 75) {
-      const n = ((((dist - 75) * 0.5) | 0) * this.rand()) | 0;
+    const k = this.scale, fast = dist / k; // as at the usual size
+    if (fast > 75) {
+      const n = ((((fast - 75) * 0.5) | 0) * this.rand()) | 0;
       const [ex, ey] = path[path.length - 1];
-      const reach = Math.min(dist - 1, 140);
+      const reach = Math.min(fast - 1, 140);
       for (let i = 0; i < n; i++) {
-        const r = reach * this.rand() + 1, a = Math.PI * 2 * this.rand(), radius = 5 * this.rand();
+        const r = (reach * this.rand() + 1) * k, a = Math.PI * 2 * this.rand(), radius = 5 * this.rand() * k;
         if (i >= 60) continue; // very fast flicks: enough is enough
         const x = ex + r * Math.sin(a), y = ey + r * Math.cos(a);
         this.layer.touch(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1);
@@ -256,7 +260,7 @@ class CrayonTool extends DecalTool {
     // thousands of tiny dots: written straight into the pixels, far cheaper than canvas arcs
     const ctx = this.layer.ctx;
     const img = ctx.getImageData(r.x0 - this.layer.x0, r.y0 - this.layer.y0, w, h);
-    const spacing = Math.max(4, dist / 64);
+    const spacing = Math.max(4, dist / (64 * this.scale)) * this.scale;
     let p = this.last;
     const at = (x: number, y: number) => this.stamp(img, x - r.x0, y - r.y0, half);
     if (!this.stamped) { this.stamped = true; at(p[0], p[1]); }
@@ -273,7 +277,7 @@ class CrayonTool extends DecalTool {
     const r2 = half * half, rand = this.rand, d = img.data, W = img.width, H = img.height;
     const [R, G, B] = this.rgb!;
     let x = 0, y = 2.2;
-    for (let n = 0; n <= 2500; n++) {
+    for (let n = 0, steps = Math.round(2500 * this.scale * this.scale); n <= steps; n++) {
       if (x * x + y * y < r2) {
         // an anti-aliased dot of radius 1
         const dx = cx + x - 0.5, dy = cy + y - 0.5;
@@ -370,13 +374,13 @@ class BrushTool extends DecalTool {
 /** the brush's width: this many times the tool's size (decal px) */
 export const BRUSH_WIDTH = 12;
 
-export function makeDecalTool(type: ToolType, layer: DecalLayer, color: string, size: number, seed: number): DecalTool {
+export function makeDecalTool(type: ToolType, layer: DecalLayer, color: string, size: number, seed: number, scale = 1): DecalTool {
   switch (type) {
-    case 'marker': return new MarkerTool(layer, color, size, seed);
-    case 'crayon': return new CrayonTool(layer, color, size, seed);
-    case 'fountainPen': return new FountainTool(layer, color, size, seed);
-    case 'watercolor': return new BrushTool(layer, color, size, seed);
-    default: return new PencilTool(layer, color, size, seed);
+    case 'marker': return new MarkerTool(layer, color, size, seed, scale);
+    case 'crayon': return new CrayonTool(layer, color, size, seed, scale);
+    case 'fountainPen': return new FountainTool(layer, color, size, seed, scale);
+    case 'watercolor': return new BrushTool(layer, color, size, seed, scale);
+    default: return new PencilTool(layer, color, size, seed, scale);
   }
 }
 

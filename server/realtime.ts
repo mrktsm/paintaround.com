@@ -280,6 +280,7 @@ function handle(c: Client, raw: string) {
           ...(isNum(m.group) ? { group: m.group } : {}),
           ...(Number.isInteger(m.seed) && isNum(m.seed, 0, 2 ** 32) ? { seed: m.seed } : {}),
           ...(isNum(m.wpp, 1e-9, 1e6) ? { wpp: m.wpp } : {}),
+          ...(isNum(m.scale, 0.1, 10) ? { scale: m.scale } : {}),
         });
       return;
     case 'stroke_point':

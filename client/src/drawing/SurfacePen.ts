@@ -118,7 +118,7 @@ export class SurfacePen {
     this.samples = [];
     realtime.send({
       t: "stroke_start", color: st.params.color, lineWidth: st.params.lineWidth, toolType: st.toolType,
-      u: st.start[0], v: st.start[1], fov: st.fov, group: st.group, seed: st.seed, wpp: st.geo.s,
+      u: st.start[0], v: st.start[1], fov: st.fov, group: st.group, seed: st.seed, wpp: st.geo.s, scale: st.scale,
     });
   }
 
@@ -245,6 +245,6 @@ export class SurfacePen {
   private newPiece(b: [number, number], worldPerPx?: number): DecalState | null {
     const s = this.scene;
     if (!canPaintSurfaces(s) || !this.params) return null;
-    return startPiece(s.deep, b, s.radPerPx * this.params.size, worldPerPx, false, this.params, Math.floor(Math.random() * 2 ** 31), this.group, s.fov);
+    return startPiece(s.deep, b, s.radPerPx, worldPerPx, false, this.params, Math.floor(Math.random() * 2 ** 31), this.group, s.fov, this.params.size);
   }
 }

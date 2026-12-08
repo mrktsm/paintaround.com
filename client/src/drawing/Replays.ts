@@ -17,11 +17,11 @@ export class Replays {
   }
 
   /** A piece of their stroke starts. False: it can't be replayed here (no 3D data, rainbow). */
-  start(id: string, m: { color: string; lineWidth: number; toolType: string; u: number; v: number; fov: number; group?: number; seed?: number; wpp?: number }): boolean {
+  start(id: string, m: { color: string; lineWidth: number; toolType: string; u: number; v: number; fov: number; group?: number; seed?: number; wpp?: number; scale?: number }): boolean {
     if (!canPaintSurfaces(this.scene) || m.color === "rainbow") return false;
     const toolType = (["pencil", "marker", "crayon", "fountainPen", "watercolor"] as const).find((t) => t === m.toolType);
     if (!toolType) return false;
-    const st = startPiece(this.scene.deep, [m.u, m.v], 1, m.wpp, true, { color: m.color, lineWidth: m.lineWidth, toolType }, m.seed ?? 0, m.group ?? 0, m.fov);
+    const st = startPiece(this.scene.deep, [m.u, m.v], 1, m.wpp, true, { color: m.color, lineWidth: m.lineWidth, toolType }, m.seed ?? 0, m.group ?? 0, m.fov, m.scale ?? 1);
     if (!st) return false;
     const r: Replay = { st, group: m.group, ended: false, dead: false, mids: [], tex: null };
     const list = this.replays.get(id) ?? [];

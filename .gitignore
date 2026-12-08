@@ -38,6 +38,8 @@ __pycache__/
 
 # Playwright
 test-results/
+# npm run paint-check
+paint-check/
 playwright-report/
 
 # drawings saved by the relay (server/snapshots.ts)

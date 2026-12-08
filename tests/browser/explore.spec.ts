@@ -123,6 +123,24 @@ test('leaving a place goes back to the same map, pins and all, not a new empty o
   expect(far(await middle(p), before.at)).toBeLessThan(1e-6);
 });
 
+test('on a phone: leaving a place you dived into rises out of it, on the same map', async ({ browser }) => {
+  const p = await explore(browser, '/', PHONE);
+  await p.addInitScript(() => localStorage.setItem('tutorialSeen', '1'));
+  await p.evaluate(() => { (window as unknown as { __before: Map }).__before = window.__map; });
+  // (a place whose 3D data is here: without it there's no dive)
+  await p.locator('input[aria-label="Search places"]').tap();
+  await p.fill('input[aria-label="Search places"]', 'colos');
+  await p.waitForTimeout(400);
+  await p.locator('.ex-search-result').first().click();
+  await expect(p.locator('.viewer-container.loaded')).toBeVisible({ timeout: 30_000 });
+  const camera = () => p.evaluate(() => `${window.__map.getZoom().toFixed(3)} ${window.__map.getPitch().toFixed(2)}`);
+  const landed = await camera();
+  await p.locator('.view-close').tap();
+  // the same map as before, rising out of the place (its camera moving), not a new one sitting still
+  expect(await p.evaluate(() => window.__map === (window as unknown as { __before: Map }).__before)).toBe(true);
+  await expect.poll(camera, { timeout: 2000 }).not.toBe(landed);
+});
+
 test('on a phone: the sheet, search and the city list', async ({ browser }) => {
   const p = await explore(browser, '/', PHONE);
   // the place is in the middle of the map that's visible above the sheet

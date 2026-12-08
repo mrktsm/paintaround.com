@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { changed, drag, look, needsPlace, pick, visit } from './helpers';
 
 needsPlace();
@@ -94,5 +94,39 @@ test('others see your cursor ring, pinned to the scene, until you leave', async 
   expect(at.x - moved.x).toBeGreaterThan(40); // the scene moved, the ring with it
   await a.click('.view-close');
   await expect(ring).toHaveCount(0);
+  expect([...a.problems, ...b.problems]).toEqual([]);
+});
+
+/** The pointer leaves the view (React's onPointerLeave comes from pointerout to outside it). */
+const leave = (p: Page) => p.evaluate(() => document.querySelector('.viewer-container')!.dispatchEvent(
+  new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, relatedTarget: document.body })));
+
+test('a ring hidden for a moment (a finger lifted between quick strokes) doesn\'t fade; hidden for good, it goes', async ({ browser }) => {
+  const a = await visit(browser), b = await visit(browser);
+  const ring = b.locator('svg path[data-peer]');
+  await pick(a, 'marker');
+  await a.mouse.move(700, 600);
+  await a.mouse.move(705, 600, { steps: 4 });
+  await expect(ring).toHaveCount(1);
+  await expect.poll(() => ring.evaluate(e => getComputedStyle(e).opacity)).toBe('1');
+  // b watches the ring's opacity every frame
+  await b.evaluate(() => {
+    const w = window as unknown as { __low: number };
+    w.__low = 1;
+    (function frame() {
+      const e = document.querySelector('svg path[data-peer]');
+      w.__low = Math.min(w.__low, e ? Number(getComputedStyle(e).opacity) : 0);
+      requestAnimationFrame(frame);
+    })();
+  });
+  for (let i = 0; i < 3; i++) { // a's ring hides (the pointer left) and is back right away, three times
+    await leave(a);
+    await a.waitForTimeout(150);
+    await a.mouse.move(700 + i * 10, 600, { steps: 3 });
+    await a.waitForTimeout(150);
+  }
+  expect(await b.evaluate(() => (window as unknown as { __low: number }).__low)).toBe(1);
+  await leave(a);
+  await expect(ring).toHaveCount(0, { timeout: 3000 });
   expect([...a.problems, ...b.problems]).toEqual([]);
 });

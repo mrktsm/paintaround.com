@@ -13,6 +13,9 @@ const FADE_MS = 250;
  * updates actually come, within these bounds (ms).
  */
 const DELAY_MIN = 60, DELAY_MAX = 160;
+/** A ring asked to hide waits this long first (ms): a phone hides it at every finger lift and over the
+ * sky, so someone drawing fast in short strokes had their ring fading out and in all the time. */
+const HIDE_GRACE_MS = 600;
 /** A gap longer than this is a pause, not a slow move: the ring jumps (ms). */
 const PAUSE_MS = 300;
 /** Positions kept per person. */
@@ -32,6 +35,8 @@ interface Ring {
   timer: ReturnType<typeof setTimeout>;
   /** set while fading out; cleared if the cursor comes back before it's gone */
   fadeOut: ReturnType<typeof setTimeout> | null;
+  /** set while waiting to hide (see HIDE_GRACE_MS) */
+  hiding: ReturnType<typeof setTimeout> | null;
 }
 
 /** Other people's cursors, drawn over the photo. */
@@ -62,7 +67,7 @@ export class PeerCursors {
   set(id: string, c: CursorState): void {
     const svg = this.layer();
     this.brush.set(id, c.radius);
-    if (this.scene.isSky(c.u, c.v)) return this.remove(id); // nothing to paint up there
+    if (this.scene.isSky(c.u, c.v)) return this.hide(id); // nothing to paint up there
     let rc = this.rings.get(id);
     if (!rc) {
       const NS = "http://www.w3.org/2000/svg";
@@ -82,9 +87,13 @@ export class PeerCursors {
       }
       svg.append(halo, path);
       requestAnimationFrame(() => { halo.style.opacity = "1"; path.style.opacity = "1"; });
-      rc = { samples: [], shown: null, pts: [], paint: null, path, halo, timer: setTimeout(() => {}, 0), fadeOut: null };
+      rc = { samples: [], shown: null, pts: [], paint: null, path, halo, timer: setTimeout(() => {}, 0), fadeOut: null, hiding: null };
       this.rings.set(id, rc);
-    } else if (rc.fadeOut) {
+    } else if (rc.hiding) {
+      clearTimeout(rc.hiding);
+      rc.hiding = null;
+    }
+    if (rc.fadeOut) {
       // came back while fading out: cancel and fade back in
       clearTimeout(rc.fadeOut);
       rc.fadeOut = null;
@@ -193,11 +202,19 @@ export class PeerCursors {
     for (const rc of this.rings.values()) if (rc.shown) this.shape(rc, ...rc.shown);
   }
 
-  /** Fade their ring out (idle, finger lifted, over the sky, left); instant when switching rooms. */
+  /** They hid their ring (finger lifted, over the sky): it goes unless it's back within HIDE_GRACE_MS. */
+  hide(id: string): void {
+    const rc = this.rings.get(id);
+    if (!rc || rc.hiding || rc.fadeOut) return;
+    rc.hiding = setTimeout(() => { rc.hiding = null; this.remove(id); }, HIDE_GRACE_MS);
+  }
+
+  /** Fade their ring out (idle, left); instant when switching rooms. */
   remove(id: string, instant = false): void {
     const rc = this.rings.get(id);
     if (!rc) return;
     clearTimeout(rc.timer);
+    if (rc.hiding) { clearTimeout(rc.hiding); rc.hiding = null; }
     const drop = () => {
       if (rc.fadeOut) clearTimeout(rc.fadeOut);
       rc.path.remove();

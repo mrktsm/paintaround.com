@@ -5,13 +5,14 @@ export type { ToolType };
 /** What can be picked in the toolbar. */
 export type Tool = ToolType | 'eraser';
 
-/** Brush radius on screen per tool (px at the stroke's start), measured from real strokes. */
+/** Brush radius on screen per tool (px at the stroke's start), measured from real strokes: the
+ * ring's line (the middle of its outline) runs along the paint's edge (Dec 2026, on a flat wall). */
 export const BRUSH_RADIUS: Record<Tool, number> = {
   pencil: 2.5,
-  marker: 14,
+  marker: 15, // its wet edge varies stroke to stroke: about 24 to 36 px wide, 29 on average
   crayon: 12,
-  fountainPen: 3,
-  watercolor: 16, // the paint brush (deep/decalTools BRUSH_WIDTH x its size: about 34 px wide)
+  fountainPen: 10, // its width when drawn slowly, as you do when aiming (fast strokes thin out)
+  watercolor: 18, // the paint brush (deep/decalTools BRUSH_WIDTH x its size)
   eraser: 12,
 };
 

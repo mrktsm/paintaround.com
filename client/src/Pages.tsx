@@ -11,16 +11,11 @@ const onMap = (path: string) => path === '/' || path === '/explore';
 
 /**
  * Once opened, the map stays (hidden) while you're in a place: rebuilt on the way back, it was an
- * empty grid until its tiles came in again, and it's back where you left it. Not on phones and
- * tablets (a coarse pointer): there the hidden map's WebGL context and tiles, on top of the place's
- * own viewer and paint, were too much memory, and the browser reloaded the page on entering a place.
- * There it's let go once you're in, and built again on the way back. ?keepmap=1 / =0 to try either.
+ * empty grid until its tiles came in again, and it's back where you left it; and leaving a place you
+ * dived into rises out of it on that map (let go on phones to save memory, there was no rise).
+ * ?keepmap=0 lets it go while you're in a place, to compare memory.
  */
-const KEEP_MAP = (() => {
-  const flag = new URLSearchParams(location.search).get('keepmap');
-  if (flag !== null) return flag !== '0';
-  return !matchMedia('(pointer: coarse)').matches;
-})();
+const KEEP_MAP = new URLSearchParams(location.search).get('keepmap') !== '0';
 export default function Pages() {
   const { pathname } = useLocation();
   const onMapPage = onMap(pathname);

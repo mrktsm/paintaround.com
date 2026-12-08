@@ -15,9 +15,10 @@ clamped to +-2. The client divides it out of the surface map for opaque tools (T
 
 Then dark materials come out of the light (not_dark_material): the fit still read black railings,
 bollards and a graffiti tag's outlines as shadow, and opaque paint over them showed them through.
+And the ground around cars and posts keeps its contact shadow (contact_shadows): the fit had a glow there.
 
   python bake_opaque_light.py DEEP_LAYERS_DIR id [id ...]
-  python bake_opaque_light.py --refine DEEP_LAYERS_DIR id [id ...]   (only that last step, on an
+  python bake_opaque_light.py --refine DEEP_LAYERS_DIR id [id ...]   (only those last steps, on an
       opaque.png already baked; the one it replaces is kept as opaque-shape.png)
 
 Uses trial_models.py's outputs when a place has them in DEEP_LAYERS_DIR/<id>/trial/
@@ -33,7 +34,7 @@ import json, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, grey_closing, grey_dilation, grey_erosion, uniform_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, grey_closing, grey_dilation, grey_erosion, uniform_filter
 
 W, H = 2048, 1024
 R, EPS, DEPTH_WEIGHT = 16, 0.01, 1.5
@@ -183,6 +184,27 @@ def not_dark_material(q, root, pid):
     return np.where(sky, q, out)
 
 
+GROUND, STANDING = 2, (4, 6, 10, 11)  # batch_materials.py: ground; metal, person, wood, sign
+CONTACT_R = 20
+
+
+def contact_shadows(q, lo, root, pid):
+    """The ground right around what stands on it (a car, a bollard, a post) keeps the surface map's
+    own light: the shape fit can't explain the shade of something blocking the sky, so it took the
+    darkening under a car out and left bright speckle along its edge, a glow around every car.
+    Fades back to the fit over CONTACT_R px. Found by material: where a car meets the road there's
+    no jump in depth to find it by."""
+    try:
+        cls = np.asarray(Image.open(f'{root}/{pid}/material.png').convert('RGB'))[..., 1]
+    except FileNotFoundError:
+        return q
+    if cls.shape != (H, W):
+        cls = np.asarray(Image.fromarray(cls).resize((W, H), Image.NEAREST))
+    t = np.clip(distance_transform_edt(~np.isin(cls, STANDING)) / CONTACT_R, 0, 1)
+    keep = (cls == GROUND) * (1 - t * t * (3 - 2 * t))
+    return q + keep * (lo - q)
+
+
 def save_light(path, lo, q, ok):
     x = (lo - q) * blur(ok.astype(np.float32), 2)
     Image.fromarray(np.clip(np.round(128 + 63.5 * x), 0, 255).astype(np.uint8), 'L').save(path, optimize=True)
@@ -211,7 +233,7 @@ def bake(root, pid):
         n = n * (1 - flat[..., None]) + n_s * flat[..., None]
         ld = ld * (1 - flat) + blur(ld, FLAT_BLUR, ok) * flat
     guide = np.concatenate([n, (ld * DEPTH_WEIGHT)[..., None]], -1)
-    q = not_dark_material(sharpen_shadows(guided(guide, lo, ok, R, EPS), lo), root, pid)
+    q = contact_shadows(not_dark_material(sharpen_shadows(guided(guide, lo, ok, R, EPS), lo), root, pid), lo, root, pid)
     # where the shape is unknown (sky, depth edges): leave the surface map as it is
     print(pid, f'{save_light(f"{root}/{pid}/opaque{suffix}.png", lo, q, ok):.3f} mean |log| taken out')
     if variant:
@@ -234,7 +256,7 @@ def refine(root, pid):
     if not keep.exists():
         keep.write_bytes(old.read_bytes())
     x = (np.asarray(Image.open(keep)).astype(np.float32) - 128) / 63.5
-    q2 = not_dark_material(lo - x, root, pid)
+    q2 = contact_shadows(not_dark_material(lo - x, root, pid), lo, root, pid)
     x2 = np.where(x == 0, 0, lo - q2)  # still nothing where the bake left the surface map as it is
     old.unlink()  # a new file: the deploys hardlink the old one
     Image.fromarray(np.clip(np.round(128 + 63.5 * x2), 0, 255).astype(np.uint8), 'L').save(old, optimize=True)

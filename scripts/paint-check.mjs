@@ -65,15 +65,21 @@ try {
   for (const scene of SCENES) {
     const page = await browser.newPage({ viewport: VIEW });
     // the same strokes every run: brushes draw their bristles, drips and grain from Math.random
+    // (reseeded right before painting: how many draws loading takes depends on timing)
     await page.addInitScript(() => {
-      let a = 0x2f6b9c1d;
+      let a = 0;
+      window.__seed = (v) => { a = v; };
       Math.random = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     });
+    // painted only once the place's relief (how paint meets its surfaces) is ready, as a person would see it
+    const relief = page.waitForEvent('console', { predicate: (m) => /paint relief (ready|unavailable)/.test(m.text()), timeout: 120000 });
     await page.goto(`http://localhost:${WEB}/`, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => { localStorage.setItem('tutorialSeen', '1'); localStorage.removeItem('brushSizes'); });
     await page.goto(`http://localhost:${WEB}/${scene.place}?at=${scene.at}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForSelector('.pen-btn.marker', { timeout: 90000 });
-    await page.waitForTimeout(9000); // photo, depth, lighting
+    await relief;
+    await page.waitForTimeout(2000); // the photo settled
+    await page.evaluate(() => window.__seed(0x2f6b9c1d));
     // strokes go under the toolbar: let them through
     await page.addStyleTag({ content: '.toolbar, .toolbar *, .pen-container, .pen-container * { pointer-events: none !important; }' });
     let tool = null, color = null;

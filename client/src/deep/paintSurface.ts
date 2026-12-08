@@ -182,25 +182,31 @@ function inWorker(photoUrl: string, materialUrl: string): Promise<Relief | null>
   worker.postMessage({ id, photoUrl: abs(photoUrl), materialUrl: abs(materialUrl) });
   return new Promise((resolve) => waiting.set(id, resolve));
 }
-async function onGpu(photoUrl: string, materialUrl: string, surface: Float32Array): Promise<Relief | null> {
+/** Phones and tablets: the relief is worked out from the photo at half its size. At full size its GPU
+ * buffers came to hundreds of MB right as a place opened, next to the viewer and the paint, and the
+ * browser reloaded the page. A phone's screen doesn't show the difference in the grooves. */
+const SMALL_DEVICE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+async function onGpu(photoUrl: string, materialUrl: string, surface: Float32Array | null): Promise<Relief | null> {
   // decoded off the page (createImageBitmap), so handing it to the GPU doesn't decode it there
-  const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))).then((b) => createImageBitmap(b));
+  const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+    .then((b) => createImageBitmap(b, SMALL_DEVICE ? { resizeWidth: 2048, resizeQuality: 'high' } : undefined));
   // the surface's own colour, where the place has it: grooves from light and shade, not paint marks
   const albedo = fetch(materialUrl.replace(/material\.png$/, 'albedo.jpg')).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? createImageBitmap(b) : null)).catch(() => null);
   const [bmp, mat, alb] = await Promise.all([photo, readMaterial(materialUrl), albedo]);
-  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, { w: SURFACE_W, h: SURFACE_H, rgb: surface }, alb); } finally { bmp.close(); alb?.close(); }
+  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, surface && { w: SURFACE_W, h: SURFACE_H, rgb: surface }, alb); } finally { bmp.close(); alb?.close(); }
 }
 export function loadRelief(imageId: string, photoUrl: string, surface: Float32Array): void {
   if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return;
   const started = performance.now(), materialUrl = `/deep-layers/${imageId}/material.png`;
   let where = 'GPU';
-  const job = onGpu(photoUrl, materialUrl, surface).catch(() => null)
+  // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked:
+  // read first, so the GPU doesn't work out the surface's pattern too (its float buffers) only to drop it
+  const baked = (OPAQUE_LIGHT ? readOpaque(`/deep-layers/${imageId}/opaque-${OPAQUE_LIGHT}.png`) : Promise.resolve(null))
+    .then((o) => o ?? (DEPTH_VARIANT ? readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`) : null))
+    .then((o) => o ?? readOpaque(`/deep-layers/${imageId}/opaque.png`));
+  const job = baked.then((opaque) => onGpu(photoUrl, materialUrl, opaque ? null : surface).catch(() => null)
     .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
     .then(async (r) => {
-      // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
-      const opaque = r && (OPAQUE_LIGHT && await readOpaque(`/deep-layers/${imageId}/opaque-${OPAQUE_LIGHT}.png`)
-        || DEPTH_VARIANT && await readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`)
-        || await readOpaque(`/deep-layers/${imageId}/opaque.png`));
       if (r && opaque) r.detail = opaque;
       if (r) {
         const [hz, hc] = await Promise.all([readOpaque(`/deep-layers/${imageId}/haze.png`),
@@ -210,7 +216,7 @@ export function loadRelief(imageId: string, photoUrl: string, surface: Float32Ar
       if (r) reliefs.set(surface, r);
       console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
       return r;
-    });
+    }));
   reliefJobs.set(imageId, job);
 }
 

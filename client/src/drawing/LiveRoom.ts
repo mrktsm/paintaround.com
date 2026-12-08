@@ -143,7 +143,7 @@ export class LiveRoom {
         this.peers.set(msg.from, msg);
         return;
       case "cursor_hide":
-        this.peers.remove(msg.from);
+        this.peers.hide(msg.from);
         return;
       case "stroke_start":
         if (msg.seed !== undefined && msg.wpp !== undefined && this.replays.start(msg.from, msg)) return this.previews.end(msg.from);

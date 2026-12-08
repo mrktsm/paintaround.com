@@ -286,6 +286,8 @@ export async function computeReliefGpu(photo: TexImageSource, w: number, h: numb
     gl.uniform4fv(gl.getUniformLocation(combine, 'u_sub'), SUBSTRATE.flatMap((t) => [t.porous, t.stick, t.patchy, t.mirror]));
     gl.uniform2i(gl.getUniformLocation(combine, 'u_matSize'), mat?.w ?? 1, mat?.h ?? 1);
     run(combine, out, { u_lum: lum, u_closed: b, u_blur: blur, u_mat: matTex, u_photo: photoTex, u_albedo: albedoTex }, { u_hasMat: mat ? 1 : 0, u_hasAlbedo: albedo ? 1 : 0 });
+    // done with these: let them go before the people's float buffers (on a phone the peak is what counts)
+    for (const t of [a, b, blur, photoTex, albedoTex]) if (t) gl.deleteTexture(t);
     // people: snap the mask's edges to the photo
     const personClass = SUBSTRATE.findIndex((t) => t.stick < 1);
     let result = out;

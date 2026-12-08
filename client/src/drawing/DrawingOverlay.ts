@@ -287,8 +287,7 @@ export class DrawingOverlay {
   /** Show the brush outline at a screen point, and to everyone else (see BrushCursor.show). */
   updateBrushCursor(x: number, y: number, radius: number, size: number, fillColor: string | null = null): void {
     this.shareCursor(x, y, radius * size, fillColor);
-    // (a stroke in progress has its size in its scale already)
-    this.cursor.show(x, y, radius * size, fillColor, (u, v) => (this.surface.active?.geo.worldPerPxAt(u, v) ?? 0) / size || null);
+    this.cursor.show(x, y, radius * size, fillColor, (u, v) => this.surface.active?.geo.worldPerPxAt(u, v) || null);
   }
 
   hideBrushCursor(): void {

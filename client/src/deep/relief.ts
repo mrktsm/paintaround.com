@@ -21,7 +21,7 @@ export const SUBSTRATE: Substrate[] = [
   { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // glass
   { porous: 0.15, stick: 1, patchy: 0, mirror: 1 }, // metal: cars, poles, railings
   { porous: 0.6, stick: 1, patchy: 0, mirror: 0 }, // plants: paint covers them like any surface (patchy made a speckle)
-  { porous: 0, stick: 0, patchy: 0, mirror: 0 }, // people: paint goes behind them
+  { porous: 0.8, stick: 1, patchy: 0, mirror: 0 }, // people: painted like anything else (the mask missed and cut too often)
   { porous: 0, stick: 1, patchy: 0, mirror: 0 }, // sky
   { porous: 0, stick: 1, patchy: 0, mirror: 1 }, // water
   { porous: 1.2, stick: 1, patchy: 0, mirror: 0 }, // fabric: awnings soak it up

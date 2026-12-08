@@ -4,6 +4,7 @@
  * before it ships, not one hand-made screenshot at a time.
  *
  *   npm run paint-check -- --baseline     save the current look as the baseline
+ *   npm run paint-check -- --only a,b     just those scenes
  *   npm run paint-check                   paint again and compare: a score per scene (0 = the same) and
  *                                         paint-check/latest/compare-<scene>.png (baseline | now | difference)
  *
@@ -36,6 +37,10 @@ const SCENES = [
   { name: 'trees-railing', place: 'urban-street-01', at: '0.12,0.47,0.6', strokes: rows('watercolor', '#f2f2ee', 180, 740, 28, 80, 760) },
   // the road around a parked car: contact shadow, no glow
   { name: 'road-car', place: 'urban-street-01', at: '0.27,0.55,0.6', strokes: rows('watercolor', '#f2f2ee', 520, 850, 22) },
+  // every tool at its biggest size: as sharp as at the usual size
+  { name: 'big-brushes', place: 'colosseum', at: '0.3995,0.4735,0.58', sizes: 2.2, strokes: [
+    ...rows('pencil', '#1d3c8f', 290, 290, 1), ...rows('fountainPen', '#7a1fa2', 350, 350, 1), ...rows('crayon', '#e2322b', 420, 420, 1),
+    ...rows('marker', '#f2c200', 510, 510, 1), ...rows('watercolor', '#1aa37a', 620, 700, 80)] },
   // a graffiti wall: its dark outlines mustn't show through
   { name: 'graffiti', place: 'birbeck-street-underpass', at: '0.40,0.46,0.6', strokes: rows('watercolor', '#f2f2ee', 180, 740, 28, 80, 760) },
 ];
@@ -62,19 +67,30 @@ const browser = await firefox.launch();
 const report = [];
 try {
   await waitFor(`http://localhost:${WEB}/`);
-  for (const scene of SCENES) {
+  const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;
+  for (const scene of SCENES.filter((x) => !only || only.includes(x.name))) {
     const page = await browser.newPage({ viewport: VIEW });
     // the same strokes every run: brushes draw their bristles, drips and grain from Math.random
     // (reseeded right before painting: how many draws loading takes depends on timing)
     await page.addInitScript(() => {
       let a = 0;
       window.__seed = (v) => { a = v; };
+      // while painting, the clock moves on a fixed step per pointer move: the pen splits strokes
+      // over leaves by how many pieces began in the last moments, so a busy machine painted differently
+      const real = performance.now.bind(performance);
+      let fake = null;
+      performance.now = () => fake ?? real();
+      window.__clock = (step) => { fake = step === null ? null : (fake ?? real()) + step; };
       Math.random = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     });
     // painted only once the place's relief (how paint meets its surfaces) is ready, as a person would see it
     const relief = page.waitForEvent('console', { predicate: (m) => /paint relief (ready|unavailable)/.test(m.text()), timeout: 120000 });
     await page.goto(`http://localhost:${WEB}/`, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => { localStorage.setItem('tutorialSeen', '1'); localStorage.removeItem('brushSizes'); });
+    await page.evaluate((k) => {
+      localStorage.setItem('tutorialSeen', '1');
+      if (k) localStorage.setItem('brushSizes', JSON.stringify(Object.fromEntries(['pencil', 'marker', 'crayon', 'fountainPen', 'watercolor', 'eraser'].map((t) => [t, k]))));
+      else localStorage.removeItem('brushSizes');
+    }, scene.sizes ?? 0);
     await page.goto(`http://localhost:${WEB}/${scene.place}?at=${scene.at}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForSelector('.pen-btn.marker', { timeout: 90000 });
     await relief;
@@ -87,8 +103,13 @@ try {
       if (s.tool !== tool) { await page.locator(`.pen-btn.${s.tool}`).dispatchEvent('click'); tool = s.tool; }
       if (s.color !== color) { await page.locator('.color-picker-swatch input[type=color]').fill(s.color); color = s.color; }
       await page.mouse.move(...s.pts[0]); await page.mouse.down();
-      for (const p of s.pts.slice(1)) await page.mouse.move(...p);
-      await page.mouse.up(); await page.waitForTimeout(80);
+      // one point per frame: brushes take a frame's points together (speed, where a stroke breaks)
+      for (const p of s.pts.slice(1)) {
+        await page.evaluate(() => window.__clock(33));
+        await page.mouse.move(...p);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      }
+      await page.mouse.up(); await page.evaluate(() => window.__clock(null)); await page.waitForTimeout(80);
     }
     const c = CURSOR[scene.name];
     if (c) { for (let k = 0; k < 4; k++) { await page.mouse.move(c[0] + k * 2, c[1] + k); await page.waitForTimeout(150); } }

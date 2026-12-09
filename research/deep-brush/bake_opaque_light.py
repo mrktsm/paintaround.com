@@ -145,6 +145,7 @@ def without_colour_pattern(ls, albedo_log, r=UNLEAK_R, s=6):
 
 SKY, PLANT = 7, 5  # CLASSES.index('sky'), ('plant') in batch_materials.py
 LEAF_R, LEAF_EPS = 6, 0.02
+AROUND = 4  # px: the level a thin dark line is lifted to at most
 THIN = np.array([[0, 1, 1, 1, 0], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [0, 1, 1, 1, 0]], bool)
 
 
@@ -169,9 +170,21 @@ def not_dark_material(q, root, pid):
     except FileNotFoundError:
         cls = None
         sky = np.zeros((H, W), bool)
+    # lifted to what's around it at most, never past it: a closing takes the brightest neighbour, and
+    # between cobbles or bricks the joints came out lighter than the stones (paint in reverse)
     c = blur(grey_closing(np.where(sky, -9, out), footprint=THIN, mode='wrap'), 1.0)
+    c = np.minimum(c, blur(out, AROUND, ~sky))
     t = np.clip((c - out - 0.12) / 0.25, 0, 1)
+    # not on the ground: the joints between paving stones are grooves, which paint stays in
+    if cls is not None:
+        t = t * (1 - np.clip(blur((cls == GROUND).astype(np.float32), 2) * 1.5, 0, 1))
     out = out + t * t * (3 - 2 * t) * (c - out)
+    # these may take a mark's detail out, never more than all of it: fitted per window, the colour
+    # step overshot on joints (the light brighter in them than on the stones, paint in reverse). Fine
+    # detail (finer than AROUND px) keeps the sign it had and at most its size; broader lifts stay
+    base, base_q = blur(out, AROUND, ~sky), blur(q, AROUND, ~sky)
+    dq = q - base_q
+    out = base + np.clip(out - base, np.minimum(dq, 0), np.maximum(dq, 0))
     # leaves: the gaps between them aren't shade on a coat of paint over the tree. Smoothed along the
     # tree's shape (log distance as the guide), so a trunk keeps its outline and roundness
     try:

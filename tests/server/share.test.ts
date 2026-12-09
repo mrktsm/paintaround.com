@@ -8,7 +8,7 @@ import { placeNames } from '../../shared/placePath.ts';
 import { formatAt, parseAt } from '../../shared/shareView.ts';
 import { dab, fakeGemini, relay, until, wait } from './helpers.ts';
 
-const SITE_TITLE = 'Paintaround – Draw Together on Real 360° Places';
+const SITE_TITLE = 'paintaround.com';
 const PLACE = 'ph-colosseum'; // in the catalog
 /** A folder with a panorama: grey, with a white wall around u = 0.25. */
 async function photos(): Promise<string> {

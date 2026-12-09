@@ -1,6 +1,7 @@
 import { BODY_NEAR_M, BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
+import { RECORD_CANVAS } from '../telemetry';
 export interface LineSegment {
     x0: number;
     y0: number;
@@ -604,6 +605,9 @@ export class WebGLDrawingRenderer {
             // second time and every semi-transparent pixel (pencil grain, soft edges) went grey.
             premultipliedAlpha: true,
             antialias: true,
+            // the replay reads the canvas back; its recorder sets this too, but only on contexts made
+            // after it loads, which this one usually isn't (so the replay was blank)
+            preserveDrawingBuffer: RECORD_CANVAS,
         });
 
         if (!gl) {

@@ -7,6 +7,11 @@
 import posthog from 'posthog-js';
 
 const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN as string | undefined;
+/** Replays show the canvas (the whole place and its drawings are WebGL), on computers only: copying
+ * it a few times a second would slow drawing on a phone, whose replays show the page without it. */
+export const RECORD_CANVAS = !!token && import.meta.env.VITE_POSTHOG_REPLAY_ENABLED === 'true'
+  && import.meta.env.VITE_POSTHOG_REPLAY_CANVAS === 'true'
+  && typeof matchMedia !== 'undefined' && !matchMedia('(pointer: coarse)').matches;
 let on = false;
 
 export function initTelemetry(): void {
@@ -22,7 +27,7 @@ export function initTelemetry(): void {
     session_recording: {
       maskAllInputs: true,
       captureCanvas: {
-        recordCanvas: import.meta.env.VITE_POSTHOG_REPLAY_CANVAS === 'true',
+        recordCanvas: RECORD_CANVAS,
         canvasFps: 3,
       },
     },

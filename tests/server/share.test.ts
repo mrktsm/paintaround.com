@@ -78,6 +78,7 @@ test('sharing checks what was just drawn, so it\'s in the picture', async t => {
   const gemini = await fakeGemini();
   const r = await relay({ PANO_DIR: await photos(), GEMINI_API_KEY: 'x', GEMINI_URL: gemini.url, MODERATION: 'on', MODERATION_QUIET_MS: '60000', MODERATION_MAX_WAIT_MS: '60000', SHARE_WAIT_MS: '4000' });
   t.after(async () => { await r.stop(); gemini.close(); });
+  const checks = () => gemini.calls.filter(c => c.model === 'decision').length; // (both models look each time)
   const at = '0.7545,0.5090,0.35', isBlue = async (extra: string) => { const [red, , blue] = await colour(await picture(r, at + extra)); return blue > 200 && red < 90; };
   const a = await r.person(PLACE), b = await r.person(PLACE);
   a.draw(await dab(0.735, 0.47, '#0000ff', 160));
@@ -86,16 +87,16 @@ test('sharing checks what was just drawn, so it\'s in the picture', async t => {
   const started = Date.now();
   assert.equal(await isBlue(''), false);
   assert.ok(Date.now() - started < 1500);
-  assert.equal(gemini.calls.length, 0);
+  assert.equal(checks(), 0);
   // a chat app asking for the picture does
   assert.equal(await isBlue('&v=1'), true);
-  assert.equal(gemini.calls.length, 1);
+  assert.equal(checks(), 1);
   assert.equal(await isBlue(''), true, 'and then it\'s checked for good');
   // again at once: no more checks
   a.draw(await dab(0.2, 0.2, '#0000ff', 160));
   await wait(300);
   await picture(r, `${at}&v=2`);
-  assert.equal(gemini.calls.length, 1);
+  assert.equal(checks(), 1);
   assert.equal(b.seen.size, 2);
 });
 

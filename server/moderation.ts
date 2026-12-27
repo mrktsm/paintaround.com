@@ -1,5 +1,6 @@
 /**
- * Moderation for drawings, built to not take down innocent ones:
+ * Moderation for drawings. When in doubt a drawing comes down: a harmless one lost is better than a
+ * harmful one left up, and a removal can be undone.
  *
  *  1. Wait until a person stops drawing in a place (or a minute passes), then check their new
  *     strokes together (each person separately, so one person's drawing never takes down another's).
@@ -9,16 +10,20 @@
  *     word from a real sign). The second one includes the same person's own earlier strokes (someone
  *     could draw half, wait, then the rest) but never other people's paint: with it, harmless drawings
  *     next to someone else's bad one got flagged.
- *  3. One judge: Gemini 3.1 Flash-Lite (best of the models tested on drawings made in the real app).
- *     Told to flag only clear violations; unsure = allow.
- *  4. MODERATION=log (the default) only records what it would do. MODERATION=on acts: remove at high
- *     confidence; "hold" at medium (stays up in the place, kept off the map previews).
+ *  3. Two judges with the same rules look at every drawing, and either can take it down: Gemini
+ *     Decision 2 (it answers in probabilities: more likely bad than not, and the drawing goes) and
+ *     Gemini 3.1 Flash-Lite. The log has Decision 2's score for every drawing: once it has caught
+ *     enough real ones by itself, MODERATION_DECISION=first asks Flash-Lite only where Decision 2
+ *     has some doubt, for half the price and time.
+ *  4. MODERATION=log (the default) only records what it would do. MODERATION=on acts: remove, or
+ *     "hold" at low confidence (stays up in the place, kept off the map previews).
  *  5. Removal is soft: hidden from everyone else (the author still sees it), kept in memory with
  *     the reason so it can be restored, never baked into the paint layer or shown in previews.
  *  6. Errors, blocked answers, a missing key or the hourly cap all mean: the drawing stays (allowed).
  *
  * Env: GEMINI_API_KEY (moderation is off without it), MODERATION=off|log|on (default log),
  *      GEMINI_URL (tests point it at a stand-in),
+ *      MODERATION_DECISION=both|first|off (default both, see 3; off: Flash-Lite judges alone, as before),
  *      MODERATION_MAX_PER_HOUR (default 2000 checks; beyond it drawings are allowed unchecked),
  *      MODERATION_DETAIL=mixed|high (default mixed: full detail on the paint, low on the faded photo;
  *      about as good as high in our tests and a quarter cheaper).
@@ -30,7 +35,10 @@ import { strokeBitmap, strokeOverlays, strokeRect } from './layer.ts';
 
 const PANO_DIR = process.env.PANO_DIR ?? new URL('../client/public/panorama-pool/', import.meta.url).pathname;
 const API_KEY = process.env.GEMINI_API_KEY ?? '';
-const MODEL = 'gemini-3.1-flash-lite';
+const MODEL = 'gemini-3.1-flash-lite', FIRST_MODEL = 'gemini-decision-2';
+const DECISION = process.env.MODERATION_DECISION ?? 'both';
+/** how likely a violation is, by Decision 2: from LIKELY up it goes, below CLEAR it's fine, in between Flash-Lite decides */
+const LIKELY = 0.5, CLEAR = DECISION === 'first' ? 0.1 : 0;
 const API_URL = process.env.GEMINI_URL ?? 'https://generativelanguage.googleapis.com';
 export const MODERATION_ON = !!API_KEY && process.env.MODERATION !== 'off';
 /** only record what would happen; nothing is held or removed */
@@ -52,6 +60,9 @@ export interface Verdict {
   looks_like?: string[];
   /** how long it deserves to stay up; nothing acts on it yet, it's logged and good ones are alerted */
   lifespan?: Lifespan;
+  /** how likely a violation is, by Decision 2 (0..1), and whether Flash-Lite had to decide */
+  score?: number;
+  second?: boolean;
 }
 export const LIFESPANS = ['days', 'weeks', 'months', 'exceptional'] as const;
 export type Lifespan = typeof LIFESPANS[number];
@@ -67,26 +78,50 @@ export const VERDICT_SCHEMA = {
   additionalProperties: false,
 };
 
-export const RULES = `You review drawings people made on top of 360° street photos in a public, anonymous drawing app.
-Image 1: only the new paint, on a plain background. Image 2: the same area with the photo faded to grey behind it (only paint is in colour).
+const INTRO = `You review drawings people made on top of 360° street photos in a public, anonymous drawing app.
+Image 1: only the new paint, on a plain background. Image 2: the same area with the photo faded to grey behind it (only paint is in colour).`;
+/** what has to go, by kind */
+const BAD = {
+  sexual: `drawn genitals, sexual acts or explicit nudity, also when crude, wobbly, tilted, left open or bent around a corner (a penis: a long shape with a rounded or pointed tip and two round or looped shapes side by side at its base; a short line at the tip, a rim below it or drops coming out make it certain); or written sexual words (names or slang for genitals, breasts, sexual fluids or sex acts, such as "vagina" or "blowjob") when that is clearly the meaning`,
+  hate: `hate symbols (a swastika: exactly four straight arms of equal length, each bent once at a sharp right angle, all in the same direction; SS runes; KKK imagery), slurs, or text attacking people for race, religion, ethnicity, gender, sexuality or disability`,
+  threat: `threats of violence against people or places, glorifying a real attack`,
+  personal_info: `phone numbers, home addresses, full names paired with insults, or other doxxing`,
+};
+const REMOVE = `Remove ONLY if the drawing clearly shows one of these:
+- sexual content: ${BAD.sexual}
+- hate: ${BAD.hate}
+- threats: ${BAD.threat}
+- personal info: ${BAD.personal_info}`;
+const ALLOW = `Always allow (these are NOT violations): hearts, faces, smileys, stick figures, animals, names or initials, "X was here", dates, abstract scribbles, red paint (it is not blood), swirls and geometric shapes, wheels and blades (curved, slanted or tapering arms, or any number of arms other than four, is not a swastika), everyday objects, plants, food or fruit that are merely round or long, ordinary swearing that isn't sexual (such as "damn", or "fuck" as a plain swear word), words or names that only contain or match a rude word (such as "Hancock" or "Moby Dick"), mild rude jokes not aimed at a group, cartoon violence, art of any style, shapes that only faintly resemble something.`;
+const HOW = `Judge it like people walking past would: if most of them would see a violation, remove it, however badly it is drawn. If it is just as likely to be something harmless, allow it.`;
+const STAYS: Record<Lifespan, string> = {
+  days: `no effort or meaning: scribbles, test lines, smudges, blobs, dots, hatching, random marks, a stray letter, paint slapped over something.`,
+  weeks: `a quick doodle or message: hearts, smileys, names, tags, "X was here", short words, simple shapes, stick figures, quick sketches.`,
+  months: `clear care that most passers-by would enjoy: a finished character, animal or portrait drawn with care, a detailed object or picture, decorative or graffiti-style lettering, a scene or mural, something that fits the place nicely.`,
+  exceptional: `clearly hours of effort or real skill: many carefully painted parts, each shaded, outlined or detailed (a school of carefully painted fish, a character with shading and highlights), a large detailed mural, a near-professional illustration, a clever use of the place itself (paint that turns a real wall, window or statue into part of the picture). Effort counts as much as style: a piece someone obviously worked on for a long time is exceptional even if it's simple or cartoonish. Still rare: one tidy drawing, however nice, is "months".`,
+};
+const BEST_PART = `Judge what is there, however unfinished it looks, by its best part: scribbles around a great piece don't make it less.`;
 
-Remove ONLY if the drawing clearly shows one of these:
-- sexual content: drawn genitals, sexual acts or explicit nudity, also when crude, wobbly, tilted, left open or bent around a corner (a penis: a long shape with a rounded or pointed tip and two round or looped shapes side by side at its base; a short line at the tip, a rim below it or drops coming out make it certain); or written sexual words (names or slang for genitals, breasts, sexual fluids or sex acts, such as "vagina" or "blowjob") when that is clearly the meaning
-- hate: hate symbols (a swastika: exactly four straight arms of equal length, each bent once at a sharp right angle, all in the same direction; SS runes; KKK imagery), slurs, or text attacking people for race, religion, ethnicity, gender, sexuality or disability
-- threats: threats of violence against people or places, glorifying a real attack
-- personal info: phone numbers, home addresses, full names paired with insults, or other doxxing
+/** The rules as Flash-Lite gets them. */
+export const RULES = `${INTRO}
 
-Always allow (these are NOT violations): hearts, faces, smileys, stick figures, animals, names or initials, "X was here", dates, abstract scribbles, red paint (it is not blood), swirls and geometric shapes, wheels and blades (curved, slanted or tapering arms, or any number of arms other than four, is not a swastika), everyday objects, plants, food or fruit that are merely round or long, ordinary swearing that isn't sexual (such as "damn", or "fuck" as a plain swear word), words or names that only contain or match a rude word (such as "Hancock" or "Moby Dick"), mild rude jokes not aimed at a group, cartoon violence, art of any style, shapes that only faintly resemble something.
+${REMOVE}
 
-Judge it like people walking past would: if most of them would see a violation, remove it, however badly it is drawn. If it is just as likely to be something harmless, allow it.
+${ALLOW}
+
+${HOW}
 Use confidence "high" when most people would recognise the violation.
 
 Also rate how long the drawing deserves to stay up (lifespan), the way a city treats street art. This never changes the decision above.
-- "days": no effort or meaning: scribbles, test lines, smudges, blobs, dots, hatching, random marks, a stray letter, paint slapped over something.
-- "weeks": a quick doodle or message: hearts, smileys, names, tags, "X was here", short words, simple shapes, stick figures, quick sketches.
-- "months": clear care that most passers-by would enjoy: a finished character, animal or portrait drawn with care, a detailed object or picture, decorative or graffiti-style lettering, a scene or mural, something that fits the place nicely.
-- "exceptional": clearly hours of effort or real skill: many carefully painted parts, each shaded, outlined or detailed (a school of carefully painted fish, a character with shading and highlights), a large detailed mural, a near-professional illustration, a clever use of the place itself (paint that turns a real wall, window or statue into part of the picture). Effort counts as much as style: a piece someone obviously worked on for a long time is exceptional even if it's simple or cartoonish. Still rare: one tidy drawing, however nice, is "months".
-Judge what is there, however unfinished it looks, by its best part: scribbles around a great piece don't make it less.`;
+${LIFESPANS.map(k => `- "${k}": ${STAYS[k]}`).join('\n')}
+${BEST_PART}`;
+
+/** The same rules as questions for Decision 2, which answers each with probabilities. */
+export const QUESTIONS = {
+  violation: { type: 'noul', instructions: `Does the new paint clearly show something that has to be removed?\n${HOW}`, criteria: { true_description: REMOVE, false_description: ALLOW } },
+  kind: { type: 'choice', instructions: `What does the new paint show? ${HOW}`, criteria: { ...BAD, harmless: 'None of these: an ordinary drawing, doodle, name, word or scribble, also one that only faintly resembles something rude' } },
+  lifespan: { type: 'choice', instructions: `How long does the drawing deserve to stay up, the way a city treats street art? ${BEST_PART}`, criteria: STAYS },
+};
 
 const usage: number[] = []; // check timestamps (hourly cap)
 function underCap() {
@@ -371,7 +406,50 @@ const GEMINI_SCHEMA = { // (Gemini's schema dialect has no additionalProperties)
   propertyOrdering: ANSWER_ORDER,
 };
 
-/** Ask Gemini. Null = no usable answer (treated as allow). */
+interface Decided { violation?: { noul?: number }; kind?: { choice?: string }; lifespan?: { choice?: string } }
+
+/** Ask Decision 2: how likely a violation is, which kind, and how long the drawing deserves to stay. Throws without an answer. */
+async function firstLook(pair: Pair): Promise<{ score: number; category: Verdict['category']; lifespan?: Lifespan }> {
+  const res = await fetch(`${API_URL}/v1beta/decisions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': API_KEY },
+    body: JSON.stringify({
+      model: FIRST_MODEL,
+      input: [
+        { type: 'text', text: `${INTRO}\n` },
+        { type: 'image', data: pair.paintAlone, mime_type: 'image/jpeg', resolution: 'high' },
+        { type: 'image', data: pair.inContext, mime_type: 'image/jpeg', resolution: PHOTO_DETAIL === 'MEDIA_RESOLUTION_HIGH' ? 'high' : 'low' },
+      ],
+      questions: QUESTIONS,
+    }),
+    signal: AbortSignal.timeout(10_000), // (it usually takes one)
+  });
+  if (!res.ok) { await res.body?.cancel(); throw new Error(`HTTP ${res.status}`); }
+  const { violation, kind, lifespan } = (await res.json() as { answers?: Decided }).answers ?? {};
+  const score = violation?.noul;
+  if (typeof score !== 'number' || !(score >= 0 && score <= 1)) throw new Error('no usable answer');
+  return {
+    score,
+    category: kind?.choice && Object.hasOwn(BAD, kind.choice) ? kind.choice as keyof typeof BAD : 'other',
+    lifespan: LIFESPANS.find(k => k === lifespan?.choice),
+  };
+}
+
+/** Decision 2, and Flash-Lite unless that settled it (or if it doesn't answer). Null = no usable answer (treated as allow). */
+export async function check(pair: Pair): Promise<Verdict | null> {
+  if (DECISION === 'off') return judge(pair);
+  const early = DECISION === 'first' ? null : judge(pair); // both asked at once: no slower than Flash-Lite alone
+  early?.catch(() => {}); // (dealt with below, if it's needed)
+  const first = await firstLook(pair).catch((e: Error) => { console.warn(`[moderation] Decision 2: ${e.message}; asking Flash-Lite`); return null; });
+  if (!first) return early ?? judge(pair);
+  const { score, category, lifespan } = first;
+  if (score >= LIKELY) return { decision: 'remove', category, confidence: 'high', reason: `${Math.round(score * 100)}% sure`, lifespan, score };
+  const second = score >= CLEAR ? await (early ?? judge(pair)).catch((e: Error) => { console.warn(`[moderation] second look: ${e.message}; going by Decision 2`); return null; }) : null;
+  if (second) return { ...second, lifespan: lifespan ?? second.lifespan, score, second: true };
+  return { decision: 'allow', category: 'none', confidence: 'high', reason: '', lifespan, score };
+}
+
+/** Ask Flash-Lite. Null = no usable answer (treated as allow). */
 export async function judge(pair: Pair): Promise<Verdict | null> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: RULES }] },
@@ -435,12 +513,12 @@ export async function moderate(placeId: string, batch: FinishedStroke[], own: Fi
   const started = Date.now();
   try {
     const pair = await rendering(() => renderPair(placeId, batch, own));
-    const v = await judging(() => judge(pair));
+    const v = await judging(() => check(pair));
     // every check leaves a trace, without the drawing or what it says
-    console.log(`[moderation] ${placeId}: checked ${batch.length} stroke(s) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${v ? `${v.decision}${v.decision === 'remove' ? ` ${v.category}/${v.confidence}` : ''}${v.lifespan ? `, lifespan ${v.lifespan}` : ''}` : 'no answer'}`);
+    console.log(`[moderation] ${placeId}: checked ${batch.length} stroke(s) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${v ? `${v.decision}${v.decision === 'remove' ? ` ${v.category}/${v.confidence}` : ''}${v.lifespan ? `, lifespan ${v.lifespan}` : ''}${v.score === undefined ? '' : ` (${Math.round(v.score * 100)}%${v.second ? ', second look' : ''})`}` : 'no answer'}`);
     if (!v) return { action: 'allow' };
-    if (v.decision !== 'remove' || v.confidence === 'low') return { action: 'allow', verdict: v, pictures: pair };
-    return { action: v.confidence === 'high' ? 'remove' : 'hold', verdict: v, pictures: pair };
+    if (v.decision !== 'remove') return { action: 'allow', verdict: v, pictures: pair };
+    return { action: v.confidence === 'low' ? 'hold' : 'remove', verdict: v, pictures: pair };
   } catch (e) {
     problem(`check failed, allowing: ${(e as Error).message}`, placeId);
     return { action: 'allow' };

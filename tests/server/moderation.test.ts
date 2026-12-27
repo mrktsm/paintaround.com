@@ -7,13 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dab, fakeGemini, fakeNtfy, panoDir, relay, until, wait, PLACE } from './helpers.ts';
 
-const RED = '#ff2020', BLUE = '#2020ff', GREEN = '#20ff20';
+const RED = '#ff2020', BLUE = '#2020ff', GREEN = '#20ff20', ORANGE = '#ff9020', PURPLE = '#ff20ff', CYAN = '#20ffff'; // (what each means to the judges: fakeGemini)
 
 async function setup(t: TestContext, env: Record<string, string> = {}) {
   const gemini = await fakeGemini(), ntfy = await fakeNtfy();
   const r = await relay({
     PANO_DIR: await panoDir(), GEMINI_API_KEY: 'test-key', GEMINI_URL: gemini.url, NTFY_TOPIC: 'secret-topic', NTFY_URL: ntfy.url,
-    MODERATION: 'on', MODERATION_QUIET_MS: '300', ...env,
+    MODERATION: 'on', MODERATION_QUIET_MS: '300', MODERATION_DECISION: 'first', ...env, // (first: one look at a clear drawing, so looks can be counted)
   });
   t.after(async () => { await r.stop(); gemini.close(); ntfy.close(); });
   const held = async () => await (await r.get('/internal/held')).json() as { id: string; removed: boolean; place: string }[];
@@ -40,6 +40,80 @@ test('a bad drawing goes for everyone but its author; a harmless one stays', asy
   assert.equal(ntfy.sent.length, 1);
 });
 
+test('as it comes, both look at every drawing and either can take it down', async t => {
+  const { r, gemini, held } = await setup(t, { MODERATION_DECISION: 'both' });
+  const [a, b, c, watcher] = [await r.person(), await r.person(), await r.person(), await r.person()];
+  const red = await dab(0.2, 0.5, RED), cyan = await dab(0.5, 0.5, CYAN), blue = await dab(0.8, 0.5, BLUE);
+  a.draw(red);
+  await until('Decision 2 takes one down', async () => (await held()).length === 1);
+  b.draw(cyan);
+  await until('Flash-Lite takes down one that Decision 2 finds fine', async () => (await held()).length === 2);
+  c.draw(blue);
+  await until('both look at a harmless one', () => gemini.calls.length === 6);
+  assert.deepEqual(gemini.calls.slice(4).map(x => x.model).sort(), ['decision', 'flash']);
+  await until('both bad ones are gone', () => !watcher.seen.has(red.id) && !watcher.seen.has(cyan.id));
+  assert.ok(watcher.seen.has(blue.id));
+  await until('the log has the scores', () => /remove other\/high.*\(2%, second look\)/.test(r.log) && /remove hate\/high.*\(97%\)/.test(r.log));
+});
+
+test('if Flash-Lite is down, Decision 2 still takes bad ones down', async t => {
+  const { r, gemini, held } = await setup(t, { MODERATION_DECISION: 'both' });
+  gemini.flashDown = true;
+  const a = await r.person();
+  const red = await dab(0.2, 0.5, RED);
+  a.draw(red, await dab(0.7, 0.5, BLUE));
+  await until('the bad one is caught', async () => (await held()).length);
+  await until('the harmless one is let through', () => r.log.includes('going by Decision 2') && r.log.includes('allow'), 25_000);
+  assert.deepEqual((await held()).map(h => h.id), [red.id]);
+});
+
+test('where Decision 2 has some doubt, Flash-Lite decides', async t => {
+  const { r, gemini, held } = await setup(t);
+  const [a, b, watcher] = [await r.person(), await r.person(), await r.person()];
+  const orange = await dab(0.2, 0.5, ORANGE), purple = await dab(0.7, 0.5, PURPLE);
+  a.draw(orange);
+  await until('both look at it', () => gemini.calls.length === 2);
+  assert.deepEqual(gemini.calls.map(c => c.model), ['decision', 'flash']);
+  b.draw(purple);
+  await until('the bad one is caught', async () => (await held()).length);
+  await until('it goes', () => !watcher.seen.has(purple.id));
+  assert.deepEqual((await held()).map(h => h.id), [purple.id]);
+  assert.ok(watcher.seen.has(orange.id));
+  a.draw(await dab(0.45, 0.5, BLUE));
+  await until('a clear one is checked', () => gemini.calls.length === 5);
+  await wait(400);
+  assert.equal(gemini.calls.length, 5, 'by Decision 2 alone');
+});
+
+test('a flag at medium confidence comes down too; at low it only stays off the map', async t => {
+  const { r, gemini, ntfy, held } = await setup(t, { MODERATION_DECISION: 'off' });
+  const [a, b, watcher] = [await r.person(), await r.person(), await r.person()];
+  const medium = await dab(0.2, 0.5, RED), low = await dab(0.7, 0.5, RED);
+  gemini.confidence = 'medium';
+  a.draw(medium);
+  await until('it is caught', async () => (await held()).length);
+  gemini.confidence = 'low';
+  b.draw(low);
+  await until('there are two alerts', () => ntfy.sent.length === 2);
+  assert.match(ntfy.sent[1].title, /held off the map/);
+  assert.deepEqual([watcher.seen.has(medium.id), watcher.seen.has(low.id)], [false, true]);
+  assert.deepEqual(gemini.calls.map(c => c.model), ['flash', 'flash'], 'MODERATION_DECISION=off asks only Flash-Lite');
+});
+
+test('if Decision 2 is down, Flash-Lite checks on its own', async t => {
+  const { r, gemini, ntfy, held } = await setup(t);
+  gemini.decisionDown = true;
+  const a = await r.person();
+  const red = await dab(0.2, 0.5, RED), blue = await dab(0.7, 0.5, BLUE);
+  a.draw(red, blue);
+  await until('the bad one is caught', async () => (await held()).length);
+  await until('both are checked', () => gemini.calls.length === 2);
+  assert.deepEqual((await held()).map(h => h.id), [red.id]);
+  await until('an alert', () => ntfy.sent.length);
+  assert.match(ntfy.sent[0].title, /removed/);
+  assert.ok(!r.log.includes('test-key'));
+});
+
 test('a drawing rated exceptional sends an alert with its pictures; a doodle does not', async t => {
   const { r, ntfy } = await setup(t);
   const [a, b] = [await r.person(), await r.person()];
@@ -49,7 +123,7 @@ test('a drawing rated exceptional sends an alert with its pictures; a doodle doe
   await wait(800);
   assert.equal(ntfy.sent.length, 1);
   assert.match(ntfy.sent[0].title, /exceptional/);
-  assert.match(ntfy.sent[0].message, /a mural/);
+  assert.match(ntfy.sent[0].message, /a drawing at test-place/);
   assert.ok(ntfy.sent[0].bytes > 1000);
 });
 
@@ -174,5 +248,5 @@ test('the log never says what was drawn', async t => {
   a.draw(await dab(0.2, 0.5, RED));
   await until('it is logged', () => r.log.includes('removed 1 stroke'));
   assert.match(r.log, new RegExp(`${PLACE}: checked 1 stroke`));
-  assert.ok(!r.log.includes('red paint') && !r.log.includes('a dab'));
+  assert.ok(!r.log.includes('bad paint') && !r.log.includes('a dab'));
 });

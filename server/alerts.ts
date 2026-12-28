@@ -55,14 +55,14 @@ async function sideBySide(a: string, b: string): Promise<Buffer> {
 }
 
 let lastProblem = 0;
-/** Drawings are going unchecked (no credit, limits, errors): says so at most once an hour. */
+/** Drawings can't be checked (no credit, limits, errors): says so at most once an hour. */
 export async function alertProblem(what: string): Promise<void> {
   if (!TOPIC || Date.now() - lastProblem < 3_600_000) return;
   lastProblem = Date.now();
   try {
     const res = await fetch(`${BASE}/${TOPIC}`, {
       method: 'POST',
-      headers: { Title: 'paintaround.com: some drawings are not being checked', Tags: 'warning' },
+      headers: { Title: 'paintaround.com: drawings are waiting to be checked', Tags: 'warning' },
       body: plain(what, 300),
       signal: AbortSignal.timeout(20_000),
     });

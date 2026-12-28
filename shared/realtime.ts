@@ -2,9 +2,9 @@
  * Live drawing protocol, shared by the browser (client/src/realtime) and the server (server/realtime.ts).
  * JSON over one WebSocket at /ws. One room per panorama; positions are panorama "basic" coords
  * (u, v in [0, 1]) so every viewer projects them to their own camera.
- * Nothing touches disk: a room's drawings live in server memory while the server runs. Fresh
- * strokes stay separate for a few minutes (undo, erase); then the server flattens them into the
- * room's paint layer (PAINT_LAYER tiles), which clients load as cached images.
+ * A room's drawings live in server memory, saved to disk every little while (server/snapshots.ts).
+ * Fresh strokes stay separate for a few minutes (undo, erase), less in a busy place; then the server
+ * flattens them into the room's paint layer (PAINT_LAYER tiles), which clients load as cached images.
  */
 
 export type ToolType = 'pencil' | 'marker' | 'crayon' | 'fountainPen' | 'watercolor';
@@ -76,21 +76,28 @@ export type RelayedMessage = Exclude<ClientMessage, { t: 'join' }> & { from: str
 
 export type ServerMessage =
   | { t: 'welcome'; you: string; room: string; peers: Peer[]; strokes: FinishedStroke[]; layer?: LayerTiles }
+  /** no room in here: this is what it looks like now, and a welcome follows once someone leaves */
+  | { t: 'full'; room: string; strokes: FinishedStroke[]; layer?: LayerTiles }
   /** these strokes are now part of the paint layer: these tiles changed (new versions) */
   | { t: 'flattened'; ids: string[]; tiles: LayerTiles }
   | { t: 'peer_join'; peer: Peer }
   | { t: 'peer_leave'; id: string }
-  | { t: 'error'; reason: string }
   | RelayedMessage;
+/** What people do at the moment comes several messages at a time, your own among them (skip those). */
+export type ServerData = ServerMessage | ServerMessage[];
 
 export const LIMITS = {
   /** largest single message (a finished stroke bitmap is the big one) */
   maxMessageBytes: 4 * 1024 * 1024,
-  maxPeersPerRoom: 50,
-  /** finished strokes kept per room for people who join later */
-  maxStrokesPerRoom: 400,
-  maxRoomStrokeBytes: 64 * 1024 * 1024,
+  /** a finished stroke's bitmap, unpacked (the whole paint layer has 8 million) */
+  maxStrokePixels: 16e6,
+  /** people drawing in one place together; more can watch it as it was when they came, until someone leaves */
+  maxPeersPerRoom: 200,
+  /** people shown moving at once in a place (everyone's finished strokes always show) */
+  maxMoving: 30,
   /** per connection: messages per second (cursor ~20/s + stroke points ~20/s fit easily) */
   messagesPerSecond: 80,
   finishedStrokesPerMinute: 120,
+  /** all of one person's bitmaps in a minute, unpacked */
+  strokePixelsPerMinute: 100e6,
 } as const;

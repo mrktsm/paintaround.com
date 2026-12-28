@@ -155,7 +155,10 @@ const setMapKept = (on: boolean) => { if (on !== mapKept) { mapKept = on; keptLi
 export const mapKeptUnderPlace = (): boolean => mapKept;
 export function onMapKeptChange(listener: () => void): () => void { keptListeners.add(listener); return () => keptListeners.delete(listener); }
 /** the place's photo is up: the map can go */
-export function placeArrived(): void { setMapKept(false); }
+export function placeArrived(): void { leaving = undefined; setMapKept(false); }
+/** the place you're leaving right now (the map may only be made now, if you came by a link: it opens there) */
+export const leavingPlace = (): string | undefined => leaving;
+let leaving: string | undefined;
 let backFrom: { id: string; at: LookingAt } | null = null;
 /** the place opening from a dive: where it landed looking, and that last frame (shown until the photo's up) */
 export function takeHandover(id: string | undefined): { at: LookingAt; landed: Promise<void> } | null {
@@ -163,11 +166,11 @@ export function takeHandover(id: string | undefined): { at: LookingAt; landed: P
   handover = null;
   return h;
 }
-/** leaving a place: where you were looking, so rising out starts there */
 /** leaving a place you dived into: the map comes back under it (drawn at where you're looking) and
  * starts rising at once, while the place's controls are still on show (they go a moment later) */
 export function leavePlace(id: string, at: LookingAt | null): void {
   if (at) backFrom = { id, at };
+  leaving = id;
   setMapKept(true);
   riseListeners.forEach(l => l(id));
 }

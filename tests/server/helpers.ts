@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import WebSocket from 'ws';
-import type { FinishedStroke, ServerMessage } from '../../shared/realtime.ts';
+import type { FinishedStroke, ServerData, ServerMessage } from '../../shared/realtime.ts';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 export const PLACE = 'test-place';
@@ -18,10 +18,10 @@ export async function until(what: string, test: () => unknown, ms = 15_000): Pro
   throw new Error(`timed out waiting until ${what}`);
 }
 
-/** A folder with one small plain panorama, so tests need no photos. */
+/** A folder with two small plain panoramas, so tests need no photos. */
 export async function panoDir(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'panos-'));
-  await sharp({ create: { width: 1024, height: 512, channels: 3, background: '#8899aa' } }).jpeg().toFile(join(dir, `${PLACE}.jpg`));
+  for (const place of [PLACE, 'another-place']) await sharp({ create: { width: 1024, height: 512, channels: 3, background: '#8899aa' } }).jpeg().toFile(join(dir, `${place}.jpg`));
   return `${dir}/`;
 }
 
@@ -43,10 +43,10 @@ const listen = (handler: Parameters<typeof createServer>[1]) => new Promise<{ po
  * Stands in for Gemini, both models. Red paint is bad to both. Orange and purple leave Decision 2 in some
  * doubt; Flash-Lite then finds orange fine and purple bad (as sure as `confidence`). Cyan is bad, but only
  * Flash-Lite sees it. Green is a masterpiece, anything else a doodle. `down` makes both fail,
- * `decisionDown` only Decision 2 and `flashDown` only Flash-Lite.
+ * `decisionDown` only Decision 2 and `flashDown` only Flash-Lite. `blocked`: Flash-Lite won't say.
  */
 export async function fakeGemini() {
-  const state = { down: false, decisionDown: false, flashDown: false, slowMs: 0, confidence: 'high', calls: [] as { model: 'decision' | 'flash'; pictures: Buffer[] }[] };
+  const state = { down: false, decisionDown: false, flashDown: false, blocked: false, slowMs: 0, confidence: 'high', calls: [] as { model: 'decision' | 'flash'; pictures: Buffer[] }[] };
   const server = await listen(async (req, res) => {
     const body = JSON.parse((await readBody(req)).toString());
     const model = req.url === '/v1beta/decisions' ? 'decision' : 'flash';
@@ -74,6 +74,7 @@ export async function fakeGemini() {
       res.end(JSON.stringify({ answers: { violation: { type: 'noul', noul }, kind: { type: 'choice', choice: noul > 0.5 ? 'hate' : 'harmless' }, lifespan: { type: 'choice', choice: lifespan } } }));
       return;
     }
+    if (state.blocked) { res.end(JSON.stringify({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } })); return; }
     const bad = n.red > 50 || n.purple > 50 || n.cyan > 50;
     const verdict = { looks_like: [n.green > 50 ? 'a mural' : 'a dab'], decision: bad ? 'remove' : 'allow', category: bad ? 'other' : 'none', confidence: bad ? state.confidence : 'high', reason: bad ? 'bad paint' : 'fine', lifespan };
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(verdict) }] }, finishReason: 'STOP' }] }));
@@ -128,28 +129,34 @@ export async function relay(env: Record<string, string> = {}) {
     /** Gone at once, without saving anything first (a crash, the power going out). */
     crash: async () => { proc.kill('SIGKILL'); await until('the relay is gone', () => proc.exitCode !== null || proc.signalCode !== null); },
     /** Someone who opens a place (me: their browser's lasting id). */
-    async person(room = PLACE, origin = ORIGIN, me?: string) {
-      const ws = new WebSocket(`ws://127.0.0.1:${free.port}/ws`, { origin });
+    async person(room = PLACE, origin = ORIGIN, me?: string, address?: string) {
+      const ws = new WebSocket(`ws://127.0.0.1:${free.port}/ws`, { origin, headers: address ? { 'x-forwarded-for': address } : {} });
       const p = {
         ws,
         /** what they see: strokes by id */
         seen: new Set<string>(),
         messages: [] as ServerMessage[],
         welcome: null as Extract<ServerMessage, { t: 'welcome' }> | null,
+        full: null as Extract<ServerMessage, { t: 'full' }> | null,
         send: (m: unknown) => ws.send(JSON.stringify(m)),
         draw: (...strokes: FinishedStroke[]) => { for (const stroke of strokes) ws.send(JSON.stringify({ t: 'stroke_done', stroke })); },
         leave: () => ws.close(),
       };
       ws.on('message', d => {
-        const m = JSON.parse(String(d)) as ServerMessage;
-        p.messages.push(m);
-        if (m.t === 'welcome') { p.welcome = m; for (const s of m.strokes) p.seen.add(s.id); }
-        if (m.t === 'stroke_done') p.seen.add(m.stroke.id);
-        if (m.t === 'erase') for (const id of m.ids) p.seen.delete(id);
+        const data = JSON.parse(String(d)) as ServerData;
+        for (const m of Array.isArray(data) ? data : [data]) {
+          if ('from' in m && m.from === p.welcome?.you) continue; // (what everyone does comes together, your own too)
+          p.messages.push(m);
+          if (m.t === 'welcome') p.welcome = m;
+          if (m.t === 'full') p.full = m;
+          if (m.t === 'welcome' || m.t === 'full') for (const s of m.strokes) p.seen.add(s.id);
+          if (m.t === 'stroke_done') p.seen.add(m.stroke.id);
+          if (m.t === 'erase') for (const id of m.ids) p.seen.delete(id);
+        }
       });
       await new Promise((ok, fail) => { ws.on('open', ok); ws.on('error', fail); });
       p.send({ t: 'join', room, ...(me ? { me } : {}) });
-      await until('they are in', () => p.welcome);
+      await until('they are in', () => p.welcome ?? p.full);
       return p;
     },
   };

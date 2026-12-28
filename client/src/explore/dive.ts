@@ -203,6 +203,15 @@ const PLACE_MS = 750; // (the easing barely moves in its last third of a second:
 const RISE_MS = 2300;
 /** past this, at least near the ground, the map can't follow: we draw with our own camera */
 const MAP_PITCH = 84;
+/** from here down the 3D covers the whole screen: the map behind it stays as it is. Tilted along to eye
+ * level it asked for a hundred tiles out to the horizon, none of them ever seen, which pushed out the ones
+ * it needs to rise again (Dec 2026), metres */
+const COVERED_M = 4;
+/** how long slow frames may hold a move up, in all, ms (see run) */
+const SLACK_MS = 250;
+/** rising, the map's roads and labels come back this long before it's there: it barely moves by then, and
+ * they take a slow frame or two */
+const LABELS_MS = 600;
 /** the viewer's field of view (top to bottom) at a zoom: 90° at 0, each step halves tan(fov / 2) */
 const viewerFov = (zoom: number) => 2 * Math.atan(1 / 2 ** zoom) * 180 / Math.PI;
 
@@ -424,6 +433,11 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         g.drawElements(g.TRIANGLES, sh0.ceiling, g.UNSIGNED_INT, (sh0.count + sh0.curtains) * 4);
         g.disable(g.CULL_FACE);
       }
+      const under = sh0.roofM === null ? 0 : 1 - smoothstep(sh0.roofM - 0.6, sh0.roofM + 0.2, state.alt); // (under the roof yet?)
+      if (sh0.beams > 0 && under > 0.01) {
+        g.uniform1f(loc.u_opacity, opacity * under);
+        g.drawElements(g.TRIANGLES, sh0.beams, g.UNSIGNED_INT, (sh0.count + sh0.curtains + sh0.ceiling) * 4);
+      }
       g.bindVertexArray(null);
     },
   });
@@ -453,6 +467,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   // (as if out of their zoom range: switching their visibility had the map load all its tiles again)
   const overlays = map.getLayersOrder().map(id => map.getLayer(id)!).filter(l => l.type !== 'raster' && l.type !== 'background' && l.type !== 'custom').map(layer => ({ layer, minzoom: layer.minzoom }));
   let overlaysShown = true;
+  /** they wait (rising) */
+  let holdOverlays = false;
   const showOverlays = (on: boolean) => {
     if (on === overlaysShown) return;
     overlaysShown = on;
@@ -465,11 +481,15 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const place3 = (p: Pose) => {
     const fov = mix(before.fov, landFov, Math.min(1, Math.max(0, p.pitch / 90)));
     state.fov = fov; state.alt = p.alt;
-    map.setVerticalFieldOfView(fov);
-    state.own = p.pitch > MAP_PITCH ? p : null;
-    const { elevation, ...cam } = map.calculateCameraOptionsFromCameraLngLatAltRotation([p.lng, p.lat], p.alt, p.bearing, Math.min(p.pitch, MAP_PITCH));
-    void elevation; // jumpTo crashes on it without terrain
-    map.jumpTo({ ...cam, roll: 0 });
+    const covered = p.alt < COVERED_M;
+    state.own = covered || p.pitch > MAP_PITCH ? p : null;
+    if (covered) map.triggerRepaint();
+    else {
+      map.setVerticalFieldOfView(fov);
+      const { elevation, ...cam } = map.calculateCameraOptionsFromCameraLngLatAltRotation([p.lng, p.lat], p.alt, p.bearing, Math.min(p.pitch, MAP_PITCH));
+      void elevation; // jumpTo crashes on it without terrain
+      map.jumpTo({ ...cam, roll: 0 });
+    }
     // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
     state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
     const away = Math.hypot(distanceTo(p), p.alt - EYE);
@@ -485,7 +505,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     state.curtains = smoothstep(0.55, 0.9, state.round);
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
-    showOverlays(p.alt > 400);
+    showOverlays(p.alt > 400 && !holdOverlays);
   };
 
   /**
@@ -585,9 +605,12 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   /** false: stopped (the 3D couldn't be had) */
   const run = (path: Path & { top: number }, from: number, to: number, ms: number, onStep?: (at: number, left: number) => void, easing = ease) => new Promise<boolean>(resolve => {
     cancelAnimationFrame(anim);
-    let t = 0, last = performance.now();
+    let t = 0, last = performance.now(), slack = SLACK_MS;
     const step = (now: number) => {
-      const dt = Math.min(now - last, 50); // a long frame doesn't jump ahead
+      // a long frame doesn't jump ahead, up to a point: after that it keeps time. (Never catching up, a
+      // busy computer played it in slow motion: leaving a place took 15 seconds, stuck, Dec 2026)
+      const late = Math.min(slack, Math.max(0, now - last - 50)), dt = Math.max(0, now - last - late);
+      slack -= late;
       last = now;
       if (failed) { resolve(false); return; }
       hurry += (hurryFor(path.top) - hurry) * (1 - Math.exp(-dt / 150)); // (known once the shell is in, up high)
@@ -666,6 +689,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const up = swoopFrom({ lng: top.lng, lat: top.lat, alt: top.alt, bearing: top.bearing, pitch: 0 }, here.bearing);
       const fromHere = { top: up.top, at: (s: number) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
       state.ends = 1;
+      holdOverlays = true;
       hurry = hurryFor(up.top);
       place3(fromHere.at(1));
       map.redraw(); // that first frame before the map shows, not the one it was hidden with
@@ -673,7 +697,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const tell = () => { if (!map0) { map0 = true; onMap?.(); } };
       // off promptly (it's what you asked for), settling as it reaches the map: with the dive's slow
       // start it barely moved for most of a second
-      await run(fromHere, 1, 0, RISE_MS, at => { if (fromHere.at(at).alt > STREET_M) tell(); }, riseEase);
+      await run(fromHere, 1, 0, RISE_MS, (at, left) => {
+        if (fromHere.at(at).alt > STREET_M) tell();
+        if (left < LABELS_MS) holdOverlays = false;
+      }, riseEase);
       tell();
     },
     remove() {

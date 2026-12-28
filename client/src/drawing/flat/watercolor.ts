@@ -65,7 +65,7 @@ export class WatercolorBrush {
     this._offscreen = document.createElement('canvas');
     this._offscreen.width = canvasWidth || 1920;
     this._offscreen.height = canvasHeight || 1080;
-    this._offCtx = this._offscreen.getContext('2d')!;
+    this._offCtx = this._offscreen.getContext('2d', { willReadFrequently: true })!; // (the brush works on its pixels)
 
     this._updateBounds(screenX, screenY);
   }

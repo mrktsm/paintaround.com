@@ -1,6 +1,8 @@
 import type { CursorState } from "../../../shared/realtime";
 import { SurfaceDecal, surfaceRing } from "../deep/surfaceDecal";
+import { cursorPaths, OCCLUDED_CURSOR_DASH, surfaceCursorOutline, type BasicPoint } from "./cursorSurface";
 import type { Scene } from "./scene";
+import type { DecalState } from "./surfaceStrokes";
 
 /** Other people's rings fade in/out over this long instead of popping. */
 const FADE_MS = 250;
@@ -29,9 +31,11 @@ interface Ring {
   /** where it's drawn now (u, v, radius), to skip rebuilding when nothing moved */
   shown: [number, number, number] | null;
   pts: [number, number][];
+  occluded?: boolean[];
   paint: string | null;
   path: SVGPathElement;
   halo: SVGPathElement;
+  dashed: SVGPathElement;
   timer: ReturnType<typeof setTimeout>;
   /** set while fading out; cleared if the cursor comes back before it's gone */
   fadeOut: ReturnType<typeof setTimeout> | null;
@@ -48,10 +52,12 @@ export class PeerCursors {
   private readonly rings = new Map<string, Ring>();
   private svg: SVGSVGElement | null = null;
   private readonly scene: Scene;
+  private readonly activeStroke: (id: string) => DecalState | undefined;
   private frame = 0;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, activeStroke: (id: string) => DecalState | undefined) {
     this.scene = scene;
+    this.activeStroke = activeStroke;
   }
 
   private layer(): SVGSVGElement {
@@ -80,14 +86,19 @@ export class PeerCursors {
       const path = document.createElementNS(NS, "path") as SVGPathElement;
       path.setAttribute("stroke-width", "1.5");
       path.setAttribute("stroke-linejoin", "round");
+      const dashed = path.cloneNode() as SVGPathElement;
+      dashed.setAttribute("fill", "none");
+      dashed.setAttribute("stroke-dasharray", OCCLUDED_CURSOR_DASH);
+      dashed.setAttribute("stroke-opacity", "0.65");
+      dashed.dataset.peerOccluded = id;
       // fade in: start transparent, ease to visible next frame
-      for (const el of [halo, path]) {
+      for (const el of [halo, path, dashed]) {
         el.style.transition = `opacity ${FADE_MS}ms ease`;
         el.style.opacity = "0";
       }
-      svg.append(halo, path);
-      requestAnimationFrame(() => { halo.style.opacity = "1"; path.style.opacity = "1"; });
-      rc = { samples: [], shown: null, pts: [], paint: null, path, halo, timer: setTimeout(() => {}, 0), fadeOut: null, hiding: null };
+      svg.append(dashed, halo, path);
+      requestAnimationFrame(() => { halo.style.opacity = "1"; path.style.opacity = "1"; dashed.style.opacity = "1"; });
+      rc = { samples: [], shown: null, pts: [], paint: null, path, halo, dashed, timer: setTimeout(() => {}, 0), fadeOut: null, hiding: null };
       this.rings.set(id, rc);
     } else if (rc.hiding) {
       clearTimeout(rc.hiding);
@@ -99,11 +110,14 @@ export class PeerCursors {
       rc.fadeOut = null;
       rc.halo.style.opacity = "1";
       rc.path.style.opacity = "1";
+      rc.dashed.style.opacity = "1";
     }
     rc.paint = c.paint;
     // Ring = this person's colour only, never their paint (like tldraw/Figma: identity on the
     // cursor, content colour only in the stroke itself). Their paint shows once they draw.
-    rc.path.setAttribute("stroke", this.colors.get(id) ?? "#ffffff");
+    const color = this.colors.get(id) ?? "#ffffff";
+    rc.path.setAttribute("stroke", color);
+    rc.dashed.setAttribute("stroke", color);
     rc.path.setAttribute("fill", "none");
     rc.path.dataset.peer = id;
     clearTimeout(rc.timer);
@@ -114,7 +128,7 @@ export class PeerCursors {
     const fresh = !rc.samples.length;
     rc.samples.push({ t: now, u: c.u, v: c.v, radius: c.radius });
     if (rc.samples.length > KEEP) rc.samples.shift();
-    if (fresh) this.shape(rc, c.u, c.v, c.radius); // first sighting: right where they are
+    if (fresh) this.shape(id, rc, c.u, c.v, c.radius); // first sighting: right where they are
     this.frame ||= requestAnimationFrame(this.tick);
   }
 
@@ -123,7 +137,7 @@ export class PeerCursors {
     this.frame = 0;
     const now = performance.now();
     let moving = false;
-    for (const rc of this.rings.values()) {
+    for (const [id, rc] of this.rings) {
       const s = rc.samples;
       if (!s.length) continue;
       // a little behind their latest position: about one and a half of their usual gaps
@@ -145,19 +159,21 @@ export class PeerCursors {
         radius = a.radius + (b.radius - a.radius) * k;
       }
       const shown = rc.shown;
-      if (!shown || shown[0] !== u || shown[1] !== v || shown[2] !== radius) this.shape(rc, u, v, radius);
+      if (!shown || shown[0] !== u || shown[1] !== v || shown[2] !== radius) this.shape(id, rc, u, v, radius);
     }
     if (moving) this.frame = requestAnimationFrame(this.tick);
   };
 
   /** Build their ring at (u, v) on the surface and draw it. */
-  private shape(rc: Ring, u: number, v: number, radius: number): void {
+  private shape(id: string, rc: Ring, u: number, v: number, radius: number): void {
     rc.shown = [u, v, radius];
     // ring in panorama coords on the surface, sized from their brush angle at our zoom
     const { radPerPx, deep } = this.scene;
     const radiusPx = Math.max(2, radius / radPerPx);
-    let pts: [number, number][] = [];
-    if (deep) {
+    const active = this.activeStroke(id);
+    const outline = deep && (active || rc.paint) ? surfaceCursorOutline(deep, [u, v], radiusPx, radPerPx, active) : null;
+    let pts = outline?.points ?? [];
+    if (!pts.length && deep) {
       const decal = SurfaceDecal.create(deep, u, v, radPerPx);
       if (decal) pts = surfaceRing(deep, decal.basis, radiusPx * decal.basis.s, 64);
     }
@@ -170,36 +186,30 @@ export class PeerCursors {
       }
     }
     rc.pts = pts;
+    rc.occluded = outline?.occluded;
     this.place(rc);
   }
 
   private place(rc: Ring): void {
     const sync = this.scene.projection();
     if (!sync) return;
-    let d = "";
-    let pen = false;
-    let shown = 0;
-    for (const p of rc.pts) {
-      let sp: number[] | null = null;
+    const projected = rc.pts.map((p): BasicPoint | null => {
       try {
-        sp = sync.proj.basicToCanvas(p, sync.container, sync.renderCamera, sync.transform);
+        const sp = sync.proj.basicToCanvas(p, sync.container, sync.renderCamera, sync.transform);
+        return sp ? [sp[0], sp[1]] : null;
       } catch {
-        sp = null;
+        return null;
       }
-      if (!sp) { pen = false; continue; }
-      d += `${pen ? "L" : "M"}${sp[0].toFixed(1)},${sp[1].toFixed(1)}`;
-      pen = true;
-      shown++;
-    }
-    // looking elsewhere: their cursor simply isn't on our screen
-    if (shown && shown === rc.pts.length) d += "Z";
-    rc.path.setAttribute("d", d);
-    rc.halo.setAttribute("d", d);
+    });
+    const { solid, dashed } = cursorPaths(projected, rc.occluded);
+    rc.path.setAttribute("d", solid);
+    rc.halo.setAttribute("d", solid);
+    rc.dashed.setAttribute("d", dashed);
   }
 
   /** The camera moved (or zoomed: the ring's size depends on it): keep every ring on its spot in the scene. */
   reproject(): void {
-    for (const rc of this.rings.values()) if (rc.shown) this.shape(rc, ...rc.shown);
+    for (const [id, rc] of this.rings) if (rc.shown) this.shape(id, rc, ...rc.shown);
   }
 
   /** They hid their ring (finger lifted, over the sky): it goes unless it's back within HIDE_GRACE_MS. */
@@ -219,12 +229,14 @@ export class PeerCursors {
       if (rc.fadeOut) clearTimeout(rc.fadeOut);
       rc.path.remove();
       rc.halo.remove();
+      rc.dashed.remove();
       if (this.rings.get(id) === rc) this.rings.delete(id);
     };
     if (instant) return drop();
     if (rc.fadeOut) return; // already fading
     rc.halo.style.opacity = "0";
     rc.path.style.opacity = "0";
+    rc.dashed.style.opacity = "0";
     rc.fadeOut = setTimeout(drop, FADE_MS);
   }
 

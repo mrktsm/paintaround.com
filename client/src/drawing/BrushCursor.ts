@@ -1,7 +1,9 @@
 import { reliefFor } from "../deep/paintSurface";
 import { shadeRegion } from "../deep/strokeShading";
 import { SurfaceDecal, surfaceRing } from "../deep/surfaceDecal";
+import { cursorPaths, OCCLUDED_CURSOR_DASH, surfaceCursorOutline, type BasicPoint } from "./cursorSurface";
 import type { Scene } from "./scene";
+import type { DecalState } from "./surfaceStrokes";
 
 /** Your own cursor: a circle the size of the brush, wrapped onto the surface under the pointer. */
 export class BrushCursor {
@@ -9,11 +11,13 @@ export class BrushCursor {
   private layer: HTMLDivElement | null = null;
   private svg: SVGSVGElement | null = null;
   private paths: SVGPathElement[] = [];
+  private dashedPaths: SVGPathElement[] = [];
   /** Lit preview of the paint inside the outline: the stroke's colour × the panorama's lighting. */
   private fill: HTMLCanvasElement | null = null;
   private fillColor: string | null = null;
   /** The outline in panorama coords. */
-  private anchor: { pts: [number, number][]; dot: boolean } | null = null;
+  private anchor: { pts: BasicPoint[]; dot: boolean; focus?: BasicPoint; occluded?: boolean[]; allowsPaint?: (u: number, v: number) => boolean | number } | null = null;
+  private pointer: { x: number; y: number; radius: number } | null = null;
   /** Set when the camera moved since the last mouse move (the outline drifted off the pointer). */
   private cameraMoved = false;
   /** Screen centre of the outline as last drawn (for the glide back to the pointer). */
@@ -26,16 +30,31 @@ export class BrushCursor {
 
   /**
    * Show the brush outline at a screen point. radius = brush radius in screen px where a fresh
-   * stroke would start; sizeAt = the size (world units per px) a stroke in progress paints at there.
+   * stroke would start; active supplies the current stroke's scale and surface.
    * With depth data the circle is laid on the surface (ellipse on the ground or an angled wall),
    * matching how the stroke will actually land.
    * fillColor = paint colour to preview inside the outline, lit like a real stroke (shadow, sun,
    * surface texture); null = outline only (while drawing, rainbow, no colour).
    */
-  show(pixelX: number, pixelY: number, radius: number, fillColor: string | null, sizeAt: (u: number, v: number) => number | null): void {
+  show(pixelX: number, pixelY: number, radius: number, fillColor: string | null, active: DecalState | null): void {
     this.build();
     const layer = this.layer!;
     this.fillColor = fillColor;
+    this.pointer = { x: pixelX, y: pixelY, radius };
+    const b = this.scene.toPanorama(pixelX, pixelY);
+    const deep = this.scene.deep;
+    if (b && deep && (active || (fillColor && fillColor !== "rainbow")) && (!this.scene.isSky(...b) || active)) {
+      const outline = surfaceCursorOutline(deep, b, radius, this.scene.radPerPx, active);
+      if (outline) {
+        // Keep the ring under the pointer and clip only its paint preview.
+        this.cameraMoved = false;
+        layer.style.transition = "";
+        layer.style.transform = "";
+        this.anchor = { pts: outline.points, dot: false, focus: b, occluded: outline.occluded, allowsPaint: outline.allowsPaint };
+        this.reproject(true);
+        return;
+      }
+    }
     if (this.cameraMoved && this.center && layer.style.display !== "none") {
       // The outline was pinned to the scene while the camera moved, so it's away from the pointer.
       // Glide it back (offset the layer by the old position, then transition the offset to zero).
@@ -50,21 +69,19 @@ export class BrushCursor {
     const N = 64;
     // Outline built in panorama (basic) coords on the surface under the pointer, then projected.
     const anchor: [number, number][] = [];
-    const b = this.scene.toPanorama(pixelX, pixelY);
-    if (b && this.scene.isSkyAt(pixelX, pixelY)) {
+    if (b && this.scene.isSky(...b)) {
       // Can't paint on the sky: just a small faded dot (a circle would suggest a surface).
       this.anchor = { pts: [b], dot: true };
       this.reproject(true);
       return;
     }
-    const deep = this.scene.deep;
     if (b && deep) {
       const decal = SurfaceDecal.create(deep, b[0], b[1], this.scene.radPerPx);
       if (decal) {
         // walk the ring out along the real surface so it rides over bumps/corners like the paint
         // mid-stroke, show the size the active stroke will actually paint at here
         const basis = decal.basis;
-        const s = sizeAt(b[0], b[1]) ?? basis.s;
+        const s = active?.geo.worldPerPxAt(...b) ?? basis.s;
         anchor.push(...surfaceRing(deep, basis, radius * s, N));
       }
     }
@@ -86,6 +103,13 @@ export class BrushCursor {
     this.reproject(true);
   }
 
+  /** Update the ring after the brush hands off to the next surface in the same frame. */
+  followStroke(active: DecalState): void {
+    if (!this.pointer || !this.layer || this.layer.style.display === "none") return;
+    const { x, y, radius } = this.pointer;
+    this.show(x, y, radius, null, active);
+  }
+
   /**
    * Redraw the brush outline from its panorama coords. Called on mouse move (show = true) and
    * whenever the camera moves (only while the cursor is showing).
@@ -97,45 +121,37 @@ export class BrushCursor {
     const sync = this.scene.projection();
     if (!sync) return;
     // project each point; skip the few that can't be projected rather than blanking the cursor
-    let d = "";
-    let pen = false;
-    let shown = 0;
-    let first: [number, number] | null = null;
-    const screen: [number, number][] = [];
-    for (const p of a.pts) {
-      let sp: number[] | null = null;
+    const project = (p: BasicPoint): BasicPoint | null => {
       try {
-        sp = sync.proj.basicToCanvas(p, sync.container, sync.renderCamera, sync.transform);
+        const p2 = sync.proj.basicToCanvas(p, sync.container, sync.renderCamera, sync.transform);
+        return p2 ? [p2[0], p2[1]] : null;
       } catch {
-        sp = null;
+        return null;
       }
-      if (!sp) {
-        pen = false;
-        continue;
-      }
-      if (!first) first = [sp[0], sp[1]];
-      screen.push([sp[0], sp[1]]);
-      d += `${pen ? "L" : "M"}${sp[0].toFixed(1)},${sp[1].toFixed(1)}`;
-      pen = true;
-      shown++;
-    }
+    };
+    const projected = a.pts.map(project);
+    const screen = projected.filter(p => p !== null);
+    const first = screen[0];
     if (!first) {
       // whole outline is behind the camera: hide just the shape (next mouse move brings it back)
-      for (const path of this.paths) path.setAttribute("d", "");
+      for (const path of [...this.paths, ...this.dashedPaths]) path.setAttribute("d", "");
       this.drawFill(null);
       return;
     }
+    const focus = a.focus && project(a.focus);
     if (a.dot) {
       this.center = first;
       this.drawFill(null);
       this.drawPath(this.circlePath(first[0], first[1], 1.5), true);
     } else {
       // centre = average of the projected outline points
-      let cx = 0, cy = 0, n = 0;
-      for (const m of d.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)) { cx += +m[1]; cy += +m[2]; n++; }
-      this.center = n ? [cx / n, cy / n] : first;
-      this.drawFill(shown === a.pts.length ? screen : null);
-      this.drawPath(shown === a.pts.length ? d + "Z" : d, false);
+      let cx = 0, cy = 0;
+      for (const [x, y] of screen) { cx += x; cy += y; }
+      this.center = focus || [cx / screen.length, cy / screen.length];
+      const closed = screen.length === a.pts.length;
+      this.drawFill(closed ? screen : null, a.allowsPaint);
+      const { solid, dashed } = cursorPaths(projected, a.occluded);
+      this.drawPath(solid, false, dashed);
     }
   }
 
@@ -144,7 +160,7 @@ export class BrushCursor {
    * same surface map and shadeRegion as live strokes, so the preview darkens and cools in shadow and
    * warms in sun, and covers the wall's own pattern the way the opaque paint does: before anything is drawn.
    */
-  private drawFill(poly: [number, number][] | null): void {
+  private drawFill(poly: BasicPoint[] | null, allowsPaint?: (u: number, v: number) => boolean | number): void {
     const canvas = this.fill;
     if (!canvas) return;
     const color = this.fillColor;
@@ -187,7 +203,7 @@ export class BrushCursor {
         for (let c = 0; c <= G; c++) row.push(this.scene.toPanorama(x0 + (c / G) * w, y0 + (r / G) * h));
         grid.push(row);
       }
-      shadeRegion(ctx, 0, 0, cw, ch, grid, surface, reliefFor(surface));
+      shadeRegion(ctx, 0, 0, cw, ch, grid, surface, reliefFor(surface), allowsPaint);
     }
     canvas.style.display = "";
   }
@@ -197,12 +213,10 @@ export class BrushCursor {
   }
 
   /** Update the outline; `disabled` = faded (e.g. the dot over the sky, where you can't paint). */
-  private drawPath(d: string, disabled: boolean): void {
+  private drawPath(d: string, disabled: boolean, dashed = ""): void {
     if (!this.svg) return;
-    for (const path of this.paths) {
-      path.setAttribute("d", d);
-      path.removeAttribute("stroke-dasharray");
-    }
+    for (const path of this.paths) path.setAttribute("d", d);
+    for (const path of this.dashedPaths) path.setAttribute("d", dashed);
     if (!this.layer) return;
     this.layer.style.opacity = disabled ? "0.6" : "1";
     this.layer.style.display = "";
@@ -225,7 +239,11 @@ export class BrushCursor {
       path.setAttribute("fill", "none");
       path.setAttribute("stroke", stroke);
       path.setAttribute("stroke-width", String(width));
-      svg.appendChild(path);
+      const behind = path.cloneNode() as SVGPathElement;
+      behind.setAttribute("stroke-dasharray", OCCLUDED_CURSOR_DASH);
+      behind.setAttribute("stroke-opacity", "0.6");
+      svg.append(behind, path);
+      this.dashedPaths.push(behind);
       this.paths.push(path);
     }
     layer.appendChild(svg);

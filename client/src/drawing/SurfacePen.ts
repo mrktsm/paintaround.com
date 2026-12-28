@@ -1,10 +1,12 @@
 import { simplify, type ToolType } from "../deep/decalTools";
 import { mergePieces, type BakedPiece } from "../deep/geodesicMap";
+import { CLEAN_OBJECTS, isDepthOccluder, noteBehind, noteWay, STROKE_DEPTH_JUMP, TRUE_SIZE } from "../deep/surfaceDecal";
 import { realtime } from "../realtime/client";
 import type { LiveRoom } from "./LiveRoom";
+import { OneEuro } from "./oneEuro";
 import type { Scene } from "./scene";
 import type { MarkerTexture, Strokes } from "./strokes";
-import { bakePiece, canPaintSurfaces, continues, MID_SAMPLE, paintFrame, pieceTexture, releasePiece, startPiece, type DecalState } from "./surfaceStrokes";
+import { bakePiece, canPaintSurfaces, continues, MID_SAMPLE, onItsPlane, paintFrame, pieceTexture, releasePiece, startPiece, type DecalState } from "./surfaceStrokes";
 
 interface Params {
   color: string;
@@ -13,6 +15,8 @@ interface Params {
   /** 1 = the usual size. It's the stroke's scale, which others get with it. */
   size: number;
 }
+
+type BoundarySample = { screen: [number, number]; basic: [number, number] };
 
 /**
  * Drawing on 3D surfaces. The path is followed along the surface under the pointer; where it crosses
@@ -27,6 +31,13 @@ export class SurfacePen {
   /** Screen points not walked yet, and where the walk is. */
   private path: [number, number][] = [];
   private pos: [number, number] = [0, 0];
+  /** Steadies the pointer (slow = smoothed, fast = as is); the stroke still ends where it was let go. */
+  private smooth = new OneEuro();
+  private raw: [number, number] | null = null;
+  /** Pointer samples beyond the selected silhouette, waiting for a deliberate handoff. */
+  private crossing: BoundarySample[] = [];
+  /** True while a depth-only handoff to a farther surface is still unconfirmed. */
+  private waitingForDepthHandoff = false;
   /** Finished pieces of the stroke in progress (merged into one bitmap when it ends). */
   private pieces: { piece: BakedPiece; tex: MarkerTexture }[] = [];
   /** When recent pieces started: many in a row = a ragged area, so be less eager to split there. */
@@ -55,13 +66,17 @@ export class SurfacePen {
     this.dropPieces();
     this.path = [];
     this.pos = [x, y];
+    this.smooth = new OneEuro();
+    this.smooth.filter(x, y, performance.now());
+    this.raw = null;
     this.chainTimes = [];
     this.begin(st);
     return true;
   }
 
   point(x: number, y: number): void {
-    this.path.push([x, y]);
+    this.raw = [x, y];
+    this.path.push(this.smooth.filter(x, y, performance.now()));
   }
 
   /** Pieces of the stroke in progress that are done. */
@@ -91,9 +106,12 @@ export class SurfacePen {
 
   /** The stroke is over: its pieces become one bitmap, on screen, undoable and shared right away. */
   end(moved: boolean): void {
+    // finish the line: the smoothed path trails the pointer a little, so it ends where it was let go
+    if (this.raw) this.path.push(this.raw);
+    this.raw = null;
     this.advance();
     const st0 = this.active;
-    if (st0 && st0.off.length > 1 && moved) this.leaveSurface();
+    if (st0 && st0.off.length > 1 && moved && !this.waitingForDepthHandoff) this.leaveSurface();
     const st = this.active;
     if (!st) return;
     this.endPiece(st);
@@ -116,6 +134,8 @@ export class SurfacePen {
   private begin(st: DecalState): void {
     this.active = st;
     this.samples = [];
+    this.crossing = [];
+    this.waitingForDepthHandoff = false;
     realtime.send({
       t: "stroke_start", color: st.params.color, lineWidth: st.params.lineWidth, toolType: st.toolType,
       u: st.start[0], v: st.start[1], fov: st.fov, group: st.group, seed: st.seed, wpp: st.geo.s, scale: st.scale,
@@ -125,13 +145,30 @@ export class SurfacePen {
   /** One small step of the stroke's path on screen. */
   private step(x: number, y: number): void {
     const st = this.active;
-    const b = st && this.scene.toPanorama(x, y);
-    if (!st || !b) return;
+    const hit = st && this.scene.toPanorama(x, y);
+    if (!st || !hit) return;
+    const b = st.geo.hasObjectMask ? this.followObjectBoundary(st, hit, x, y) : hit;
+    if (!b) return;
     if (!st.geo.isSurface(b[0], b[1])) {
       // over the sky: the pen is up until the path is back on something
       st.gap = true;
       st.off = [];
+      this.waitingForDepthHandoff = false;
       return;
+    }
+    if (!st.geo.hasObjectMask && isDepthOccluder(st.deep, st.prev.basic, b, st.way)) {
+      // Wait at the last visible point on the receiving surface. A foreground
+      // object under the pointer must not start a new piece of the stroke.
+      st.off = [];
+      noteBehind(st.deep, st.way, st.prev.basic, b);
+      this.waitingForDepthHandoff = false;
+      return;
+    }
+    if (st.way.behind) {
+      // Out from behind something: on a piece of its own. On the same one the brush took the way across
+      // for a fast flick and threw drops onto the thing, and the sheet came round it bent.
+      st.way.behind = null;
+      if (CLEAN_OBJECTS && Math.hypot(x - st.prev.screen[0], y - st.prev.screen[1]) > 24 && this.chain(x, y, b, this.sizeAt(st, b))) return;
     }
     // how far the path may be off this surface before the stroke continues on the other one
     // (thin things like railings are skipped; ragged areas like trees split less eagerly)
@@ -143,50 +180,115 @@ export class SurfacePen {
       if (!st.gap || Math.hypot(x - st.prev.screen[0], y - st.prev.screen[1]) <= hop) {
         st.gap = false;
         st.off = [];
+        this.waitingForDepthHandoff = false;
         st.prev = { basic: b, decal: d, screen: [x, y] };
         st.track.push(st.prev);
+        noteWay(st.deep, st.way, b);
         if (Math.hypot(d[0] - st.marked[0], d[1] - st.marked[1]) > st.nearRadius * 0.4) {
           st.geo.markNear(b[0], b[1], st.nearRadius * st.geo.s);
           st.marked = d;
         }
         return;
       }
-      this.chain(x, y, b);
+      this.chain(x, y, b, this.sizeAt(st, b));
       return;
     }
+    const own = st.geo.distanceAt(st.prev.basic[0], st.prev.basic[1]), there = st.geo.distanceAt(b[0], b[1]);
+    const behind = !st.geo.hasObjectMask && there > own * STROKE_DEPTH_JUMP && !(TRUE_SIZE && onItsPlane(st, b));
+    if (behind !== this.waitingForDepthHandoff) st.off = [];
+    this.waitingForDepthHandoff = behind;
     st.off.push([x, y]);
     const [ox, oy] = st.off[0];
-    if (Math.hypot(x - ox, y - oy) >= hop) this.leaveSurface();
+    const travel = Math.hypot(x - ox, y - oy);
+    if (behind) {
+      // (then from the object's edge on, so the line has no gap there)
+      if (travel >= Math.max(16, Math.min(36, st.nearRadius))) { if (CLEAN_OBJECTS) this.leaveSurface(); else this.chain(x, y, b); }
+    } else if (travel >= hop) {
+      this.leaveSurface();
+    }
   }
 
+  private followObjectBoundary(st: DecalState, hit: [number, number], x: number, y: number): [number, number] | null {
+    const g = st.geo;
+    const target = g.objectAt(...hit);
+    const onCurrentSurface = g.objectId ? g.objectPoint(...hit) : target === 0 ? hit : null;
+    if (onCurrentSurface) {
+      this.crossing = [];
+      return onCurrentSurface;
+    }
+    st.off = [];
+    if (!g.isSurface(...hit)) {
+      this.crossing = [];
+      return null;
+    }
+    const previous = this.crossing.at(-1);
+    if (previous && (g.objectAt(...previous.basic) !== target || g.step(previous.basic, hit).depth > 1.12)) {
+      this.crossing = [];
+    }
+    this.crossing.push({ screen: [x, y], basic: hit });
+    const first = this.crossing[0];
+    const touching = g.step(st.prev.basic, first.basic).depth <= 1.12;
+    if (!g.objectId && !touching) {
+      // An object at a distinct depth interrupts the view of the background. At a contact
+      // edge we can hand off in either direction, including from a wall back onto its fixture.
+      this.crossing = [];
+      return null;
+    }
+    // A short move suffices at a contact edge. A depth jump needs a wider move before we
+    // start painting the background. Scale the tolerance with the brush, with limits for touch.
+    const distance = touching ? Math.max(5, Math.min(12, st.nearRadius * 0.25))
+      : Math.max(16, Math.min(36, st.nearRadius));
+    if (Math.hypot(x - first.screen[0], y - first.screen[1]) < distance) return null;
+
+    const samples = this.crossing;
+    this.crossing = [];
+    if (touching) {
+      const scale = g.worldPerPxAt(...st.prev.basic) ?? undefined;
+      if (this.chain(...first.screen, first.basic, scale)) {
+        for (const sample of samples.slice(1)) this.step(...sample.screen);
+      }
+    } else {
+      this.chain(x, y, hit);
+    }
+    return null;
+  }
   /** The path is off this piece's surface for good: continue the stroke from where it left. */
   private leaveSurface(): void {
     const st = this.active;
     if (!st || !st.off.length) return;
     const off = st.off;
     st.off = [];
-    const b = this.scene.toPanorama(off[0][0], off[0][1]);
+    const hit = this.scene.toPanorama(off[0][0], off[0][1]);
+    const b = hit && (st.geo.objectId ? st.geo.objectPoint(hit[0], hit[1]) : hit);
     if (!b) return;
     // still the same surface (the unwrap just ended here): join on at the last painted point
     const near = st.geo.step(st.prev.basic, b);
     const moved = st.hasPaint || st.track.length > 0; // a piece that got nowhere isn't joined onto again
     const joined = moved && !st.gap && near.depth < 1.15 && Math.hypot(off[0][0] - st.prev.screen[0], off[0][1] - st.prev.screen[1]) < 8;
     const ok = joined
-      ? this.chain(st.prev.screen[0], st.prev.screen[1], st.prev.basic, st.geo.worldPerPxAt(st.prev.basic[0], st.prev.basic[1]) ?? undefined)
-      : this.chain(off[0][0], off[0][1], b);
+      ? this.chain(st.prev.screen[0], st.prev.screen[1], st.prev.basic, this.sizeAt(st, st.prev.basic) ?? st.geo.worldPerPxAt(...st.prev.basic) ?? undefined)
+      : this.chain(off[0][0], off[0][1], b, this.sizeAt(st, b));
     if (!ok) { st.gap = true; return; }
     for (const [x, y] of joined ? off : off.slice(1)) this.step(x, y);
+  }
+
+  /** The brush's size at b where a stroke goes on over the same surface: a line down a road goes on as
+   * thin as it got there (it jumped back to a fresh brush's size). Undefined: something else, start afresh. */
+  private sizeAt(st: DecalState, b: [number, number]): number | undefined {
+    if (!TRUE_SIZE || st.geo.step(st.prev.basic, b).depth > 1.3) return undefined;
+    return st.geo.worldPerPxAt(...b) ?? undefined;
   }
 
   /** Finish the current piece and continue the same stroke on a new one starting at this point. */
   private chain(x: number, y: number, b: [number, number], worldPerPx?: number): boolean {
     const st = this.active;
     if (!st) return false;
-    const next = this.newPiece(b, worldPerPx);
+    const next = this.newPiece(b, worldPerPx, CLEAN_OBJECTS ? st.seed : undefined); // (the same tip all along)
     if (!next) { st.gap = true; return false; }
     next.prev.screen = [x, y];
     this.endPiece(st);
     next.tool.resume(st.tool);
+    next.way.been = st.way.been.concat(next.way.been).slice(-100);
     this.chainTimes.push(performance.now());
     this.begin(next);
     return true;
@@ -242,9 +344,9 @@ export class SurfacePen {
     }
   }
 
-  private newPiece(b: [number, number], worldPerPx?: number): DecalState | null {
+  private newPiece(b: [number, number], worldPerPx?: number, seed = Math.floor(Math.random() * 2 ** 31)): DecalState | null {
     const s = this.scene;
     if (!canPaintSurfaces(s) || !this.params) return null;
-    return startPiece(s.deep, b, s.radPerPx, worldPerPx, false, this.params, Math.floor(Math.random() * 2 ** 31), this.group, s.fov, this.params.size);
+    return startPiece(s.deep, b, s.radPerPx, worldPerPx, TRUE_SIZE && worldPerPx !== undefined, this.params, seed, this.group, s.fov, this.params.size);
   }
 }

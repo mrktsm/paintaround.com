@@ -122,7 +122,16 @@ function usePublishHeight(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const bar = ref.current;
     if (!bar || typeof ResizeObserver === 'undefined') return;
-    const measure = () => document.documentElement.style.setProperty('--toolbar-h', `${bar.getBoundingClientRect().height}px`);
+    // Safari gives a zoomed element's size without its zoom (undo/redo ended up on the pens)
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position: absolute; visibility: hidden; width: 10px; zoom: 2';
+    document.body.append(probe);
+    const zoomLeftOut = probe.getBoundingClientRect().width < 15;
+    probe.remove();
+    const measure = () => {
+      const zoom = (zoomLeftOut && parseFloat(getComputedStyle(bar).zoom)) || 1;
+      document.documentElement.style.setProperty('--toolbar-h', `${bar.getBoundingClientRect().height * zoom}px`);
+    };
     let settle: ReturnType<typeof setTimeout> | undefined;
     const measureSoon = () => { measure(); clearTimeout(settle); settle = setTimeout(measure, 450); };
     const observer = new ResizeObserver(measureSoon);

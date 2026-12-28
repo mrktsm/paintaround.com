@@ -8,7 +8,7 @@ export type Tool = ToolType | 'eraser';
 /** Brush radius on screen per tool (px at the stroke's start), measured from real strokes: the
  * ring's line (the middle of its outline) runs along the paint's edge (Dec 2026, on a flat wall). */
 export const BRUSH_RADIUS: Record<Tool, number> = {
-  pencil: 2.5,
+  pencil: 6.5, // slow: about 15 px wide, fast: 10 (deep/brushParts PENCIL_WIDTH x its size)
   marker: 15, // its wet edge varies stroke to stroke: about 24 to 36 px wide, 29 on average
   crayon: 12,
   fountainPen: 10, // its width when drawn slowly, as you do when aiming (fast strokes thin out)

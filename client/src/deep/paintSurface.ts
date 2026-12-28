@@ -154,6 +154,7 @@ export function loadRelief(imageId: string, photoUrl: string, surface: LightMap)
     // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
     opaque: [`opaque-${OPAQUE_LIGHT}`, ...(DEPTH_VARIANT ? [`opaque-${DEPTH_VARIANT}`] : []), 'opaque'],
     light: materials[imageId]?.surface ?? 'surface.f32',
+    haze: new URLSearchParams(location.search).get('haze') === '1',
   };
   const job = (async () => {
     let where = 'GPU, worker', r = await inWorker(task, 'gpu');

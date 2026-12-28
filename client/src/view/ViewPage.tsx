@@ -9,7 +9,7 @@ import { DEFAULT_PANORAMA, PANORAMA_BY_ID, placeByName, placePath, type Panorama
 import { showOwnDrawing } from '../pool/localPreview';
 import { recordVisit } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { LoadingSpinner, PhotoCredit, RoomNote, Tutorial, UndoRedo, ViewActions } from './controls';
+import { LoadingSpinner, PhotoCredit, Tutorial, UndoRedo, ViewActions } from './controls';
 import { share, shareLink } from './share';
 import Toolbar from './Toolbar';
 import type { Tool } from './tools';
@@ -85,7 +85,6 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
         onPointerLeave={pointer.leave}
       />
       <PhotoCredit panorama={panorama} />
-      <RoomNote />
       {failed && (
         <div className="panorama-error" role="alert">
           <p>This panorama could not be loaded. Try again or choose another place.</p>

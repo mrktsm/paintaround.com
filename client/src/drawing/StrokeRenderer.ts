@@ -39,9 +39,9 @@ export class StrokeRenderer {
     return extra.length ? [...this.strokes.list, ...extra] : this.strokes.list;
   }
 
-  /** Pieces being painted right now, on 3D surfaces. */
+  /** Pieces being painted right now, on 3D surfaces, and those just done that have no picture yet. */
   private painting(): DecalState[] {
-    const out = this.room.replays.pieces();
+    const out = [...this.room.replays.pieces(), ...this.pen.waitingPieces()];
     if (this.pen.active?.hasPaint) out.push(this.pen.active);
     return out;
   }

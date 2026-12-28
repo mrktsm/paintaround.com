@@ -44,6 +44,7 @@ export interface DecalState {
   off: [number, number][]; // screen points off this piece's surface, not placed yet
   gap: boolean; // the path left the surface (sky) since prev
   hasPaint: boolean;
+  ended: boolean; // nothing is painted on it any more: it's waiting for its picture (PieceBaker)
   cells: Map<number, [number, number]>; // where in the panorama each bit of the sheet was painted
   start: [number, number]; // panorama point the decal was built at
   way: Way; // the walls the whole stroke has been on, and what it's behind right now
@@ -122,6 +123,7 @@ export function startPiece(
     off: [],
     gap: false,
     hasPaint: false,
+    ended: false,
     cells: new Map(),
     start: [b[0], b[1]],
     way,
@@ -201,11 +203,12 @@ function reliefFor(st: DecalState): { map: Relief; tool: ToolRelief } | null {
   return map && PAINT_RELIEF ? { map, tool } : null;
 }
 
-/** Bake what the brush painted into a panorama bitmap (null = nothing to see). */
-export function bakePiece(st: DecalState): BakedPiece | null {
+/** Start baking what the brush painted into a panorama bitmap (geo.bakeSome). False: nothing to see. */
+export function startBaking(st: DecalState): boolean {
   const l = st.layer;
-  if (!st.hasPaint || !l.w || !l.h) return null;
-  return st.geo.bake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, reliefFor(st), bakeScale(st.fov));
+  if (!st.hasPaint || !l.w || !l.h) return false;
+  st.geo.startBake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, reliefFor(st), bakeScale(st.fov));
+  return true;
 }
 
 /** A baked piece as a stroke. */
@@ -220,7 +223,7 @@ export function pieceTexture(piece: BakedPiece, st: DecalState): MarkerTexture {
   };
 }
 
-/** Draw live 3D strokes with the deep shader (projection uniforms already set this frame). */
+/** Draw live 3D strokes (and those waiting for their picture) with the deep shader (projection uniforms already set this frame). */
 export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): void {
   for (const st of live) {
     const g = st.geo, bb = g.paintBox;
@@ -245,8 +248,7 @@ export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): voi
       }
       st.geom = { key, basic, tex };
     }
-    g.fillSeams();
-    g.fillHoles();
+    if (!st.ended) { g.fillSeams(); g.fillHoles(); } // (else it's done while baking)
     r.drawDeepStroke({
       key: g,
       dem: g.tex,

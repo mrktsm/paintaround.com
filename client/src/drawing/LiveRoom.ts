@@ -4,6 +4,7 @@ import { History } from "./history";
 import { PaintLayer } from "./PaintLayer";
 import { PeerCursors } from "./PeerCursors";
 import { PeerPreviews } from "./PeerPreviews";
+import type { PieceBaker } from "./PieceBaker";
 import { Replays } from "./Replays";
 import type { Scene } from "./scene";
 import type { MarkerTexture, Strokes } from "./strokes";
@@ -28,11 +29,11 @@ export class LiveRoom {
   private lastCursor = 0;
   private cursorShared = false;
 
-  constructor(scene: Scene, strokes: Strokes) {
+  constructor(scene: Scene, strokes: Strokes, baker: PieceBaker) {
     this.scene = scene;
     this.strokes = strokes;
     this.history = new History(scene, strokes, this);
-    this.replays = new Replays(scene);
+    this.replays = new Replays(scene, baker);
     this.peers = new PeerCursors(scene, id => this.replays.live(id)?.st);
     this.layer = new PaintLayer(scene, strokes);
     this.previews = new PeerPreviews(scene, this.peers, {

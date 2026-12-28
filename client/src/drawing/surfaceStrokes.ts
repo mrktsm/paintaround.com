@@ -1,7 +1,7 @@
 import { DecalLayer, makeDecalTool, type DecalTool, type ToolType } from "../deep/decalTools";
-import { GeodesicMap, pieceGrid, type BakedPiece } from "../deep/geodesicMap";
-import { SurfaceDecal, type DeepData } from "../deep/surfaceDecal";
-import { PAINT_RELIEF, reliefFor as surfaceRelief, toolRelief, type Relief, type ToolRelief } from "../deep/paintSurface";
+import { bakeScale, GeodesicMap, pieceGrid, type BakedPiece } from "../deep/geodesicMap";
+import { cursorSurfaceNormal, dirFromBasic, normalIndex, noteWay, paintDepth, SurfaceDecal, type DeepData, type Way } from "../deep/surfaceDecal";
+import { PAINT_RELIEF, reliefFor as surfaceRelief, toolRelief, type LightMap, type Relief, type ToolRelief } from "../deep/paintSurface";
 import type { Scene } from "./scene";
 import type { MarkerTexture } from "./strokes";
 import type { WebGLDrawingRenderer } from "./WebGLDrawingRenderer";
@@ -11,11 +11,11 @@ import type { WebGLDrawingRenderer } from "./WebGLDrawingRenderer";
  * measured brush half-width + a margin for texture/bleed. Paint outside it is never shown.
  */
 const DEEP_NEAR_RADIUS: Record<string, number> = {
-  pencil: 10,
+  pencil: 14,
   marker: 26,
-  crayon: 22,
+  crayon: 24,
   fountainPen: 11,
-  watercolor: 30, // the paint brush: 36 px wide (decalTools BRUSH_WIDTH), more where it touches down
+  watercolor: 30, // the paint brush: 36 px wide (decalTools BRUSH_WIDTH)
 };
 
 /** A point of the path on the surface: where in the panorama, where on the decal, where on screen. */
@@ -23,8 +23,9 @@ export interface PathPoint { basic: [number, number]; decal: [number, number]; s
 
 /** A stroke piece being drawn on a 3D surface (see deep/geodesicMap, deep/decalTools). */
 export interface DecalState {
+  deep: DeepData; // the depth this piece paints on (paintDepth)
   geo: GeodesicMap; // continuous surface unwrap for this piece (decal space <-> panorama)
-  surface: Float32Array; // panorama paint multiplier (shadows + texture)
+  surface: LightMap; // panorama paint multiplier (shadows + texture)
   layer: DecalLayer; // the brush's drawing on the unwrapped sheet
   tool: DecalTool;
   toolType: ToolType;
@@ -37,6 +38,7 @@ export interface DecalState {
   nearRadius: number; // paintable radius around the drawn path, in decal px (~brush half-width + margin)
   prev: PathPoint; // last path point on the surface
   painted: [number, number]; // last decal point handed to the brush
+  at: [number, number]; // ... and where in the panorama that is
   marked: [number, number]; // last decal point marked paintable
   track: PathPoint[]; // points since then
   off: [number, number][]; // screen points off this piece's surface, not placed yet
@@ -44,6 +46,7 @@ export interface DecalState {
   hasPaint: boolean;
   cells: Map<number, [number, number]>; // where in the panorama each bit of the sheet was painted
   start: [number, number]; // panorama point the decal was built at
+  way: Way; // the walls the whole stroke has been on, and what it's behind right now
 }
 
 /** Someone else's surface stroke, replayed live with their brush (see replayStart). */
@@ -75,12 +78,15 @@ export function isSky(d: DeepData | null, u: number, v: number): boolean {
  * what lets other people rebuild exactly the drawer's decal (exact = use worldPerPx as is).
  */
 export function startPiece(
-  deep: DeepData, b: [number, number], radPerPx: number, worldPerPx: number | undefined, exact: boolean,
+  place: DeepData, b: [number, number], radPerPx: number, worldPerPx: number | undefined, exact: boolean,
   params: { color: string; lineWidth: number; toolType: ToolType }, seed: number, group: number, fov: number,
   /** the brush size (1 = usual): the brush is this much wider, its paint as sharp as at any size */
   scale = 1,
 ): DecalState | null {
-  const decal = SurfaceDecal.create(deep, b[0], b[1], radPerPx, worldPerPx, exact);
+  const deep = paintDepth(place, b[0], b[1]);
+  // beside an object's edge the smoothed normals lean towards it (a stroke resumed past a pole came
+  // out as a thin slanted streak): the surface's own, as the cursor shows it
+  const decal = SurfaceDecal.create(deep, b[0], b[1], radPerPx, worldPerPx, exact, cursorSurfaceNormal(deep, b[0], b[1]));
   if (!decal) return null;
   const geo = new GeodesicMap(deep, b[0], b[1], decal.basis);
   geo.openTo(b[0], b[1]);
@@ -88,9 +94,14 @@ export function startPiece(
   geo.markNear(b[0], b[1], near * geo.s);
   const layer = new DecalLayer();
   const tool = makeDecalTool(params.toolType, layer, params.color, params.lineWidth, seed, scale);
-  const c: [number, number] = [geo.cx, geo.cy];
+  // (the sheet's middle is the middle of a depth pixel, up to half a pixel off: on the ground the tip
+  // jabbed sideways there first, and left a blob)
+  const c: [number, number] = geo.decalAt(b[0], b[1]) ?? [geo.cx, geo.cy];
   tool.begin(c[0], c[1]);
+  const way: Way = { been: [], behind: null };
+  noteWay(deep, way, b);
   return {
+    deep,
     geo,
     surface: deep.surface,
     layer,
@@ -105,6 +116,7 @@ export function startPiece(
     nearRadius: near,
     prev: { basic: [b[0], b[1]], decal: c, screen: [0, 0] },
     painted: c,
+    at: [b[0], b[1]],
     marked: c,
     track: [],
     off: [],
@@ -112,7 +124,17 @@ export function startPiece(
     hasPaint: false,
     cells: new Map(),
     start: [b[0], b[1]],
+    way,
   };
+}
+
+/** Is b on the plane the stroke is on, however much farther? A road going away: a few px on screen are
+ * metres there, which was taken for something behind it, and the line came out dashed. */
+export function onItsPlane(st: DecalState, b: [number, number]): boolean {
+  const a = st.prev.basic, N = st.deep.normals, i = normalIndex(a[0], a[1]);
+  const p = dirFromBasic(a[0], a[1]), q = dirFromBasic(b[0], b[1]), dp = st.geo.distanceAt(a[0], a[1]), dq = st.geo.distanceAt(b[0], b[1]);
+  const x = q[0] * dq - p[0] * dp, y = q[1] * dq - p[1] * dp, z = q[2] * dq - p[2] * dp;
+  return Math.abs(N[i] * x + N[i + 1] * y + N[i + 2] * z) < 0.12 * Math.hypot(x, y, z);
 }
 
 /** Is decal point d at b a step along the same surface from the last point, not a jump? */
@@ -140,10 +162,22 @@ function folds(st: DecalState, b: [number, number], d: [number, number]): boolea
   return false;
 }
 
+/**
+ * How far the brush went as it looks from here, in brush px. The tools judge the hand's speed by it: down
+ * a road a few px on screen are hundreds along the ground, and a slow line there threw drops like a flick.
+ * (Rounded as the samples are sent, so it's the same number for everyone watching.)
+ */
+function seenPx(st: DecalState, at: [number, number]): number {
+  const dir = (b: [number, number]) => dirFromBasic(Math.round(b[0] * 1e6) / 1e6, Math.round(b[1] * 1e6) / 1e6);
+  const p = dir(st.at), q = dir(at), size = st.geo.worldPerPxAt(at[0], at[1]);
+  return size ? (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) * st.geo.distanceAt(at[0], at[1])) / size : Infinity;
+}
+
 /** Let a piece's brush paint one frame's points; at = the last one in the panorama. */
 export function paintFrame(st: DecalState, pts: [number, number][], at: [number, number]): void {
   const g = st.geo;
-  st.tool.frame(pts);
+  st.tool.frame(pts, seenPx(st, at));
+  st.at = at;
   st.painted = pts[pts.length - 1];
   st.hasPaint = true;
   g.markNear(at[0], at[1], st.nearRadius * g.s);
@@ -171,7 +205,7 @@ function reliefFor(st: DecalState): { map: Relief; tool: ToolRelief } | null {
 export function bakePiece(st: DecalState): BakedPiece | null {
   const l = st.layer;
   if (!st.hasPaint || !l.w || !l.h) return null;
-  return st.geo.bake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, reliefFor(st));
+  return st.geo.bake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, reliefFor(st), bakeScale(st.fov));
 }
 
 /** A baked piece as a stroke. */
@@ -212,6 +246,7 @@ export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): voi
       st.geom = { key, basic, tex };
     }
     g.fillSeams();
+    g.fillHoles();
     r.drawDeepStroke({
       key: g,
       dem: g.tex,
@@ -223,6 +258,9 @@ export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): voi
       texCoords: st.geom.tex,
       layer: st.layer,
       surface: st.surface,
+      objects: g.objectLabels,
+      objectId: g.objectId,
+      sheet: g.sheet,
       relief: reliefFor(st),
       panoW: 2048,
       panoH: 1024,

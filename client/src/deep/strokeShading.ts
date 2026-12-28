@@ -15,11 +15,11 @@
  *    exactly like any other stroke.
  */
 
-import { hazeAt, loadPaintSurface, patternAt, sampleSurface, paintReflectance, type Relief } from './paintSurface';
+import { hazeAt, loadPaintSurface, patternAt, sampleSurface, paintReflectance, tintLight, type LightMap, type Relief } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 
 /** Load the surface multiplier for a panorama, or null if none has been precomputed. Cached. */
-export function loadShading(imageId: string): Promise<Float32Array | null> {
+export function loadShading(imageId: string): Promise<LightMap | null> {
   return loadPaintSurface(imageId, PANORAMA_BY_ID.get(imageId)?.imageUrl);
 }
 
@@ -48,8 +48,9 @@ export function shadeRegion(
   w: number,
   h: number,
   gridBasic: ([number, number] | null)[][],
-  surface: Float32Array,
+  surface: LightMap,
   relief: Relief | null = null,
+  visible?: (u: number, v: number) => boolean | number,
 ): void {
   x = Math.floor(x);
   y = Math.floor(y);
@@ -82,7 +83,13 @@ export function shadeRegion(
       const v =
         (gv[r][c] * (1 - tx) + gv[r][c + 1] * tx) * (1 - ty) + (gv[r + 1][c] * (1 - tx) + gv[r + 1][c + 1] * tx) * ty;
       if (!(v >= 0 && v <= 1)) continue; // also skips NaN (failed projection)
+      if (visible) {
+        const cover = Number(visible(u, v)); // true / false, or how much (soft edges)
+        if (!(cover > 0)) { d[q + 3] = 0; continue; }
+        if (cover < 1) d[q + 3] = Math.round(d[q + 3] * cover);
+      }
       sampleSurface(surface, u, v, s);
+      if (relief) tintLight(relief, u, v, s, 1);
       let lr = TO_LIN[d[q]] * s[0], lg = TO_LIN[d[q + 1]] * s[1], lb = TO_LIN[d[q + 2]] * s[2];
       if (relief) {
         const hide = 1 / patternAt(relief, u, v); // every tool is opaque (ToolRelief.texture 0)
@@ -101,7 +108,7 @@ export function shadeRegion(
 }
 
 /** Shade a whole finished stroke bitmap whose gridBasic spans the canvas corner to corner. */
-export function applyShading(canvas: HTMLCanvasElement, gridBasic: [number, number][][], surface: Float32Array): void {
+export function applyShading(canvas: HTMLCanvasElement, gridBasic: [number, number][][], surface: LightMap): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   shadeRegion(ctx, 0, 0, canvas.width, canvas.height, gridBasic, surface);

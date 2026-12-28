@@ -1,5 +1,5 @@
 import type { Viewer } from "mapillary-js";
-import { preloadDecalTools, type ToolType } from "../deep/decalTools";
+import type { ToolType } from "../deep/decalTools";
 import { loadDeepData, type DeepData } from "../deep/surfaceDecal";
 import type { PreviewView } from "../pool/localPreview";
 import { followCamera, screenProjection, type PhotoTransform, type RenderCamera, type Subscription } from "../viewer/mapillaryInternals";
@@ -22,6 +22,9 @@ export class DrawingOverlay {
   private viewer: Viewer | null = null;
   private imageId: string | null = null;
   private deep: DeepData | null = null;
+  /** The same place with its surfaces worked out properly, waiting for the stroke being drawn to end. */
+  private better: DeepData | null = null;
+  private penDown = false;
   private fov = 90;
   private camera: RenderCamera | null = null;
   private transform: PhotoTransform | null = null;
@@ -50,7 +53,6 @@ export class DrawingOverlay {
   private cleanUp: (() => void)[] = [];
 
   constructor(container: HTMLElement) {
-    preloadDecalTools();
     this.canvas = document.createElement("canvas");
     this.canvas.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:11;opacity:0";
     container.appendChild(this.canvas);
@@ -155,14 +157,24 @@ export class DrawingOverlay {
   setImageId(imageId: string): void {
     this.imageId = imageId;
     track("place_opened", { place: imageId });
-    this.deep = null;
-    void loadDeepData(imageId).then((data) => {
+    this.deep = this.better = null;
+    void loadDeepData(imageId, (data) => {
       if (this.imageId !== imageId) return;
-      this.deep = data;
+      this.better = data;
+      if (!this.penDown) this.takeBetter();
+    }).then((data) => {
+      if (this.imageId !== imageId) return;
+      this.deep ??= data;
       console.info(`[deep] ${imageId}: ${data ? "3D surface painting ON (depth + shading loaded)" : "no deep data for this panorama — strokes stay flat"}`);
     });
     this.scene.redraw();
     this.onReady?.();
+  }
+
+  /** Use the place's surfaces as worked out properly: between strokes, so none changes halfway. */
+  private takeBetter(): void {
+    this.deep = this.better ?? this.deep;
+    this.better = null;
   }
 
   // ── Drawing ──
@@ -170,6 +182,8 @@ export class DrawingOverlay {
   /** `size`: how much bigger than usual. */
   startStroke(x: number, y: number, color: string, lineWidth: number, toolType: ToolType, size = 1): void {
     if (!this.viewer) return;
+    this.takeBetter();
+    this.penDown = true;
     this.strokeTool = toolType;
     this.last = [x, y];
     this.moved = false;
@@ -197,12 +211,16 @@ export class DrawingOverlay {
     if (this.moved && this.imageId) track("stroke_drawn", { place: this.imageId, tool: this.strokeTool ?? "unknown", on_3d: !!this.surface.active });
     if (this.surface.active) this.surface.end(this.moved);
     else this.flat.end();
+    this.penDown = false;
+    this.takeBetter();
   }
 
   /** The stroke being drawn wasn't meant. */
   cancelStroke(): void {
     if (this.surface.active) this.room.history.cancel(() => this.surface.end(this.moved));
     else this.flat.cancel();
+    this.penDown = false;
+    this.takeBetter();
   }
 
   /** Nor was the eraser gesture. */
@@ -224,7 +242,10 @@ export class DrawingOverlay {
         return await this.renderer.redraw();
       }
       this.flat.join();
+      const before = this.surface.active;
       this.surface.advance(); // paint this frame's path first, so it's on screen this frame
+      const active = this.surface.active;
+      if (active && active !== before) this.cursor.followStroke(active);
       await this.renderer.redraw();
       await this.flat.draw();
     } catch (err) {
@@ -287,7 +308,7 @@ export class DrawingOverlay {
   /** Show the brush outline at a screen point, and to everyone else (see BrushCursor.show). */
   updateBrushCursor(x: number, y: number, radius: number, size: number, fillColor: string | null = null): void {
     this.shareCursor(x, y, radius * size, fillColor);
-    this.cursor.show(x, y, radius * size, fillColor, (u, v) => this.surface.active?.geo.worldPerPxAt(u, v) || null);
+    this.cursor.show(x, y, radius * size, fillColor, this.surface.active);
   }
 
   hideBrushCursor(): void {

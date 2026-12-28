@@ -12,49 +12,6 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-// ── Pencil grain: real scanned paper (David Revoy, CC0) as the graphite's tooth ──
-type PencilLook = { src: string; scale: number; lo: number; hi: number; floor: number; width: number };
-/** Bold graphite on speckled drawing paper (chosen over softer/fibre variants, Nov 2026). */
-const PENCIL_LOOK: PencilLook = { src: "/textures/paper-grain.png", scale: 0.35, lo: 0.3, hi: 0.7, floor: 0.45, width: 1.0 }; // floor: how much the grain's valleys still cover (was 0.12: mostly photo)
-export function pencilLook(): PencilLook {
-  return PENCIL_LOOK;
-}
-const _grainMasks = new Map<string, HTMLCanvasElement | null>();
-/** The look's grain as an alpha mask pattern (null until the texture has loaded). */
-export function pencilGrain(ctx: CanvasRenderingContext2D, look: PencilLook): CanvasPattern | null {
-  const key = `${look.src}|${look.lo}|${look.hi}|${look.floor}`;
-  if (!_grainMasks.has(key)) {
-    _grainMasks.set(key, null);
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement("canvas");
-      c.width = img.width;
-      c.height = img.height;
-      const g = c.getContext("2d", { willReadFrequently: true })!;
-      g.drawImage(img, 0, 0);
-      const d = g.getImageData(0, 0, c.width, c.height);
-      for (let i = 0; i < d.data.length; i += 4) {
-        // bright = paper peak = graphite catches; dark = valley = paper shows through
-        const v = d.data[i] / 255;
-        const t = Math.min(1, Math.max(0, (v - look.lo) / (look.hi - look.lo)));
-        d.data[i] = d.data[i + 1] = d.data[i + 2] = 255;
-        d.data[i + 3] = Math.round(255 * (look.floor + (1 - look.floor) * t * t * (3 - 2 * t)));
-      }
-      g.putImageData(d, 0, 0);
-      _grainMasks.set(key, c);
-    };
-    img.src = look.src;
-  }
-  const mask = _grainMasks.get(key);
-  if (!mask) return null;
-  const pat = ctx.createPattern(mask, "repeat");
-  if (!pat) return null;
-  // patterns are anchored to user space at fill time, i.e. drawing-space 0,0 (the surface
-  // decal), so the grain stays put under the pen
-  pat.setTransform(new DOMMatrix([look.scale, 0, 0, look.scale, 0, 0]));
-  return pat;
-}
-
 export interface Vec2 {
   x: number;
   y: number;
@@ -191,108 +148,304 @@ export function strokeToPolygon(points: Vec2[], width: number): Vec2[] {
   return [...left, ...right.reverse()];
 }
 
+/** Smooth noise, -1..1: the same for everyone with the same seed. */
+const hash = (seed: number, i: number, k: number): number => {
+  let h = seed ^ Math.imul(i, 374761393) ^ Math.imul(k, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 2147483648 - 1;
+};
+const ease = (t: number): number => t * t * (3 - 2 * t);
+function noise(seed: number, x: number, y: number): number {
+  const i = Math.floor(x), k = Math.floor(y), fx = ease(x - i), fy = ease(y - k);
+  const a = hash(seed, i, k) * (1 - fx) + hash(seed, i + 1, k) * fx;
+  return a + (hash(seed, i, k + 1) * (1 - fx) + hash(seed, i + 1, k + 1) * fx - a) * fy;
+}
+
+const unit = (v: number): number => Math.max(0, Math.min(1, v));
+
+/** Light falls on the paint from above and a little from the left (as on its rim: paintBody). */
+const LIGHT = { x: 0.5, y: 0.87 };
+
 /**
- * A loaded paint brush (oil or acrylic), drawn bit by bit as the stroke grows: what makes a stroke read
- * as real paint (Krita's bristle engine, Procreate's moving grain, ArtRage's loading; Baxter's IMPaSTo):
- * - bristles: each draws its own trail along the path, so the streaks follow the stroke and bend with it;
- *   a few carry a lighter or darker shade (the ridges catching the light, the furrows between);
- * - paint load: a thick blob where the brush touches down, then it runs dry along the stroke, the outer
- *   bristles first, so the tail breaks up into separate bristle lines (the middle never quite runs out);
- * - a body of paint under the bristles while the brush is loaded, so it covers (paint must look opaque).
+ * A stick that leaves a solid line in one colour: a pencil's lead, a crayon's wax. Pencil and crayon were
+ * see-through before (paper grain, loose dots), and with the wall showing they read as something on the
+ * screen, not on the wall. What tells them apart is how their edge crumbles (`short`) and what the light
+ * and the hand do to the colour (`tone`). Seeded, and drawn only from the points given (see BristleBrush).
+ */
+export abstract class Stick {
+  /** path drawn so far */
+  private s = 0;
+  /** its colour, which may change along the way (rainbow) */
+  rgb: [number, number, number];
+  protected readonly seed: number;
+  constructor(rand: () => number, rgb: [number, number, number]) {
+    this.rgb = rgb;
+    this.seed = Math.floor(rand() * 2 ** 31);
+  }
+  /** how far the crumbling edge reaches in, and how far it may stick out (of the line's width) */
+  protected abstract readonly dry: number;
+  protected abstract readonly bulge: number;
+  /** how much what the light makes brighter shines, whatever the colour (0..255) */
+  protected abstract readonly gloss: number;
+  /** How much of `dry` is missing at x, y (0..1; below 0 it sticks out), `on` px along the path. */
+  protected abstract short(x: number, y: number, on: number): number;
+  /** The colour at x, y (1 = as it is), `across` px off the line's middle and `on` px along it. */
+  protected abstract tone(x: number, y: number, across: number, on: number): number;
+
+  /** Draw on along these points, as wide as given at each. The image's corner is at (ox, oy). */
+  draw(img: ImageData, ox: number, oy: number, pts: [number, number][], wide: number[]): void {
+    const { width: W, height: H, data } = img, { dry, bulge, gloss, rgb } = this;
+    if (inside.length < W * H) { inside = new Float32Array(W * H); bit = new Uint16Array(W * H); }
+    inside.fill(-Infinity, 0, W * H);
+    // which straight bit of the line is each pixel deepest inside (all the same in the middle: the last one)?
+    // Coloured once, by that one: the bits overlap many times over
+    const done: number[] = [this.s, this.s];
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], vx = pts[i][0] - ax, vy = pts[i][1] - ay, len2 = vx * vx + vy * vy || 1e-12;
+      const wa = wide[i - 1], dw = wide[i] - wa, R = Math.max(wa, wa + dw) * (0.5 + bulge) + 1;
+      const x0 = Math.max(0, Math.floor(ax + Math.min(0, vx) - R - ox)), x1 = Math.min(W - 1, Math.ceil(ax + Math.max(0, vx) + R - ox));
+      const y0 = Math.max(0, Math.floor(ay + Math.min(0, vy) - R - oy)), y1 = Math.min(H - 1, Math.ceil(ay + Math.max(0, vy) + R - oy));
+      for (let y = y0; y <= y1; y++) for (let x = x0, q = y * W + x0; x <= x1; x++, q++) {
+        const px = x + ox + 0.5 - ax, py = y + oy + 0.5 - ay, t = unit((px * vx + py * vy) / len2), w = wa + dw * t;
+        const dx = px - vx * t, dy = py - vy * t, cov = Math.min(w / 2 + 0.5 - Math.sqrt(dx * dx + dy * dy), dry * w + 1);
+        if (cov <= -bulge * w || cov < inside[q]) continue;
+        inside[q] = cov;
+        bit[q] = i;
+      }
+      done.push(done[i] + Math.sqrt(len2));
+    }
+    this.s = done[pts.length];
+    for (let y = 0, q = 0; y < H; y++) for (let x = 0; x < W; x++, q++) {
+      let cov = inside[q];
+      if (cov === -Infinity) continue;
+      const i = bit[q], [ax, ay] = pts[i - 1], vx = pts[i][0] - ax, vy = pts[i][1] - ay, len = Math.hypot(vx, vy) || 1e-6;
+      const X = x + ox + 0.5, Y = y + oy + 0.5, along = ((X - ax) * vx + (Y - ay) * vy) / len, t = unit(along / len), edge = dry * (wide[i - 1] + (wide[i] - wide[i - 1]) * t);
+      if (cov < edge + 1) cov -= edge * this.short(X, Y, done[i] + t * len);
+      const alpha = Math.round(255 * unit(cov)), k = q * 4;
+      if (cov <= 0 || alpha < data[k + 3]) continue;
+      const shade = this.tone(X, Y, ((X - ax) * -vy + (Y - ay) * vx) / len, done[i] + along), shine = gloss * Math.max(0, shade - 1);
+      data[k] = rgb[0] * shade + shine; // (clamped)
+      data[k + 1] = rgb[1] * shade + shine;
+      data[k + 2] = rgb[2] * shade + shine;
+      data[k + 3] = alpha;
+    }
+  }
+}
+/** Stick.draw's notes, per pixel: how far inside the line, and on which bit of it. */
+let inside = new Float32Array(0), bit = new Uint16Array(0);
+
+/** The pencil's width: this many times the tool's size (decal px). */
+export const PENCIL_WIDTH = 4.5;
+/** How much the pencil's streaks change its colour (1 = fully). */
+const STREAK = 0.05;
+
+/**
+ * A chunky pencil. It was 3 px wide: a line needs some width for the light on the wall and its own raised
+ * edge to show. Its edge is a little dry, and the lead leaves faint streaks along the line.
+ */
+export class PencilLead extends Stick {
+  protected readonly dry = 0.1;
+  protected readonly bulge = 0;
+  protected readonly gloss = 0;
+  protected short(x: number, y: number): number {
+    return 0.5 + 0.35 * noise(this.seed, x / 2.4, y / 2.4) + 0.15 * noise(this.seed + 1, x / 7, y / 7);
+  }
+  protected tone(_x: number, _y: number, across: number, on: number): number {
+    return 1 + STREAK * noise(this.seed + 2, across / 1.6, on / 70);
+  }
+}
+
+/** The crayon's width: this many times the tool's size (decal px). */
+export const CRAYON_WIDTH = 9.5;
+/** How much the light on the wax's lumps changes its colour, and its streaks do (1 = fully). */
+const LUMPS = 0.13, WAX_STREAK = 0.03;
+
+/**
+ * A wax crayon pressed on hard: its edge crumbles, and the wax lies in soft lumps that catch the light
+ * from above. Both change along the way, so going over a spot again covers what crumbled the first time.
+ */
+export class WaxCrayon extends Stick {
+  protected readonly dry: number;
+  protected readonly bulge = 0.09;
+  protected readonly gloss = 60;
+  private readonly fine: number;
+  constructor(rand: () => number, rgb: [number, number, number], width: number) {
+    super(rand, rgb);
+    // a bigger crayon crumbles in bigger bits, if not as much bigger (just scaled up, its edge was furry)
+    this.fine = Math.min(1, Math.sqrt(28 / width));
+    this.dry = 0.24 * this.fine;
+  }
+  protected short(x: number, y: number, on: number): number {
+    const { seed } = this, X = x * this.fine, Y = y * this.fine, k = on / 60;
+    return 0.31 + 0.24 * noise(seed, X / 2.2 + k, Y / 2.2) + 0.28 * noise(seed + 1, X / 5.5 + k, Y / 5.5) + 0.17 * noise(seed + 2, X / 13 + k, Y / 13);
+  }
+  private height(X: number, Y: number, k: number): number {
+    return 0.6 * noise(this.seed + 5, X / 3.4 + k, Y / 3.4) + noise(this.seed + 6, X / 10 + k, Y / 10);
+  }
+  protected tone(x: number, y: number, across: number, on: number): number {
+    const X = x * this.fine, Y = y * this.fine, k = on / 60;
+    const lit = this.height(X + LIGHT.x, Y + LIGHT.y, k) - this.height(X - LIGHT.x, Y - LIGHT.y, k);
+    return 1 + LUMPS * lit + WAX_STREAK * noise(this.seed + 3, across / 2, on / 60);
+  }
+}
+
+/** How much the ridges change the paint's colour (1 = fully), and how much they shine (0..255). */
+const RIDGE = 0.05, SHINE = 7;
+
+/**
+ * A loaded paint brush: thick, even paint in one colour. What shows the brush is the paint's shape, not
+ * lines in another colour (each hair in its own shade read as a cartoon): the hairs leave soft ridges
+ * along the stroke, and light from above makes their upper sides a little brighter and their lower
+ * sides a little darker, so they turn with the stroke as real ones do. The tip is an oval of hairs of
+ * uneven length, which shapes both ends of a stroke, and its edge is a little rough, as paint on a wall
+ * is. It never runs dry: gaps between the hairs looked see-through, and paint must cover.
  * Seeded and drawn only from the points given, so someone watching live gets the drawer's pixels.
  */
 export class BristleBrush {
-  private readonly off: number[] = [];
-  private readonly thick: number[] = [];
-  private readonly shade: string[] = [];
-  private readonly cap: number[] = [];
-  private readonly floor: number[] = [];
-  private readonly thr: number[] = [];
-  private readonly freq: number[] = [];
-  private readonly phase: number[] = [];
-  private readonly base: string;
-  private prev: Vec2 | null = null;
-  private nrm: Vec2 | null = null;
-  private last: (Vec2 | null)[] = [];
-  private edge: [Vec2, Vec2] | null = null;
   /** path painted so far */
   s = 0;
   readonly width: number;
+  private readonly rgb: [number, number, number];
+  private readonly seed: number;
+  /** the tip is pressed down this often along the path (px) */
+  private readonly step: number;
+  /** the hairs, two samples per px across the brush: how the paint slopes there, its shade, and how far
+   * they reach ahead of the tip's middle and behind it */
+  private readonly n: number;
+  private readonly slope: Float32Array;
+  private readonly shade: Float32Array;
+  private readonly front: Float32Array;
+  private readonly back: Float32Array;
+  /** where on the stroke that was worked out */
+  private combed = -1;
+  private prev: Vec2 | null = null;
+  /** the way the brush has been going, as a doubled angle: going back the way it came doesn't turn it */
+  private way: Vec2 = { x: 0, y: 0 };
+  /** across the brush */
+  private nrm: Vec2 | null = null;
   constructor(rand: () => number, rgb: [number, number, number], width: number) {
     this.width = width;
-    const n = Math.max(18, Math.min(72, Math.round(width * 1.1)));
-    const tint = (f: number) => `rgb(${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v * f)))).join(',')})`;
-    for (let i = 0; i < n; i++) {
-      // a few stray hairs reach past the edge
-      const o = (((i + 0.5) / n) * 2 - 1 + (rand() - 0.5) * (2 / n)) * (rand() < 0.08 ? 1.12 : 1);
-      const r = rand(), a = Math.abs(o);
-      this.off.push(o);
-      this.thick.push((width / n) * (1.4 + 1.6 * rand()));
-      // most bristles near the paint's own colour; some ridges lighter, some furrows darker
-      const f = r < 0.2 ? 1.12 + 0.08 * rand() : r < 0.42 ? 0.7 + 0.08 * rand() : 0.9 + 0.14 * rand();
-      this.shade.push(tint(f));
-      this.cap.push((0.95 + 0.3 * rand()) * (1 - 0.45 * a * a) * (a > 1 ? 0.6 : 1));
-      this.floor.push(Math.max(0, 0.62 * (1 - 1.2 * a)));
-      this.thr.push(0.15 + 0.5 * a * rand() + 0.15 * rand());
-      this.freq.push((0.02 + 0.05 * rand()) / Math.max(1, width / 40));
-      this.phase.push(Math.PI * 2 * rand());
-    }
-    this.base = tint(0.93);
-    this.last = this.off.map(() => null);
+    this.rgb = rgb;
+    this.seed = Math.floor(rand() * 2 ** 31);
+    this.step = Math.max(2, width / 14);
+    this.n = Math.ceil(width * 2) + 8;
+    this.slope = new Float32Array(this.n);
+    this.shade = new Float32Array(this.n);
+    this.front = new Float32Array(this.n);
+    this.back = new Float32Array(this.n);
   }
   /** carry on from another surface: same paint left on the brush, new coordinates */
-  moveOn(): void { this.prev = null; this.nrm = null; this.edge = null; this.last = this.off.map(() => null); }
-  private load(i: number): number {
-    return Math.max(this.floor[i], this.cap[i] * Math.exp(-this.s / (this.width * 22)));
+  moveOn(): void { this.prev = null; this.nrm = null; this.way = { x: 0, y: 0 }; }
+
+  private comb(): void {
+    const { width: W, n, seed, s } = this, R = W / 2, thin = this.step / 2 + 0.1; // (thinner than a step, a hair would leave dots)
+    // ridges: a few broad ones and finer ones between them, each running a long way down the stroke. A
+    // bigger brush has more hairs, only a little thicker ones (scaled up, it looked like ribbed cloth)
+    const hair = Math.max(1.8, 0.3 * Math.sqrt(W));
+    const ridges = [[Math.max(3, W / 2.6), W * 7, 0.4], [hair * 3, W * 6, 0.55], [hair * 1.55, W * 5, 0.8], [hair, W * 4, 0.7]];
+    for (let j = 0; j < n; j++) {
+      const a = (j - (n - 1) / 2) / 2;
+      let slope = 0;
+      for (let k = 0; k < ridges.length; k++) {
+        const [across, along, much] = ridges[k];
+        slope += much * across * (noise(seed + k, (a + 0.5) / across, s / along) - noise(seed + k, (a - 0.5) / across, s / along));
+      }
+      // in places the paint has run smooth again
+      this.slope[j] = slope * (0.35 + 0.85 * ease(0.5 + 0.5 * noise(seed + 11, a / (W / 2.5), s / (W * 1.6))));
+      this.shade[j] = 1 + 0.012 * noise(seed + 9, a / (W / 3), s / (W * 5));
+      const tip = thin + R * 0.36 * Math.sqrt(Math.max(0, 1 - (a / R) ** 2));
+      const uneven = (k: number) => W * (0.045 * noise(seed + k, a / (hair * 5.3), 0) + 0.03 * noise(seed + k + 1, a / (hair * 1.9), 0) + 0.03 * noise(seed + k + 2, a / (hair * 0.8), 0));
+      if (this.combed < 0) this.front[j] = Math.max(thin, tip + uneven(30));
+      this.back[j] = s < R ? Math.max(thin, tip + 0.7 * uneven(33)) : tip;
+    }
+    this.combed = s;
   }
+
   /** Paint up to each point in turn. */
   paint(ctx: CanvasRenderingContext2D, pts: Vec2[]): void {
-    const W = this.width;
+    const W = this.width, from = this.prev ?? pts[0];
+    if (!from) return;
+    // work on the pixels themselves: this frame's rectangle, read once and put back once
+    let x0 = from.x, y0 = from.y, x1 = from.x, y1 = from.y;
+    for (const q of pts) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    const m = ctx.getTransform(), reach = W * 0.7 + 3;
+    x0 = Math.max(0, Math.floor(x0 - reach + m.e)); y0 = Math.max(0, Math.floor(y0 - reach + m.f));
+    x1 = Math.min(ctx.canvas.width, Math.ceil(x1 + reach + m.e)); y1 = Math.min(ctx.canvas.height, Math.ceil(y1 + reach + m.f));
+    if (x1 <= x0 || y1 <= y0) return;
+    const img = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+    const ox = m.e - x0, oy = m.f - y0;
     for (const q of pts) {
       if (!this.prev) { this.prev = q; continue; }
       const dx = q.x - this.prev.x, dy = q.y - this.prev.y, len = Math.hypot(dx, dy);
-      if (len < 0.75) continue;
-      let nx = -dy / len, ny = dx / len;
-      if (this.nrm) {
-        // smoothed, so a jittery pointer doesn't twist the brush
-        nx = this.nrm.x * 0.65 + nx * 0.35; ny = this.nrm.y * 0.65 + ny * 0.35;
-        const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      // a slow hand's steps of a pixel say nothing about where it's going, least of all the first ones:
+      // until then a small round spot, which the stroke covers
+      if (len < (this.nrm ? 2 : Math.max(3, W * 0.12))) {
+        if (!this.nrm && !this.s) this.dab(img, q.x + ox, q.y + oy);
+        continue;
       }
-      this.nrm = { x: nx, y: ny };
-      this.s += len;
-      const blob = 1 + 0.7 * Math.exp(-this.s / (W * 0.6)); // more paint where it touched down
-      // the body of paint: as wide as the loaded bristles reach
-      let mean = 0;
-      for (let i = 0; i < this.off.length; i++) mean += this.load(i);
-      mean /= this.off.length;
-      const half = (W / 2) * Math.min(1, Math.max(0, (mean - 0.3) / 0.35)) * 0.92;
-      const e: [Vec2, Vec2] = [{ x: q.x + nx * half, y: q.y + ny * half }, { x: q.x - nx * half, y: q.y - ny * half }];
-      if (this.edge && half > 0.5) {
-        ctx.fillStyle = this.base;
-        ctx.beginPath();
-        ctx.moveTo(this.edge[0].x, this.edge[0].y); ctx.lineTo(e[0].x, e[0].y);
-        ctx.lineTo(e[1].x, e[1].y); ctx.lineTo(this.edge[1].x, this.edge[1].y);
-        ctx.closePath(); ctx.fill();
-      }
-      this.edge = half > 0.5 ? e : null;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < this.off.length; i++) {
-        const l = this.load(i);
-        const w = (W / 2) * this.off[i] + W * 0.03 * Math.sin(this.s * this.freq[i] + this.phase[i]);
-        const p = { x: q.x + nx * w, y: q.y + ny * w };
-        const from = this.last[i];
-        if (l > this.thr[i]) {
-          if (from) {
-            ctx.strokeStyle = this.shade[i];
-            ctx.lineWidth = this.thick[i] * blob * Math.min(1, 0.45 + (l - this.thr[i]) * 2);
-            ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-          }
-          this.last[i] = p;
-        } else {
-          this.last[i] = null;
-        }
+      const steps = Math.ceil(len / this.step), ux = dx / len, uy = dy / len;
+      for (let i = 1; i <= steps; i++) {
+        const keep = this.nrm ? Math.exp(-len / steps / (W * 0.16 + 1)) : 0;
+        this.way = { x: this.way.x * keep + (ux * ux - uy * uy) * (1 - keep), y: this.way.y * keep + 2 * ux * uy * (1 - keep) };
+        const t = Math.atan2(this.way.y, this.way.x) / 2;
+        let nx = -Math.sin(t), ny = Math.cos(t);
+        // the same hairs stay on the same side
+        if (this.nrm ? nx * this.nrm.x + ny * this.nrm.y < 0 : nx * -uy + ny * ux < 0) { nx = -nx; ny = -ny; }
+        this.nrm = { x: nx, y: ny };
+        this.s += len / steps;
+        if (this.combed < 0 || this.s - this.combed > W / 9) this.comb();
+        this.press(img, this.prev.x + (dx * i) / steps + ox, this.prev.y + (dy * i) / steps + oy, ux, uy);
       }
       this.prev = q;
     }
+    ctx.putImageData(img, x0, y0);
+  }
+
+  /** The tip's paint at one spot of the image. */
+  private press(img: ImageData, cx: number, cy: number, ux: number, uy: number): void {
+    const { n, slope, shade, front, back, seed, s, width: W } = this, { x: nx, y: ny } = this.nrm!, R = W / 2;
+    // forward: square to the brush, the way it's going
+    const side = ux * ny - uy * nx > 0 ? 1 : -1, fx = ny * side, fy = -nx * side;
+    const facing = nx * LIGHT.x + ny * LIGHT.y, thick = R * 0.36 + W * 0.11 + this.step / 2 + 1; // no hair reaches farther
+    const rough = (k: number) => R * (0.96 + 0.035 * noise(seed + 71 + k, s / W, 0)) + 0.7 * noise(seed + 73 + k, s / 7, 0) + 0.5;
+    const left = rough(0), right = rough(1);
+    const Y0 = Math.max(0, Math.floor(cy - R - 2)), Y1 = Math.min(img.height - 1, Math.ceil(cy + R + 2));
+    for (let y = Y0; y <= Y1; y++) {
+      const py = y + 0.5 - cy;
+      // of this row, the part under the tip
+      let a0 = -R - 2, a1 = R + 2;
+      if (Math.abs(fx) > 0.05) {
+        const p = (-thick - py * fy) / fx, q = (thick - py * fy) / fx;
+        a0 = Math.max(a0, Math.min(p, q)); a1 = Math.min(a1, Math.max(p, q));
+      } else if (Math.abs(py * fy) > thick + 0.05 * R) continue;
+      const X0 = Math.max(0, Math.floor(cx + a0)), X1 = Math.min(img.width - 1, Math.ceil(cx + a1));
+      for (let x = X0; x <= X1; x++) {
+        const px = x + 0.5 - cx, a = px * nx + py * ny, j = a * 2 + (n - 1) / 2;
+        if (j < 0 || j > n - 1.001) continue;
+        const t = px * fx + py * fy, k = j | 0, f = j - k;
+        const c = Math.min(front[k] + (front[k + 1] - front[k]) * f - t + 0.5, back[k] + (back[k + 1] - back[k]) * f + t + 0.5, 1) * unit(a + left) * unit(right - a);
+        if (c <= 0.004) continue;
+        const lit = (slope[k] + (slope[k + 1] - slope[k]) * f) * facing;
+        this.put(img, (y * img.width + x) * 4, c, shade[k] + (shade[k + 1] - shade[k]) * f + RIDGE * lit, SHINE * Math.max(0, lit - 0.5));
+      }
+    }
+  }
+
+  private dab(img: ImageData, cx: number, cy: number): void {
+    const r = this.width * 0.3;
+    for (let y = Math.max(0, Math.floor(cy - r - 2)); y < Math.min(img.height, cy + r + 2); y++)
+      for (let x = Math.max(0, Math.floor(cx - r - 2)); x < Math.min(img.width, cx + r + 2); x++) {
+        const px = x + 0.5 - cx, py = y + 0.5 - cy, c = unit(r - Math.hypot(px, py) + noise(this.seed + 40, px / 4, py / 4));
+        if (c > 0) this.put(img, (y * img.width + x) * 4, c, 1, 0);
+      }
+  }
+
+  /** Paint covering c (0..1) of a pixel. */
+  private put(img: ImageData, i: number, c: number, light: number, shine: number): void {
+    const d = img.data, had = d[i + 3] / 255, mix = c >= had ? 1 : c / had, rgb = this.rgb;
+    d[i] += (rgb[0] * light + shine - d[i]) * mix;
+    d[i + 1] += (rgb[1] * light + shine - d[i + 1]) * mix;
+    d[i + 2] += (rgb[2] * light + shine - d[i + 2]) * mix;
+    if (c > had) d[i + 3] = c * 255;
   }
 }

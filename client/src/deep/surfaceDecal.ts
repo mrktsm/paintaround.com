@@ -17,10 +17,11 @@
  * lon = u*2π - π (0 = image centre = +z), lat = π/2 - v*π.
  */
 
-import { loadPaintSurface, loadRelief, sampleSurface, paintReflectance } from './paintSurface';
+import { forgetPaintSurface, inTurn, loadPaintSurface, loadRelief, sampleSurface, paintReflectance, SMALL_DEVICE, type LightMap } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 import { DEPTH_VARIANT } from './depthVariant';
-import { smoothClutter } from './clutter';
+import { logReal, metresPerUnit, roughSurfaces, type Ruler, type Surfaces } from './surfaces';
+import type { SurfaceWork } from './surfacesWorker';
 
 const W = 2048;
 const H = 1024;
@@ -28,37 +29,147 @@ const TWO_PI = Math.PI * 2;
 
 export type DeepData = {
   dist: Float32Array;
-  surface: Float32Array;
+  /** Original depth for cursor silhouettes when there is no reviewed object map. */
+  cursorDepth?: Float32Array;
+  surface: LightMap;
   /** smoothed unit normals (camera-facing), half resolution NW x NH x 3 — computed on load */
   normals: Float32Array;
+  /** surface directions for unfolding a stroke's sheet (sheetNormals); absent: `normals` */
+  sheetNormals?: Float32Array;
+  /** where surfaces end (depthSteps) */
+  steps?: Uint8Array;
+  /** depth units -> metres */
+  metres?: number;
+  /** how far things really are (groundRuler) */
+  ruler?: Ruler;
+  /** the same place with its depth as it is (this one has leaves and railings smoothed), for strokes
+   * that don't start on those (`busy`): see paintDepth */
+  detailed?: DeepData;
+  busy?: Uint8Array;
+  objects?: Uint8Array;
+  /** the photo at full size, RGB bytes: where a stroke stops at an outline, its edge follows this (photoEdge) */
+  photo?: { w: number; h: number; rgb: Uint8Array };
 };
 const NW = W / 2;
 const NH = H / 2;
 
-const cache = new Map<string, Promise<DeepData | null>>();
+/** Places whose data is kept, so going back to one is quick (100 MB and more each): a phone only keeps the one on show. */
+const KEEP = SMALL_DEVICE ? 1 : 3;
+const cache = new Map<string, Loading>();
 
-/** Load depth + surface maps for a panorama (null if none precomputed). Cached per id. */
-export function loadDeepData(imageId: string): Promise<DeepData | null> {
-  let p = cache.get(imageId);
-  if (!p) {
-    const get = (name: string) =>
-      fetch(`/deep-layers/${imageId}/${name}.f32`)
-        .then((r) => (r.ok ? r.arrayBuffer() : null))
-        .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null))
-        .catch(() => null);
-    const photo = PANORAMA_BY_ID.get(imageId)?.imageUrl;
-    const dist = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
-    p = Promise.all([dist, loadPaintSurface(imageId, photo)]).then(([dist, surface]) => {
-      if (!dist || !surface) return null;
-      // leaves, the sky between them and railings: one surface for paint (no holes, no stripes)
-      smoothClutter(dist);
-      // paint sitting in the wall (experiment): its relief, from the photo, worked out once
-      if (photo) loadRelief(imageId, photo, surface);
-      return { dist, surface, normals: computeNormals(dist) };
-    });
-    cache.set(imageId, p);
+/**
+ * A place's surfaces, worked out off the page's thread (a second or so for the proper ones here,
+ * several on a phone). In a worker of its own each time: what it used is only given back when it ends.
+ */
+function surfacesOf(work: SurfaceWork): Promise<Surfaces> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./surfacesWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<Surfaces>) => { worker.terminate(); resolve(e.data); };
+    worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'the worker failed')); };
+    worker.postMessage(work); // (copied, not handed over: the page has the depth still if the worker can't start)
+  });
+}
+
+/** A place's 3D data: `soon` to open with, `full` with its surfaces worked out properly (as `soon` if that fails). */
+type Loading = { soon: Promise<DeepData | null>; full: Promise<DeepData | null> };
+
+/**
+ * Load depth + surface maps for a panorama (null if none precomputed). Cached per id. Ready to draw
+ * with about as soon as it's read; `better` gets the same place with its surfaces worked out properly.
+ */
+export function loadDeepData(imageId: string, better?: (data: DeepData) => void): Promise<DeepData | null> {
+  let place = cache.get(imageId);
+  if (!place) {
+    cache.set(imageId, place = load(imageId));
+    for (const old of cache.keys()) {
+      if (cache.size <= KEEP) break;
+      cache.delete(old);
+      forgetPaintSurface(old);
+    }
   }
-  return p;
+  const { soon, full } = place;
+  if (better) void Promise.all([soon, full]).then(([rough, data]) => { if (data && data !== rough) better(data); });
+  return soon;
+}
+
+function load(imageId: string): Loading {
+  const get = (name: string) =>
+    fetch(`/deep-layers/${imageId}/${name}.f32`)
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null))
+      .catch(() => null);
+  const photo = PANORAMA_BY_ID.get(imageId)?.imageUrl;
+  const depth = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
+  const read = Promise.all([depth, loadPaintSurface(imageId, photo)]);
+  const quick = depth.then((dist) => dist && surfacesOf({ dist }).catch(() => roughSurfaces(dist)));
+
+  const soon = Promise.all([read, quick]).then(([[, surface], rough]): DeepData | null =>
+    rough && surface && { dist: rough.dist, surface, normals: rough.normals, metres: metresPerUnit(rough.dist), ruler: rough.ruler });
+  const properly = async (): Promise<DeepData | null> => {
+    const rough = await soon, [dist, surface] = await read;
+    if (!rough || !dist || !surface) return null;
+    const left = () => cache.get(imageId) !== loading;
+    if (left()) return rough;
+    // paint sitting in the wall: its relief, from the photo, worked out once. A phone does it first and
+    // the surfaces after: each needs a lot of memory for a moment, and what one used isn't back at once
+    const relief = photo ? loadRelief(imageId, photo, surface)?.catch(() => null) : null;
+    if (SMALL_DEVICE) await Promise.race([relief, new Promise((done) => setTimeout(done, 5000))]);
+    const pixels = photo ? await photoPixels(photo, SMALL_DEVICE ? W : 0) ?? undefined : undefined; // (as big as it is: 24 MB kept, 100 more for a moment)
+    if (left()) return rough;
+    const proper = { rgb: pixels && SNAP ? halve(pixels) : null, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } };
+    const found = await surfacesOf({ dist, proper }), metres = metresPerUnit(found.dist);
+    console.info(`[deep] ${imageId}: surfaces worked out in ${found.ms} ms (${found.snapped} depth px snapped to the photo's edges)`);
+    const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: pixels };
+    return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: pixels };
+  };
+  const loading: Loading = { soon, full: soon };
+  loading.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return soon; });
+  void loading.full.then(() => { loading.soon = loading.full; }); // (the rough ones aren't needed again)
+  return loading;
+}
+
+/** The depth a stroke starting here paints on (see DeepData.detailed). */
+export function paintDepth(data: DeepData, u: number, v: number): DeepData {
+  const p = pixelIndex(u, v);
+  return data.detailed && !data.busy?.[p] && data.detailed.dist[p] > 0 ? data.detailed : data;
+}
+
+/** Depth edges snapped to the photo (edgeSnap); ?snap=0 to compare without. */
+const SNAP = typeof location === 'undefined' || new URLSearchParams(location.search).get('snap') !== '0';
+
+/** The photo, RGB bytes, at its own size (`width` 0) or resized to `width` x width/2 (null if it can't be read). */
+async function photoPixels(url: string, width: number): Promise<{ w: number; h: number; rgb: Uint8Array } | null> {
+  try {
+    const blob = await (await fetch(url)).blob();
+    return await inTurn(async () => {
+      const bmp = width ? await createImageBitmap(blob, { resizeWidth: width, resizeHeight: width / 2, resizeQuality: 'high' }) : await createImageBitmap(blob);
+      const w = bmp.width, h = bmp.height;
+      const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const rgba = ctx.getImageData(0, 0, w, h).data, rgb = new Uint8Array(w * h * 3);
+      canvas.width = canvas.height = 0; // its memory goes now, not whenever the browser tidies up
+      for (let p = 0, q = 0; p < rgba.length; p += 4, q += 3) { rgb[q] = rgba[p]; rgb[q + 1] = rgba[p + 1]; rgb[q + 2] = rgba[p + 2]; }
+      return { w, h, rgb };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** The photo at the depth's size (W x H), averaging blocks (or as it is, if already that size). */
+function halve(f: { w: number; h: number; rgb: Uint8Array }): Uint8Array | null {
+  if (f.w === W && f.h === H) return f.rgb;
+  const k = f.w / W;
+  if (!Number.isInteger(k) || f.h !== H * k) return null;
+  const out = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {
+    let acc = 0;
+    for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) acc += f.rgb[((y * k + dy) * f.w + x * k + dx) * 3 + c];
+    out[(y * W + x) * 3 + c] = Math.round(acc / (k * k));
+  }
+  return out;
 }
 
 type V3 = [number, number, number];
@@ -89,53 +200,255 @@ function pixelIndex(u: number, v: number) {
   return y * W + x;
 }
 
-/**
- * Per-pixel surface normals from the depth map (half resolution), smoothed so that big surfaces
- * (walls, ground, a bus side) get one consistent direction while corners stay sharp-ish.
- * Used to decide when a stroke has moved onto a different surface, and to stop paint bleeding
- * across a corner (e.g. from a wall onto the floor).
- */
-function computeNormals(dist: Float32Array): Float32Array {
-  const n = new Float32Array(NW * NH * 3);
-  const P = (i: number, j: number, out: number[]) => {
-    i = Math.min(H - 1, Math.max(0, i));
-    j = ((j % W) + W) % W;
-    const lon = ((j + 0.5) / W) * TWO_PI - Math.PI, lat = Math.PI / 2 - ((i + 0.5) / H) * Math.PI;
-    const c = Math.cos(lat), r = dist[i * W + j];
-    out[0] = c * Math.sin(lon) * r; out[1] = Math.sin(lat) * r; out[2] = c * Math.cos(lon) * r;
+export function objectLabelAt(data: DeepData, u: number, v: number): number {
+  return data.objects?.[pixelIndex(u, v)] ?? 0;
+}
+
+export function surfaceDepthAt(data: DeepData, u: number, v: number): number {
+  return data.dist[pixelIndex(u, v)];
+}
+
+/** Depth interpolated between pixels, right across edges (an edge is then a line, not a staircase).
+ * `sky`: what the sky (0) counts as. */
+export function blendedDepthAt(data: DeepData, u: number, v: number, sky: number): number {
+  const x = (u - Math.floor(u)) * W - 0.5, y = Math.min(H - 1.001, Math.max(0, v * H - 0.5));
+  const j0 = Math.floor(x), i0 = Math.floor(y), fx = x - j0, fy = y - i0, i1 = i0 + 1;
+  const ja = (j0 + W) % W, jb = (j0 + 1) % W, D = data.dist;
+  const at = (k: number) => (D[k] > 0 ? D[k] : sky);
+  return (at(i0 * W + ja) * (1 - fx) + at(i0 * W + jb) * fx) * (1 - fy) + (at(i1 * W + ja) * (1 - fx) + at(i1 * W + jb) * fx) * fy;
+}
+
+/** Estimate the cursor's normal from the visible surface on its side of a depth or mask edge. */
+export function cursorSurfaceNormal(data: DeepData, u: number, v: number): V3 | undefined {
+  const objects = data.objects;
+  const origin = pixelIndex(u, v);
+  const id = objects?.[origin];
+  const row = Math.floor(origin / W), col = origin % W;
+  const depth = data.dist[origin];
+  if (!(depth > 0) || row < 10 || row >= H - 10) return;
+  const index = (x: number, y: number) => (row + y) * W + ((col + x + W) % W);
+  const onSurface = (p: number) => {
+    const d = data.dist[p];
+    return objects?.[p] === id && d > 0 && Math.max(depth, d) / Math.min(depth, d) <= 1.12;
   };
-  const a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0], d = [0, 0, 0], o = [0, 0, 0];
-  const K = 4;
-  for (let y = 0; y < NH; y++) {
-    const i = y * 2 + 1;
-    for (let x = 0; x < NW; x++) {
-      const j = x * 2 + 1;
-      P(i, j + K, a); P(i, j - K, b); P(i + K, j, c); P(i - K, j, d); P(i, j, o);
-      const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2];
-      const vx = c[0] - d[0], vy = c[1] - d[1], vz = c[2] - d[2];
-      let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-      if (nx * o[0] + ny * o[1] + nz * o[2] > 0) { nx = -nx; ny = -ny; nz = -nz; }
-      const l = Math.hypot(nx, ny, nz) || 1;
-      const q = (y * NW + x) * 3;
-      n[q] = nx / l; n[q + 1] = ny / l; n[q + 2] = nz / l;
+  const edgeOffsets = [-10, -5, 0, 5, 10];
+  if (!edgeOffsets.some(y => edgeOffsets.some(x => !onSurface(index(x, y))))) return;
+
+  const point = (dx: number, dy: number): V3 | undefined => {
+    const p = index(dx, dy);
+    if (!onSurface(p)) return;
+    const d = data.dist[p];
+    const ray = dirFromBasic((col + dx + 0.5) / W, (row + dy + 0.5) / H);
+    return [ray[0] * d, ray[1] * d, ray[2] * d];
+  };
+  const center = point(0, 0);
+  if (!center) return;
+  const axis = (dx: number, dy: number): V3 | undefined => {
+    const before = point(-dx, -dy), after = point(dx, dy);
+    if (before && after) return sub(after, before);
+    // Use two samples on the open side where possible. The depth right at the mask
+    // boundary can still include a little of the object from the depth model.
+    if (before) {
+      const farther = point(-2 * dx, -2 * dy);
+      return farther ? sub(before, farther) : sub(center, before);
+    }
+    if (after) {
+      const farther = point(2 * dx, 2 * dy);
+      return farther ? sub(farther, after) : sub(after, center);
+    }
+  };
+  const horizontal = axis(5, 0) ?? axis(3, 0) ?? axis(1, 0);
+  const vertical = axis(0, 5) ?? axis(0, 3) ?? axis(0, 1);
+  if (!horizontal || !vertical) return;
+  const normal = cross(horizontal, vertical);
+  if (Math.hypot(...normal) < 1e-8) return;
+  return norm(dot(normal, dirFromBasic(u, v)) > 0 ? [-normal[0], -normal[1], -normal[2]] : normal);
+}
+
+export const STROKE_DEPTH_JUMP = 1.18;
+
+function interruptsSurface(data: DeepData, from: [number, number], hit: [number, number]): boolean {
+  const nearest = surfaceDepthAt(data, ...hit);
+  const previous = surfaceDepthAt(data, ...from);
+  if (!(nearest > 0 && nearest * STROKE_DEPTH_JUMP < previous)) return false;
+
+  // A sloping floor gets closer while remaining the same surface. Compare
+  // the hit to that surface's predicted depth along the new ray as well.
+  const normal = cursorSurfaceNormal(data, ...from);
+  const decal = SurfaceDecal.create(data, ...from, 1, undefined, false, normal);
+  const expected = decal?.pointOnPlane(...hit, decal.basis.nSurf);
+  return !expected || nearest * STROKE_DEPTH_JUMP < Math.hypot(...expected);
+}
+
+/** Standing on the ground: this much nearer than the ground's plane, facing another way. */
+const FRONT = 0.018, FACING = 0.6;
+/** Standing before a wall: at least this far (m) off it, where it begins and where it ends. */
+const OFF_WALL_M = 0.35;
+/** The widest (m) it may be before the surface is seen again: a pole, a trunk or a person, not a wall. */
+const STAND_M = 0.9;
+/**
+ * Something standing in front of the stroke's surface, however little nearer it is there: a bollard's
+ * foot is only a few % nearer than the ground behind it, so paint used to climb it. The surface must
+ * be flat where the stroke comes from and go on past the thing, in the stroke's direction. A kerb, a
+ * window frame, a pilaster or a half column belongs to its surface: paint goes over it.
+ */
+/** (Returns how many px it goes on for, 0: nothing there.) */
+function standsInFront(data: DeepData, from: [number, number], hit: [number, number]): number {
+  if (!data.steps) return 0;
+  let dx = hit[0] - from[0], dy = (hit[1] - from[1]) * H;
+  dx = (dx - Math.round(dx)) * W;
+  const len = Math.hypot(dx, dy), near = surfaceDepthAt(data, ...hit);
+  if (len < 0.2 || !(near > 0)) return 0;
+  dx /= len; dy /= len;
+  const N = data.normals, at = (u: number, v: number): V3 => { const k = normalIndex(u, v); return [N[k], N[k + 1], N[k + 2]]; };
+  // the surface a little before the stroke's last point on it (right at an edge the depth is blurred)
+  const back = (k: number): [number, number] => [from[0] - (dx * k) / W, from[1] - (dy * k) / H];
+  const ref = back(6);
+  if (ref[1] <= 0 || ref[1] >= 1) return 0;
+  const n = at(...ref), level = surfaceDepthAt(data, ...ref) * dot(n, dirFromBasic(...ref));
+  /** How far away the surface's plane is along a ray (0: never). */
+  const plane = (d: V3) => { const den = dot(n, d); return den < -0.05 ? level / den : 0; };
+  const on = (u: number, v: number, tol: number) => {
+    if (v <= 0 || v >= 1) return false;
+    const d = surfaceDepthAt(data, u, v), t = plane(dirFromBasic(u, v));
+    return d > 0 && t > 0 && Math.abs(d - t) / t < tol && dot(n, at(u, v)) > 0.8;
+  };
+  // (drawn along an object's outline, the way back may lie on what's behind it)
+  const here = plane(dirFromBasic(...from));
+  if (!here || Math.abs(surfaceDepthAt(data, ...from) - here) / here > 0.05 || !on(...back(12), 0.03)) return 0;
+  const expected = plane(dirFromBasic(...hit)), metres = data.metres ?? 1;
+  // the ground: faces up, and well below us (a car's roof isn't)
+  const ground = n[1] > 0.8 && surfaceDepthAt(data, ...ref) * dirFromBasic(...ref)[1] * metres < -1;
+  if (!expected || near > expected * (1 - FRONT)) return 0;
+  if (ground ? dot(n, at(...hit)) > FACING : (expected - near) * metres < OFF_WALL_M) return 0;
+  // the surface goes on past it
+  const reach = Math.min(200, (STAND_M / (near * metres) / Math.max(0.2, Math.sin(hit[1] * Math.PI))) * (W / TWO_PI));
+  const gaps = [expected - near];
+  let most = gaps[0];
+  for (let k = 1; len + k <= reach; k++) {
+    const u = hit[0] + (dx * k) / W, v = hit[1] + (dy * k) / H;
+    // (a ledge that stands 4% off a far wall isn't the wall again)
+    if (on(u, v, Math.min(0.05, Math.max(0.012, (0.4 * most) / expected)))) return ground || Math.max(...gaps.slice(-14)) * metres >= OFF_WALL_M ? k : 0;
+    gaps.push(plane(dirFromBasic(u, v)) - surfaceDepthAt(data, u, v));
+    most = Math.max(most, gaps[gaps.length - 1]);
+  }
+  return 0;
+}
+
+/**
+ * Is the stroke coming back to a surface it was on (`been`: points of it so far)? Drawn across a row of
+ * arches it runs from the wall into an opening, and seen from in there the next pier stands in front:
+ * the line went missing on every other bit of the wall it was started on. `hit` is on the wall's plane,
+ * or on a side that leads up to it without a break (the inside of an arch).
+ */
+function comesBack(data: DeepData, from: [number, number], hit: [number, number], been: [number, number][]): boolean {
+  let dx = hit[0] - from[0], dy = (hit[1] - from[1]) * H;
+  dx = (dx - Math.round(dx)) * W;
+  const len = Math.hypot(dx, dy) || 1, N = data.sheetNormals ?? data.normals;
+  dx /= len; dy /= len;
+  for (let b = been.length - 1; b >= 0; b--) {
+    const k0 = normalIndex(...been[b]), n: V3 = [N[k0], N[k0 + 1], N[k0 + 2]];
+    const level = surfaceDepthAt(data, ...been[b]) * dot(n, dirFromBasic(...been[b])), away = dot(n, dirFromBasic(...from));
+    if (away < -0.05 && surfaceDepthAt(data, ...from) < (level / away) * 1.04) continue; // it never left this one
+    for (let k = 0, last = 0; k <= 60; k++) {
+      const u = hit[0] + (dx * k) / W, v = hit[1] + (dy * k) / H;
+      if (v <= 0 || v >= 1) break;
+      const ray = dirFromBasic(u, v), den = dot(n, ray), d = surfaceDepthAt(data, u, v), t = den < -0.05 ? level / den : 0;
+      if (!(t > 0) || !(d > 0) || d < t * 0.97 || (last && Math.abs(d - last) > 0.06 * Math.min(d, last))) break;
+      const q = normalIndex(u, v);
+      if (d < t * 1.03 && n[0] * N[q] + n[1] * N[q + 1] + n[2] * N[q + 2] > 0.6) return true;
+      last = d;
     }
   }
-  // separable box blur (radius 3) then renormalise
-  const tmp = new Float32Array(n.length);
-  const R = 3;
-  for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++) {
-    let sx = 0, sy = 0, sz = 0;
-    for (let k = -R; k <= R; k++) { const q = (y * NW + ((x + k + NW) % NW)) * 3; sx += n[q]; sy += n[q + 1]; sz += n[q + 2]; }
-    const q = (y * NW + x) * 3; tmp[q] = sx; tmp[q + 1] = sy; tmp[q + 2] = sz;
-  }
-  for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++) {
-    let sx = 0, sy = 0, sz = 0;
-    for (let k = -R; k <= R; k++) { const yy = Math.min(NH - 1, Math.max(0, y + k)); const q = (yy * NW + x) * 3; sx += tmp[q]; sy += tmp[q + 1]; sz += tmp[q + 2]; }
-    const l = Math.hypot(sx, sy, sz) || 1;
-    const q = (y * NW + x) * 3; n[q] = sx / l; n[q + 1] = sy / l; n[q + 2] = sz / l;
-  }
-  return n;
+  return false;
 }
+
+/**
+ * Still the thing the stroke went behind (`way.behind`)? Going behind takes a clear case; from there on
+ * it's the same thing until its outline, until the path is back on the surface (in front of a bollard's
+ * foot), or for as far as it was found to go on. A lamp post was only half in the way.
+ */
+function stillBehind(data: DeepData, from: [number, number], way: Way, hit: [number, number]): boolean {
+  const behind = way.behind!.at;
+  let du = hit[0] - behind[0];
+  du -= Math.round(du);
+  const dv = hit[1] - behind[1], px = Math.hypot(du * W, dv * H), n = Math.ceil(px);
+  if (px > way.behind!.left) return false;
+  let d = surfaceDepthAt(data, ...behind);
+  for (let k = 1; k <= n; k++) {
+    const next = surfaceDepthAt(data, behind[0] + (du * k) / n, behind[1] + (dv * k) / n);
+    if (!(next > 0) || Math.abs(next - d) > 0.04 * Math.min(next, d)) return false;
+    d = next;
+  }
+  const N = data.normals, k = normalIndex(...from), q = normalIndex(...hit), den = dot([N[k], N[k + 1], N[k + 2]], dirFromBasic(...hit));
+  const t = den < -0.05 ? (surfaceDepthAt(data, ...from) * dot([N[k], N[k + 1], N[k + 2]], dirFromBasic(...from))) / den : 0;
+  return !(t > 0 && Math.abs(d - t) < 0.02 * t && N[k] * N[q] + N[k + 1] * N[q + 1] + N[k + 2] * N[q + 2] > 0.8);
+}
+
+/** What a stroke knows about its way so far: the walls it was on (a point every few px, see comesBack),
+ * and what it's behind: the last point of it under the pointer, and how many px it may go on (see stillBehind). */
+export type Way = { been: [number, number][]; behind: { at: [number, number]; left: number } | null };
+
+/** The stroke is behind something at `hit`. */
+export function noteBehind(data: DeepData, way: Way, from: [number, number], hit: [number, number]): void {
+  const last = way.behind, px = last ? Math.hypot((hit[0] - last.at[0] - Math.round(hit[0] - last.at[0])) * W, (hit[1] - last.at[1]) * H) : 0;
+  way.behind = { at: hit, left: last ? last.left - px : standsInFront(data, from, hit) * 1.25 + 2 };
+}
+
+/** The stroke is at `b`: note the wall it's on, if it is one (upright and as wide as it's high: not a kerb, a twig or the ground). */
+export function noteWay(data: DeepData, way: Way, b: [number, number]): void {
+  way.behind = null;
+  const last = way.been[way.been.length - 1];
+  if (last && Math.hypot((b[0] - last[0] - Math.round(b[0] - last[0])) * W, (b[1] - last[1]) * H) < 8) return;
+  const N = data.sheetNormals ?? data.normals, k = normalIndex(...b), n: V3 = [N[k], N[k + 1], N[k + 2]];
+  if (Math.abs(n[1]) > 0.6 || b[1] < 0.02 || b[1] > 0.98) return;
+  const level = surfaceDepthAt(data, ...b) * dot(n, dirFromBasic(...b));
+  let on = 0;
+  for (const [x, y] of [[10, 0], [-10, 0], [0, 10], [0, -10]]) {
+    const u = b[0] + x / W, v = b[1] + y / H, den = dot(n, dirFromBasic(u, v)), q = normalIndex(u, v);
+    if (den < -0.05 && Math.abs(surfaceDepthAt(data, u, v) - level / den) < (0.03 * level) / den && n[0] * N[q] + n[1] * N[q + 1] + n[2] * N[q + 2] > 0.7) on++;
+  }
+  if (on < 3) return;
+  way.been.push([b[0], b[1]]);
+  if (way.been.length > 100) way.been.shift();
+}
+
+/** The ground we stand on: level, and about as far below as the eye is high (a car's bonnet isn't). */
+function onGround(data: DeepData, at: [number, number]): boolean {
+  const d = surfaceDepthAt(data, ...at);
+  if (!(d > 0) || data.normals[normalIndex(...at) + 1] < 0.85) return false;
+  const below = (Math.exp(logReal(data.ruler, d * metresPerUnit(data.dist))) * Math.sin((at[1] - 0.5) * Math.PI)) / 1.7;
+  return below > 0.7 && below < 1.5;
+}
+
+/** Is there something in front of the stroke's surface at `hit`? By the brush's depth and by the cursor's. */
+export function isDepthOccluder(data: DeepData, from: [number, number], hit: [number, number], way?: Way): boolean {
+  // The ground leads up to things, it doesn't stand in front of them: a line pulled from the far end of
+  // a road waited behind the road for good, and nothing was painted.
+  if (TRUE_SIZE && onGround(data, hit)) return false;
+  if (!interruptsSurface(data, from, hit) && !standsInFront(data, from, hit)
+    && !(data.cursorDepth && interruptsSurface({ ...data, dist: data.cursorDepth }, from, hit))
+    && !(CLEAN_OBJECTS && way?.behind && stillBehind(data, from, way, hit))) return false;
+  return !(CLEAN_OBJECTS && way?.been.length && comesBack(data, from, hit, way.been));
+}
+
+/** Experiments, to compare: ?objects2=0 (the old rules beside objects). */
+export const CLEAN_OBJECTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('objects2') !== '0';
+
+/** Experiments, to compare: ?sheet=0 (strokes unfold over every bump, as before). */
+export const SMOOTH_SHEET = CLEAN_OBJECTS && (typeof location === 'undefined' || new URLSearchParams(location.search).get('sheet') !== '0');
+export { cleanRims, computeNormals, depthSteps, groundRuler, metresPerUnit, sheetNormals } from './surfaces';
+/** Experiments, to compare: ?size2=0 (a stroke keeps half its on-screen size with distance, as before). */
+export const TRUE_SIZE = typeof location === 'undefined' || new URLSearchParams(location.search).get('size2') !== '0';
+/** How much smaller the brush starts on things farther away than SHRINK_M, as they are smaller there (at
+ * 0.4 about half as wide at 30 m). ?shrink=0: the same width on screen everywhere, as before. */
+const SHRINK_M = 5, SHRINK = (() => {
+  const v = typeof location === 'undefined' ? NaN : parseFloat(new URLSearchParams(location.search).get('shrink') ?? '');
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.4;
+})();
+/** A fresh brush's size at distance d (world units per brush px). */
+export const freshSize = (data: DeepData, d: number, radPerPx: number): number =>
+  d * radPerPx * (SHRINK ? Math.exp(-SHRINK * Math.max(0, logReal(data.ruler, d * metresPerUnit(data.dist)) - Math.log(SHRINK_M))) : 1);
 export function normalIndex(u: number, v: number) {
   const x = ((Math.floor((u - Math.floor(u)) * NW) % NW) + NW) % NW;
   const y = Math.min(NH - 1, Math.max(0, Math.floor(v * NH)));
@@ -181,7 +494,7 @@ export class SurfaceDecal {
    * at the start point (each tool keeps its usual on-screen size where you start drawing).
    * Returns null where the surface is unusable (sky, too steep / grazing angle).
    */
-  static create(data: DeepData, u: number, v: number, radPerScreenPx: number, worldPerPx?: number, exact = false): SurfaceDecal | null {
+  static create(data: DeepData, u: number, v: number, radPerScreenPx: number, worldPerPx?: number, exact = false, surfaceNormal?: V3): SurfaceDecal | null {
     if (v < 0.04 || v > 0.98) return null;
     // the exact point under the pointer (depth blended between pixels): snapped to the nearest depth
     // pixel, the brush ring stuck in place, then hopped a pixel (on the ground, back and forth)
@@ -191,7 +504,7 @@ export class SurfaceDecal {
     if (!(d0 > 0)) return null;
     // surface normal from the smoothed normal map (same source used for chaining/masking)
     const ni = normalIndex(u, v);
-    let n: V3 = [data.normals[ni], data.normals[ni + 1], data.normals[ni + 2]];
+    let n: V3 = surfaceNormal ?? [data.normals[ni], data.normals[ni + 1], data.normals[ni + 2]];
     const nSurf: V3 = [n[0], n[1], n[2]];
     const view = norm(P0);
     // Surfaces seen almost edge-on make the plane math explode; instead of giving up (flat
@@ -206,7 +519,7 @@ export class SurfaceDecal {
     // unless continuing a stroke, where we keep the previous segment's real-world scale
     // (clamped to 1.5x of a fresh stroke's size, so a stroke going from a far wall onto the
     // nearby ground doesn't balloon into a blob, and vice versa)
-    const fresh = d0 * radPerScreenPx;
+    const fresh = freshSize(data, d0, radPerScreenPx);
     // exact: replaying someone else's stroke, use their scale as is
     const s = worldPerPx && exact ? worldPerPx : worldPerPx ? Math.min(fresh * 1.5, Math.max(fresh / 1.5, worldPerPx)) : fresh;
     return new SurfaceDecal(data, P0, n, nSurf, t1, t2, s);
@@ -223,14 +536,20 @@ export class SurfaceDecal {
     return basicFromDir(X);
   }
 
+  /** Where the view ray hits the decal's plane in 3D, even if the real surface is occluded. */
+  pointOnPlane(u: number, v: number, normal = this.n): V3 | null {
+    const d = dirFromBasic(u, v);
+    const den = dot(normal, d);
+    if (Math.abs(den) < 1e-6) return null;
+    const t = dot(normal, this.P0) / den;
+    return t > 0 ? [d[0] * t, d[1] * t, d[2] * t] : null;
+  }
+
   /** basic coords -> decal px, via the view ray hitting the stroke's plane (null if it misses). */
   decalFromBasic(u: number, v: number): [number, number] | null {
-    const d = dirFromBasic(u, v);
-    const den = dot(this.n, d);
-    if (Math.abs(den) < 1e-6) return null;
-    const t = dot(this.n, this.P0) / den;
-    if (t <= 0) return null;
-    const rel = sub([d[0] * t, d[1] * t, d[2] * t], this.P0);
+    const hit = this.pointOnPlane(u, v);
+    if (!hit) return null;
+    const rel = sub(hit, this.P0);
     const x = dot(rel, this.t1) / this.s + this.cx;
     const y = dot(rel, this.t2) / this.s + this.cy;
     // keep a margin so tools never draw past the decal canvas
@@ -354,8 +673,9 @@ function sampleDist(data: DeepData, u: number, v: number): number {
  * A circle drawn *on* the surface (for the brush cursor): from the centre, walk outwards in N
  * directions along the actual depth surface — so the ring rides over bumps, kerbs and corners
  * like paint does — until `radius` (world units, measured along the surface) is covered.
- * A walk stops early at a depth jump (edge of another object) or the sky, the same places a
- * stroke can't cross. Returns the ring in basic coords (closed: last point = first).
+ * The paint footprint stops at depth jumps and sky. For a cursor outline, pass a surface
+ * predicate to keep walking along the last tangent wherever the selected surface is hidden.
+ * That keeps the ring visible through objects without bending it onto the occluder.
  */
 export function surfaceRing(
   data: DeepData,
@@ -363,10 +683,13 @@ export function surfaceRing(
   radius: number,
   N = 64,
   steps = 20,
+  visibleSurface?: (u: number, v: number) => boolean,
+  occluded?: boolean[],
 ): [number, number][] {
   const { P0, nSurf } = basis;
   const h = radius / steps;
   const ring: [number, number][] = [];
+  const cut: boolean[] = [];
   for (let k = 0; k < N; k++) {
     const ang = (k / N) * TWO_PI;
     // start direction in the real surface's tangent plane
@@ -377,8 +700,10 @@ export function surfaceRing(
     ];
     const dn = dot(t, nSurf);
     t = norm([t[0] - dn * nSurf[0], t[1] - dn * nSurf[1], t[2] - dn * nSurf[2]]);
+    const t0 = t;
     let P: V3 = P0;
     let left = radius;
+    let hidden = false, clipped = false;
     for (let s = 0; s < steps * 3 && left > 1e-9; s++) {
       const step = Math.min(h, left);
       const G: V3 = [P[0] + t[0] * step, P[1] + t[1] * step, P[2] + t[2] * step];
@@ -386,20 +711,64 @@ export function surfaceRing(
       if (!(gl > 0)) break;
       const [u, v] = basicFromDir(G);
       if (v < 0.01 || v > 0.99) break;
-      const d = sampleDist(data, u, v);
-      if (!(d > 0) || Math.abs(d - gl) / Math.min(d, gl) > 0.12) break; // sky / another object
-      const Q: V3 = [(G[0] / gl) * d, (G[1] / gl) * d, (G[2] / gl) * d];
+      const masked = !!visibleSurface && !visibleSurface(u, v);
+      const d = masked ? 0 : sampleDist(data, u, v);
+      const matchesDepth = d > 0 && Math.abs(d - gl) / Math.min(d, gl) <= 0.12;
+      if (!matchesDepth) {
+        // Something in front (a pole while painting the ground behind it): the outline carries on
+        // along this surface's plane, behind it. Past this surface's own edge (what's there is
+        // farther, or sky): the outline stops at the edge, wrapped round the object.
+        if (visibleSurface && (masked || (d > 0 && d < gl))) hidden = true;
+        else clipped = true;
+        break;
+      }
+      const Q: V3 = matchesDepth ? [(G[0] / gl) * d, (G[1] / gl) * d, (G[2] / gl) * d] : G;
       const moved = sub(Q, P);
       const len = Math.hypot(moved[0], moved[1], moved[2]);
       if (!(len > 1e-9)) break;
+      // wrapping round a pole's side (each ray ends up bunched at its outline, steps turned ~60° or more
+    // from the surface's plane): past the surface too. A gentler curve still bends the ring.
+      if (visibleSurface) {
+        const rise = dot(moved, nSurf) / len; // + towards the camera (the normals face it), - away
+        if (rise > 0.85) { hidden = true; break; } // up the side of something in front of the surface
+        if (rise < -0.85) { clipped = true; break; } // round this object's own side, away from view: its outline
+      }
       // keep heading "straight" along the surface: new direction = the step actually taken,
       // blended with the old one so depth noise doesn't make the walk wander
       t = norm([moved[0] / len + t[0], moved[1] / len + t[1], moved[2] / len + t[2]]);
       P = Q;
       left -= len;
     }
-    ring.push(basicFromDir(P));
+    // behind something: out along the surface's plane, in the ray's own direction (carrying on from
+    // where it went behind, each ray took its own tilt from the noisy depth there: a jagged outline)
+    if (hidden) P = [P0[0] + t0[0] * radius, P0[1] + t0[1] * radius, P0[2] + t0[2] * radius];
+    const point = basicFromDir(P);
+    ring.push(point);
+    cut.push(clipped);
+    if (occluded) {
+      const sceneDepth = sampleDist(data, ...point);
+      occluded[k] = sceneDepth > 0 && sceneDepth < Math.hypot(...P) * 0.96;
+    }
+  }
+  // along an object's outline each ray stopped on its own depth pixel (a zigzag): smooth those points
+  if (cut.some(Boolean)) {
+    const src = ring.map((p) => [p[0], p[1]] as [number, number]);
+    for (let k = 0; k < N; k++) {
+      if (!cut[k]) continue;
+      const a = (k + N - 1) % N, b = (k + 1) % N;
+      if (!cut[a] || !cut[b] || Math.abs(src[a][0] - src[b][0]) > 0.5) continue; // (not across the seam)
+      ring[k] = [(src[a][0] + 2 * src[k][0] + src[b][0]) / 4, (src[a][1] + 2 * src[k][1] + src[b][1]) / 4];
+    }
   }
   ring.push(ring[0]);
+  if (occluded) {
+    // a lone hidden / visible point between two of the other kind is the edge's noise
+    const o = occluded.slice(0, N);
+    for (let k = 0; k < N; k++) {
+      const a = o[(k + N - 1) % N], b = o[(k + 1) % N];
+      if (a === b) occluded[k] = a;
+    }
+    occluded[N] = occluded[0];
+  }
   return ring;
 }

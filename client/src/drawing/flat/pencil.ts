@@ -1,4 +1,4 @@
-import { pencilGrain, pencilLook } from "../../deep/brushParts";
+import { PENCIL_WIDTH } from "../../deep/brushParts";
 import type { Projector, Unprojector } from "./types";
 
 export class Pen {
@@ -18,7 +18,7 @@ export class Pen {
   private _initialized: boolean = false;
   private _history: { basicX: number; basicY: number; width: number }[] = [];
   private _off: HTMLCanvasElement | null = null;
-  setSeed(): void { /* no randomness: the grain is fixed to the surface */ }
+  setSeed(): void { /* no randomness */ }
 
   minX: number = Infinity;
   minY: number = Infinity;
@@ -62,7 +62,7 @@ export class Pen {
   }
 
   private _updateBounds(x: number, y: number): void {
-    const pad = this.size * 3;
+    const pad = this.size * PENCIL_WIDTH;
     this.minX = Math.min(this.minX, x - pad);
     this.minY = Math.min(this.minY, y - pad);
     this.maxX = Math.max(this.maxX, x + pad);
@@ -142,13 +142,10 @@ export class Pen {
         const isDefaultColor =
           this.color === "#000000" || this.color === "black";
         const strokeColor = isDefaultColor ? "#333333" : this.color;
-        const look = pencilLook();
-        // Graphite: a steady line (width follows speed: slow = fuller), then masked by real paper
-        // grain so the colour only catches on the paper's tooth. The grain is anchored to the
-        // drawing space (the surface decal), so it never slides with the pen.
+        // a solid line, fuller where the hand is slow (as on surfaces: deep/brushParts PencilLead)
         const pts: [number, number, number][] = [];
         projectedPoints.forEach((p, i) => {
-          if (p) pts.push([p[0], p[1], (widths[i] ?? this.size) * fovScale * look.width]);
+          if (p) pts.push([p[0], p[1], (widths[i] ?? this.size) * fovScale * PENCIL_WIDTH]);
         });
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const [x, y, w] of pts) {
@@ -171,12 +168,6 @@ export class Pen {
             o.moveTo(pts[i - 1][0], pts[i - 1][1]);
             o.lineTo(pts[i][0], pts[i][1]);
             o.stroke();
-          }
-          const grain = pencilGrain(o, look);
-          if (grain) {
-            o.globalCompositeOperation = "destination-in";
-            o.fillStyle = grain;
-            o.fillRect(x0, y0, w, h);
           }
           ctx.drawImage(off, x0, y0);
         }

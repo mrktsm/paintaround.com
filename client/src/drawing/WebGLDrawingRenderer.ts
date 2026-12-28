@@ -1,4 +1,4 @@
-import { BODY_NEAR_M, BODY_R, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, type Relief, type ToolRelief } from '../deep/paintSurface';
+import { BODY_NEAR_M, BODY_R, EDGE_HI, EDGE_LO, EDGE_SIGMA, PAINT_FLOOR, PAINT_GRAIN, SHEEN_ALBEDO, SMOOTH_EDGE, PHOTO_SOFT, SOFT_FAR_M, SOFT_NEAR_M, SOFT_TAPS, type Relief, type ToolRelief, type LightMap } from '../deep/paintSurface';
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 import { RECORD_CANVAS } from '../telemetry';
@@ -348,14 +348,18 @@ uniform vec4 u_toolRect;     // crop rect in decal px: x0, y0, w, h
 uniform vec2 u_regionSize;   // region size in panorama px
 uniform vec2 u_regionOrigin; // region origin (col j0 unwrapped, row i0)
 uniform vec2 u_panoSize;
+uniform sampler2D u_objects; // R8 object labels at the depth grid resolution
+uniform int u_objectId;      // -1 when there is no object map
 uniform sampler2D u_relief;  // RGBA8 at the photo's resolution: groove, grain (128 +- 127), reflection, stick
 uniform vec2 u_reliefSize;   // its size in px
 uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; see deep/paintSurface)
+uniform float u_tinted;  // u_detail's GBA hold the light's colour (Relief.detail.tint)
 uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
 uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
 uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
 uniform float u_reflect;
 uniform sampler2D u_haze;    // air between camera and surface, 0..1 (Relief.haze)
+uniform float u_sheet;       // decal px per depth px where the stroke started
 uniform vec3 u_hazeColor;     // how much the surface's reflection still shows (ToolRelief.reflect)
 
 vec3 paintToLinear(vec3 rgb) {
@@ -368,31 +372,83 @@ vec3 paintToSrgb(vec3 linearRgb) {
         lessThanEqual(linearRgb, vec3(0.0031308)));
 }
 
+const vec2 SOFT_TAPS[16] = vec2[16](${SOFT_TAPS.map((p) => `vec2(${p[0].toFixed(4)}, ${p[1].toFixed(4)})`).join(', ')});
+
+bool sameSurface(ivec2 local) {
+    if (u_objectId < 0) return true;
+    ivec2 p = local + ivec2(u_regionOrigin);
+    p.x = int(mod(float(p.x), u_panoSize.x));
+    return int(round(texelFetch(u_objects, p, 0).r * 255.0)) == u_objectId;
+}
+
 void main() {
-    vec2 p = v_texCoord * u_regionSize - 0.5;
+    vec2 local = v_texCoord * u_regionSize;
+    vec2 p = local - 0.5;
     ivec2 b = ivec2(floor(p));
     vec2 f = p - vec2(b);
     ivec2 lim = ivec2(u_regionSize) - 1;
+    if (!sameSurface(clamp(ivec2(floor(local)), ivec2(0), lim))) discard;
     vec2 acc = vec2(0.0);
-    float wsum = 0.0, away = 0.0;
+    float wsum = 0.0, away = 0.0, surfaceWeight = 0.0;
+    vec3 T[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
     for (int dy = 0; dy < 2; dy++) {
         for (int dx = 0; dx < 2; dx++) {
             ivec2 q = clamp(b + ivec2(dx, dy), ivec2(0), lim);
-            vec4 t = texelFetch(u_dem, q, 0);
+            if (!sameSurface(q)) continue;
             float w = (dx == 0 ? 1.0 - f.x : f.x) * (dy == 0 ? 1.0 - f.y : f.y);
-            if (t.z > 0.5) { acc += t.xy * w; away += t.w * w; wsum += w; }
+            surfaceWeight += w;
+            vec4 t = texelFetch(u_dem, q, 0);
+            if (t.z > 0.5) { acc += t.xy * w; away += t.w * w; wsum += w; T[dy * 2 + dx] = vec3(t.xy, 1.0); }
         }
     }
-    if (wsum < 0.5) discard;
-    vec2 decal = acc / wsum;
+    float coverage = wsum / max(surfaceWeight, 0.0001);
+    vec2 decal = acc / max(wsum, 1e-6);
+    float awayM = wsum > 0.0 ? away / wsum : 0.0;
+    float edgeLo = 0.5, edgeHi = 1.0;
+#if ${SMOOTH_EDGE ? 1 : 0}
+    // smooth edge (SMOOTH_EDGE in deep/paintSurface): coverage from a gaussian over the cells around
+    {
+        float gs = 0.0, gc = 0.0, ga = 0.0; vec2 gx = vec2(0.0);
+        for (int dy = -1; dy < 3; dy++) {
+            for (int dx = -1; dx < 3; dx++) {
+                ivec2 q = clamp(b + ivec2(dx, dy), ivec2(0), lim);
+                if (!sameSurface(q)) continue;
+                vec2 o = vec2(float(dx), float(dy)) - f;
+                float g = exp(-dot(o, o) / ${(2 * EDGE_SIGMA * EDGE_SIGMA).toFixed(3)});
+                gs += g;
+                vec4 t = texelFetch(u_dem, q, 0);
+                if (t.z > 0.5) { gc += g; gx += t.xy * g; ga += t.w * g; }
+            }
+        }
+        coverage = gc / max(gs, 0.0001);
+        if (wsum <= 0.0 && gc > 0.0) { decal = gx / gc; awayM = ga / gc; }
+        edgeLo = ${EDGE_LO.toFixed(2)}; edgeHi = ${EDGE_HI.toFixed(2)};
+    }
+#endif
+    if (coverage < edgeLo) discard;
     vec2 tuv = (decal - u_toolRect.xy) / u_toolRect.zw;
     if (tuv.x < 0.0 || tuv.y < 0.0 || tuv.x > 1.0 || tuv.y > 1.0) discard;
-    vec4 c = texture(u_tool, tuv);
+    vec4 c;
+    float far = smoothstep(${SOFT_NEAR_M.toFixed(1)}, ${SOFT_FAR_M.toFixed(1)}, awayM), soft = ${PHOTO_SOFT.toFixed(3)} * far;
+    if (soft > 0.02) {
+        // as soft as the photo (PHOTO_SOFT): the drawing averaged over a bit of the panorama around
+        vec3 ax = vec3(0.0), ay = vec3(0.0); // decal px per depth px, across and down
+        ax += vec3(T[1].xy - T[0].xy, 1.0) * T[1].z * T[0].z * (1.001 - f.y); ax += vec3(T[3].xy - T[2].xy, 1.0) * T[3].z * T[2].z * (0.001 + f.y);
+        ay += vec3(T[2].xy - T[0].xy, 1.0) * T[2].z * T[0].z * (1.001 - f.x); ay += vec3(T[3].xy - T[1].xy, 1.0) * T[3].z * T[1].z * (0.001 + f.x);
+        vec2 jx = ax.z > 0.0 ? ax.xy / ax.z : vec2(u_sheet, 0.0), jy = ay.z > 0.0 ? ay.xy / ay.z : vec2(-jx.y, jx.x);
+        jx *= min(1.0, 4.0 * u_sheet / max(0.001, length(jx))); jy *= min(1.0, 4.0 * u_sheet / max(0.001, length(jy)));
+        c = vec4(0.0);
+        for (int k = 0; k < 16; k++) c += texture(u_tool, tuv + (jx * SOFT_TAPS[k].x + jy * SOFT_TAPS[k].y) * soft / u_toolRect.zw);
+        c /= 16.0;
+    } else c = texture(u_tool, tuv);
     if (c.a < 0.003) discard;
     vec2 pp = v_texCoord * u_regionSize + u_regionOrigin;
     vec3 s = texture(u_surface, pp / u_panoSize).rgb; // bilinear, same as CPU sampleSurface
     // opaque paint hides the surface's own pattern, keeping its light (patternAt, ToolRelief.texture)
-    s *= exp((texture(u_detail, pp / u_panoSize).r - 0.5) * 4.0 * (u_texture - 1.0));
+    vec4 dt = texture(u_detail, pp / u_panoSize);
+    s *= exp((dt.r - 0.5) * 4.0 * (u_texture - 1.0));
+    // ... in the light's own colour, not the surface's (tintLight)
+    if (u_tinted > 0.5) s = mix(s, vec3((s.r + s.g + s.b) / 3.0) * (1.0 + (dt.gba * 255.0 - 128.0) / 256.0), 1.0 - u_texture);
     vec3 rgb = c.rgb / c.a;
     // the light the paint reflects: never quite zero, even for black (see paintReflectance)
     // paint meeting the surface: as paintMeetsSurface in deep/paintSurface (the bake does the same)
@@ -420,13 +476,13 @@ void main() {
         vec2 o = ${BODY_R.toFixed(1)} / u_toolRect.zw;
         float up = texture(u_tool, tuv - vec2(0.0, o.y)).a, dn = texture(u_tool, tuv + vec2(0.0, o.y)).a;
         float lf = texture(u_tool, tuv - vec2(o.x, 0.0)).a, rt = texture(u_tool, tuv + vec2(o.x, 0.0)).a;
-        float bf = min(1.0, ${BODY_NEAR_M.toFixed(1)} / max(0.1, away / wsum)); // bodyFade
+        float bf = min(1.0, ${BODY_NEAR_M.toFixed(1)} / max(0.1, awayM)) * (1.0 - far); // bodyFade
         k *= 1.0 + u_body * bf * (0.22 * (dn - up) - 0.07 * min(1.0, abs(dn - up) + abs(rt - lf)));
     }
     vec3 lin = ((${PAINT_FLOOR.toFixed(4)} + paintToLinear(rgb) * ${(1 - PAINT_FLOOR).toFixed(4)}) * k + sheen) * s;
     lin = mix(lin, u_hazeColor, texture(u_haze, pp / u_panoSize).r);
     rgb = paintToSrgb(clamp(lin, 0.0, 1.0));
-    float a = c.a * smoothstep(0.5, 1.0, wsum) * cover;
+    float a = c.a * smoothstep(edgeLo, edgeHi, coverage) * cover;
     fragColor = vec4(rgb * a, a);
 }
 `;
@@ -473,7 +529,11 @@ export interface DeepStrokeDraw {
     basicCoords: Float32Array;   // triangles covering the reached area
     texCoords: Float32Array;     // region-local [0,1]
     layer: DecalLayer;           // the tool's drawing (decal space); only its dirty part is uploaded
-    surface: Float32Array;       // full panorama paint multiplier, interleaved RGB
+    surface: LightMap;           // full panorama paint multiplier, interleaved RGB
+    objects?: Uint8Array;         // full panorama object labels, when available
+    objectId: number;
+    /** decal px per depth px where the stroke started (GeodesicMap.sheet) */
+    sheet: number;
     /** paint meeting the surface (deep/paintSurface): the surface's relief, and the tool's */
     relief?: { map: Relief; tool: ToolRelief } | null;
     panoW: number;
@@ -573,7 +633,9 @@ export class WebGLDrawingRenderer {
     private deepTexCoordBuffer: WebGLBuffer | null = null;
     private deepLocs: Record<string, WebGLUniformLocation | null> = {};
     private demTextures = new WeakMap<object, WebGLTexture>();
-    private surfaceTextures = new WeakMap<Float32Array, WebGLTexture>();
+    private surfaceTextures = new WeakMap<LightMap, WebGLTexture>();
+    private objectTexture: WebGLTexture | null = null;
+    private objectTextureSource: Uint8Array | undefined;
     private reliefTextures = new WeakMap<Relief, WebGLTexture>();
     private detailTextures = new WeakMap<Relief, WebGLTexture>();
     private hazeTextures = new WeakMap<Relief, WebGLTexture>();
@@ -586,6 +648,8 @@ export class WebGLDrawingRenderer {
     private textureCache: Map<TexImageSource, WebGLTexture> = new Map();
     private _boundResize: (() => void) | null = null;
     private _contextLost: boolean = false;
+    private cssW = 1;
+    private cssH = 1;
 
     constructor(container: HTMLElement) {
         this.canvas = document.createElement('canvas');
@@ -629,6 +693,8 @@ export class WebGLDrawingRenderer {
             console.warn('[WebGLDrawingRenderer] Context restored');
             this._contextLost = false;
             this.textureCache.clear();
+            this.objectTexture = null;
+            this.objectTextureSource = undefined;
             this.initShaders();
             this.initBuffers();
         });
@@ -640,9 +706,14 @@ export class WebGLDrawingRenderer {
     private resizeCanvas(): void {
         const rect = this.canvas.parentElement?.getBoundingClientRect();
         if (rect) {
-            this.canvas.width = rect.width;
-            this.canvas.height = rect.height;
-            this.gl.viewport(0, 0, rect.width, rect.height);
+            // The backing store is in device pixels (capped at 2x) so paint is as sharp as the photo on
+            // retina screens; everything is still placed in CSS pixels (cssW/cssH feed u_resolution).
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            this.cssW = rect.width;
+            this.cssH = rect.height;
+            this.canvas.width = Math.round(rect.width * dpr);
+            this.canvas.height = Math.round(rect.height * dpr);
+            this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         }
     }
 
@@ -829,7 +900,7 @@ export class WebGLDrawingRenderer {
             this.deepProgram = createProgram(gl, deepVS, deepFS);
             if (this.deepProgram) {
                 const prog = this.deepProgram;
-                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_texture', 'u_body', 'u_reflect', 'u_haze', 'u_hazeColor']) {
+                for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_objects', 'u_objectId', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_tinted', 'u_texture', 'u_body', 'u_reflect', 'u_haze', 'u_hazeColor', 'u_sheet']) {
                     this.deepLocs[name] = gl.getUniformLocation(prog, name);
                 }
                 this.deepVAO = gl.createVertexArray();
@@ -886,7 +957,7 @@ export class WebGLDrawingRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.lineInstanceBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, instanceData, gl.DYNAMIC_DRAW);
 
-        gl.uniform2f(this.lineResolutionLoc, this.canvas.width, this.canvas.height);
+        gl.uniform2f(this.lineResolutionLoc, this.cssW, this.cssH);
 
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // straight colour in, premultiplied out
@@ -920,7 +991,7 @@ export class WebGLDrawingRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, instanceData, gl.DYNAMIC_DRAW);
 
-        gl.uniform2f(this.circleResolutionLoc, this.canvas.width, this.canvas.height);
+        gl.uniform2f(this.circleResolutionLoc, this.cssW, this.cssH);
 
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // straight colour in, premultiplied out
@@ -988,7 +1059,7 @@ export class WebGLDrawingRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.textureTexCoordBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.DYNAMIC_DRAW);
 
-        gl.uniform2f(this.textureResolutionLoc, this.canvas.width, this.canvas.height);
+        gl.uniform2f(this.textureResolutionLoc, this.cssW, this.cssH);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -1030,7 +1101,7 @@ export class WebGLDrawingRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.textureTexCoordBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.DYNAMIC_DRAW);
 
-        gl.uniform2f(this.textureResolutionLoc, this.canvas.width, this.canvas.height);
+        gl.uniform2f(this.textureResolutionLoc, this.cssW, this.cssH);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -1278,7 +1349,7 @@ export class WebGLDrawingRenderer {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, d.panoW, d.panoH, 0, gl.RGB, gl.FLOAT, d.surface);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, d.panoW, d.panoH, 0, gl.RGB, d.surface instanceof Uint16Array ? gl.HALF_FLOAT : gl.FLOAT, d.surface);
             this.surfaceTextures.set(d.surface, surf);
         } else {
             gl.bindTexture(gl.TEXTURE_2D, surf);
@@ -1347,6 +1418,7 @@ export class WebGLDrawingRenderer {
         gl.uniform1i(L.u_orientation, u.orientation);
         gl.uniform1i(L.u_cameraType, u.cameraType);
         gl.uniform1i(L.u_tool, 0);
+        gl.uniform1f(L.u_sheet, d.sheet);
         gl.uniform1i(L.u_dem, 1);
         gl.uniform1i(L.u_surface, 2);
         gl.uniform1i(L.u_relief, 3);
@@ -1363,7 +1435,12 @@ export class WebGLDrawingRenderer {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
             gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            if (dmap?.detail) {
+            if (dmap?.detail?.tint) {
+                const { w, h, data, tint } = dmap.detail, px = new Uint8Array(w * h * 4);
+                for (let i = 0; i < w * h; i++) { px[i * 4] = data[i]; px[i * 4 + 1] = tint[i * 3]; px[i * 4 + 2] = tint[i * 3 + 1]; px[i * 4 + 3] = tint[i * 3 + 2]; }
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                this.detailTextures.set(dmap, det);
+            } else if (dmap?.detail) {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dmap.detail.w, dmap.detail.h, 0, gl.RED, gl.UNSIGNED_BYTE, dmap.detail.data);
                 this.detailTextures.set(dmap, det);
             } else {
@@ -1375,6 +1452,7 @@ export class WebGLDrawingRenderer {
             gl.bindTexture(gl.TEXTURE_2D, det);
         }
         gl.uniform1i(L.u_detail, 4);
+        gl.uniform1f(L.u_tinted, dmap?.detail?.tint ? 1 : 0);
         // the air between camera and surface: once per panorama (without one, a 1x1 of none)
         gl.activeTexture(gl.TEXTURE5);
         const hmap = rmap?.haze ? rmap : null;
@@ -1399,6 +1477,19 @@ export class WebGLDrawingRenderer {
             gl.bindTexture(gl.TEXTURE_2D, hzt);
         }
         gl.uniform1i(L.u_haze, 5);
+        if (d.objects) {
+            gl.activeTexture(gl.TEXTURE6);
+            if (!this.objectTexture) this.objectTexture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, this.objectTexture);
+            if (this.objectTextureSource !== d.objects) {
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, d.panoW, d.panoH, 0, gl.RED, gl.UNSIGNED_BYTE, d.objects);
+                this.objectTextureSource = d.objects;
+            }
+        }
+        gl.uniform1i(L.u_objects, d.objects ? 6 : 5);
+        gl.uniform1i(L.u_objectId, d.objects ? d.objectId : -1);
         const hc = hmap?.haze?.color ?? [0, 0, 0];
         gl.uniform3f(L.u_hazeColor, hc[0], hc[1], hc[2]);
         gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
@@ -1471,6 +1562,7 @@ export class WebGLDrawingRenderer {
 
     dispose(): void {
         this.clearTextureCache();
+        this.gl.deleteTexture(this.objectTexture);
         if (this._boundResize) {
             window.removeEventListener('resize', this._boundResize);
         }

@@ -6,7 +6,7 @@
  * same brush gets exactly the drawer's pixels.
  */
 import getStroke from 'perfect-freehand';
-import { BristleBrush, mulberry32, pencilGrain, pencilLook } from './brushParts';
+import { BristleBrush, CRAYON_WIDTH, mulberry32, PENCIL_WIDTH, PencilLead, WaxCrayon, type Stick } from './brushParts';
 
 export type ToolType = 'pencil' | 'marker' | 'crayon' | 'fountainPen' | 'watercolor';
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -88,15 +88,16 @@ export abstract class DecalTool {
   }
   /** This piece carries on a stroke from another surface: keep the pen's state instead of starting anew. */
   resume(prev: DecalTool): void { void prev; }
-  /** One frame's worth of path: the points since the last call, in order. */
-  frame(pts: Pt[]): void {
+  /** One frame's worth of path: the points since the last call, in order. `seen`: how far that is as it
+   * looks from here (brush px), which is what the hand's speed is judged by. */
+  frame(pts: Pt[], seen = Infinity): void {
     let dist = 0, p = this.last;
     for (const q of pts) { dist += Math.hypot(q[0] - p[0], q[1] - p[1]); p = q; }
     if (dist < 1) return;
-    this.paint(pts, dist);
+    this.paint(pts, dist, Math.min(dist, seen));
     this.last = pts[pts.length - 1];
   }
-  protected abstract paint(pts: Pt[], dist: number): void;
+  protected abstract paint(pts: Pt[], dist: number, seen: number): void;
 }
 
 function bounds(pts: Pt[], pad: number): [number, number, number, number] {
@@ -105,69 +106,54 @@ function bounds(pts: Pt[], pad: number): [number, number, number, number] {
   return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
 }
 
-let scratch: CanvasRenderingContext2D | null = null;
-/** A cleared scratch canvas at least w x h. */
-function scratchFor(w: number, h: number): CanvasRenderingContext2D {
-  scratch ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
-  const c = scratch.canvas;
-  if (c.width < w || c.height < h) {
-    c.width = Math.max(c.width, Math.ceil(w / 128) * 128);
-    c.height = Math.max(c.height, Math.ceil(h / 128) * 128);
-  }
-  scratch.setTransform(1, 0, 0, 1, 0, 0);
-  scratch.globalCompositeOperation = 'source-over';
-  scratch.clearRect(0, 0, w, h);
-  return scratch;
+/** A paint colour as numbers. */
+function rgbOf(color: string): [number, number, number] {
+  const c = document.createElement('canvas').getContext('2d')!;
+  c.fillStyle = color;
+  const hex = String(c.fillStyle);
+  return hex.startsWith('#') ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
 }
 
-/** Graphite: a line (slow = fuller) masked by real paper grain fixed to the surface. */
-class PencilTool extends DecalTool {
-  private segs: [number, number, number, number, number][] = [];
+/** Pencil and crayon: a solid line (deep/brushParts: Stick). */
+abstract class StickTool extends DecalTool {
+  private stick: Stick | null = null;
   private width = 0;
+  protected abstract make(): Stick;
+  /** how wide the line is now, `seen` as in frame() */
+  protected abstract wide(seen: number): number;
   resume(prev: DecalTool): void {
-    if (prev instanceof PencilTool) this.width = prev.width;
+    if (prev instanceof StickTool) { this.width = prev.width; this.stick = prev.stick; }
   }
-  protected paint(pts: Pt[], dist: number): void {
-    const look = pencilLook();
-    const target = this.size * (1.2 - 0.4 * Math.min(dist / (60 * this.scale), 1)) * look.width;
-    const from = this.width || this.size * look.width;
-    this.width = target;
-    let p = this.last;
-    const max = this.size * 1.2 + 2;
-    pts.forEach((q, i) => {
-      this.segs.push([p[0], p[1], q[0], q[1], from + ((target - from) * (i + 1)) / pts.length]);
-      p = q;
-    });
-    const r = this.layer.touch(...bounds([this.last, ...pts], max));
-    const w = r.x1 - r.x0, h = r.y1 - r.y0;
+  protected paint(pts: Pt[], _dist: number, seen: number): void {
+    this.stick ??= this.make();
+    const to = this.wide(seen), from = this.width || this.wide(30 * this.scale);
+    this.width = to;
+    const r = this.layer.touch(...bounds([this.last, ...pts], Math.max(from, to) * 0.6 + 2)), w = r.x1 - r.x0, h = r.y1 - r.y0;
     if (w <= 0 || h <= 0) return;
-    // repaint just this rectangle: the plain line, then the grain cut out of it once
-    const o = scratchFor(w, h);
-    o.setTransform(1, 0, 0, 1, -r.x0, -r.y0);
-    o.save();
-    o.beginPath();
-    o.rect(r.x0, r.y0, w, h);
-    o.clip();
-    o.strokeStyle = this.color === '#000000' || this.color === 'black' ? '#333333' : this.color;
-    o.lineCap = o.lineJoin = 'round';
-    for (const [ax, ay, bx, by, lw] of this.segs) {
-      if (Math.max(ax, bx) + max < r.x0 || Math.min(ax, bx) - max > r.x1 || Math.max(ay, by) + max < r.y0 || Math.min(ay, by) - max > r.y1) continue;
-      o.lineWidth = lw;
-      o.beginPath();
-      o.moveTo(ax, ay);
-      o.lineTo(bx, by);
-      o.stroke();
-    }
-    const grain = pencilGrain(o, look);
-    if (grain) {
-      o.globalCompositeOperation = 'destination-in';
-      o.fillStyle = grain;
-      o.fillRect(r.x0, r.y0, w, h);
-    }
-    o.restore();
-    const ctx = this.layer.ctx;
-    ctx.clearRect(r.x0, r.y0, w, h);
-    ctx.drawImage(o.canvas, 0, 0, w, h, r.x0, r.y0, w, h);
+    const ctx = this.layer.ctx, img = ctx.getImageData(r.x0 - this.layer.x0, r.y0 - this.layer.y0, w, h);
+    const path = [this.last, ...pts];
+    this.stick.draw(img, r.x0, r.y0, path, path.map((_, i) => from + ((to - from) * i) / pts.length));
+    ctx.putImageData(img, r.x0 - this.layer.x0, r.y0 - this.layer.y0);
+  }
+}
+
+/** Pencil: fuller where the hand is slow. */
+class PencilTool extends StickTool {
+  protected make(): Stick {
+    return new PencilLead(this.rand, this.color === '#000000' || this.color === 'black' ? [51, 51, 51] : rgbOf(this.color));
+  }
+  protected wide(seen: number): number {
+    return this.size * PENCIL_WIDTH * (1.2 - 0.4 * Math.min(seen / (60 * this.scale), 1));
+  }
+}
+
+/** Crayon: as wide as its wax. */
+class CrayonTool extends StickTool {
+  protected make(): Stick {
+    return new WaxCrayon(this.rand, rgbOf(this.color), this.wide());
+  }
+  protected wide(): number {
+    return this.size * CRAYON_WIDTH;
   }
 }
 
@@ -202,7 +188,7 @@ class MarkerTool extends DecalTool {
       this.shades.push(rgb ? `rgb(${rgb.map((v) => Math.round(v * f)).join(',')})` : color);
     }
   }
-  protected paint(pts: Pt[], dist: number): void {
+  protected paint(pts: Pt[], _dist: number, seen: number): void {
     const path = [this.last, ...pts];
     this.layer.touch(...bounds(path, this.size * 0.5 + this.ink));
     const ctx = this.layer.ctx;
@@ -219,7 +205,7 @@ class MarkerTool extends DecalTool {
       });
       ctx.stroke();
     }
-    const k = this.scale, fast = dist / k; // as at the usual size
+    const k = this.scale, fast = seen / k; // as at the usual size
     if (fast > 75) {
       const n = ((((fast - 75) * 0.5) | 0) * this.rand()) | 0;
       const [ex, ey] = path[path.length - 1];
@@ -240,64 +226,6 @@ class MarkerTool extends DecalTool {
   }
 }
 
-/** Crayon: clouds of random-walk dots stamped along the path (after Kora-Lee's p5 chalk). */
-class CrayonTool extends DecalTool {
-  private stamped = false;
-  /** path walked since the last stamp */
-  private carry = 0;
-  private rgb: [number, number, number] | null = null;
-  protected paint(pts: Pt[], dist: number): void {
-    if (!this.rgb) {
-      const c = document.createElement('canvas').getContext('2d')!;
-      c.fillStyle = this.color;
-      const hex = String(c.fillStyle);
-      this.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
-    }
-    const half = (this.size * 8) / 2;
-    const r = this.layer.touch(...bounds([this.last, ...pts], half + 3));
-    const w = r.x1 - r.x0, h = r.y1 - r.y0;
-    if (w <= 0 || h <= 0) return;
-    // thousands of tiny dots: written straight into the pixels, far cheaper than canvas arcs
-    const ctx = this.layer.ctx;
-    const img = ctx.getImageData(r.x0 - this.layer.x0, r.y0 - this.layer.y0, w, h);
-    const spacing = Math.max(4, dist / (64 * this.scale)) * this.scale;
-    let p = this.last;
-    const at = (x: number, y: number) => this.stamp(img, x - r.x0, y - r.y0, half);
-    if (!this.stamped) { this.stamped = true; at(p[0], p[1]); }
-    for (const q of pts) {
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      let t = Math.max(0, spacing - this.carry);
-      for (; t <= len && len > 0; t += spacing) at(p[0] + ((q[0] - p[0]) * t) / len, p[1] + ((q[1] - p[1]) * t) / len);
-      this.carry = len - (t - spacing);
-      p = q;
-    }
-    ctx.putImageData(img, r.x0 - this.layer.x0, r.y0 - this.layer.y0);
-  }
-  private stamp(img: ImageData, cx: number, cy: number, half: number): void {
-    const r2 = half * half, rand = this.rand, d = img.data, W = img.width, H = img.height;
-    const [R, G, B] = this.rgb!;
-    let x = 0, y = 2.2;
-    for (let n = 0, steps = Math.round(2500 * this.scale * this.scale); n <= steps; n++) {
-      if (x * x + y * y < r2) {
-        // an anti-aliased dot of radius 1
-        const dx = cx + x - 0.5, dy = cy + y - 0.5;
-        const x0 = Math.max(0, Math.ceil(dx - 1.5)), x1 = Math.min(W - 1, Math.floor(dx + 1.5));
-        const y0 = Math.max(0, Math.ceil(dy - 1.5)), y1 = Math.min(H - 1, Math.floor(dy + 1.5));
-        for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
-          const q = (py * W + px) * 4, a = d[q + 3];
-          if (a === 255) continue;
-          const cov = 1.5 - Math.sqrt((px - dx) * (px - dx) + (py - dy) * (py - dy));
-          if (cov <= 0) continue;
-          d[q] = R; d[q + 1] = G; d[q + 2] = B;
-          d[q + 3] = a + (255 - a) * (cov > 1 ? 1 : cov);
-        }
-      }
-      x += rand() * 2 - 1;
-      y += rand() * 2 - 1;
-    }
-  }
-}
-
 /** Fountain pen: thick when slow, thin when fast (perfect-freehand outline). */
 class FountainTool extends DecalTool {
   private input: [number, number, number][] = [];
@@ -309,11 +237,11 @@ class FountainTool extends DecalTool {
     this.resumed = true;
     this.input.push([this.last[0], this.last[1], this.pressure]);
   }
-  protected paint(pts: Pt[], dist: number): void {
+  protected paint(pts: Pt[], _dist: number, seen: number): void {
     const size = this.size * 6;
     // perfect-freehand's own speed -> pressure curve, fed with the whole frame's movement (so a
     // frame with many points on a curve isn't taken for a slow one)
-    const sp = Math.min(1, dist / size), rp = Math.min(1, 1 - sp);
+    const sp = Math.min(1, seen / size), rp = Math.min(1, 1 - sp);
     const from = this.pressure;
     this.pressure = Math.min(1, from + (rp - from) * (sp * 0.275));
     let p = this.last, changedFrom = this.input.length;
@@ -354,18 +282,12 @@ class FountainTool extends DecalTool {
  * 'watercolor' in saved strokes; it was one until Dec 2026. */
 class BrushTool extends DecalTool {
   brush: BristleBrush | null = null;
-  private rgb(): [number, number, number] {
-    const c = document.createElement('canvas').getContext('2d')!;
-    c.fillStyle = this.color;
-    const hex = String(c.fillStyle);
-    return hex.startsWith('#') ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
-  }
   resume(prev: DecalTool): void {
     if (prev instanceof BrushTool && prev.brush) { this.brush = prev.brush; this.brush.moveOn(); }
   }
   protected paint(pts: Pt[], dist: number): void {
     void dist;
-    this.brush ??= new BristleBrush(this.rand, this.rgb(), this.size * BRUSH_WIDTH);
+    this.brush ??= new BristleBrush(this.rand, rgbOf(this.color), this.size * BRUSH_WIDTH);
     const path = [this.last, ...pts];
     this.layer.touch(...bounds(path, this.brush.width * 0.75 + 4));
     this.brush.paint(this.layer.ctx, path.map(([x, y]) => ({ x, y })));
@@ -382,12 +304,6 @@ export function makeDecalTool(type: ToolType, layer: DecalLayer, color: string, 
     case 'watercolor': return new BrushTool(layer, color, size, seed, scale);
     default: return new PencilTool(layer, color, size, seed, scale);
   }
-}
-
-/** Load the brushes' textures ahead of the first stroke. */
-export function preloadDecalTools(): void {
-  const c = document.createElement('canvas').getContext('2d');
-  if (c) pencilGrain(c, pencilLook());
 }
 
 /**

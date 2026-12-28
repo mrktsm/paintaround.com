@@ -9,7 +9,7 @@ import type { Unprojector } from "./types";
  * Fountain pen brush — variable-width calligraphic strokes.
  * Thick on slow movement, thin on fast movement, with smooth tapering.
  * Uses perfect-freehand for smooth, pressure-sensitive stroke outlines.
- * Same public interface as Pen/ChalkBrush/WatercolorBrush.
+ * Same public interface as Pen/CrayonPen/WatercolorBrush.
  */
 export class FountainPenBrush {
   basicX: number = 0;

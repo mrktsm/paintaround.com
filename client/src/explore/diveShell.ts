@@ -16,12 +16,15 @@ const CUTAWAY_M = 4;
 
 export interface Shell {
   pos: Float32Array; uv: Float32Array; seen: Float32Array;
-  /** triangles: `count` indices of surfaces, then `curtains`, then `ceiling` */
+  /** triangles: `count` indices of surfaces, then `curtains`, then `ceiling`, then `beams` */
   index: Uint32Array; count: number; curtains: number;
   /** what's overhead, walls up there too: drawn only from the side the photo saw it from. Seen from above,
    * a roof is the photo's ceiling inside out, over everything; without it you look down into the room, and
    * once you're under it it's there. */
   ceiling: number;
+  /** curtains up in a closed roof (from a beam to the ceiling behind it): drawn once you're under it. From
+   * above they're a fan of streaks over everything. */
+  beams: number;
   /** how high the roof straight overhead is, metres (null: the sky is) */
   roofM: number | null;
 }
@@ -81,7 +84,7 @@ export function buildShell(depth: Float32Array): Shell {
     overhead.push(pos[q * 3 + 2]);
     if (top) above.push(pos[q * 3 + 2]);
   }
-  const roofed = overhead.length > looked * 0.9 || above.length > lookedUp * 0.5;
+  const closed = overhead.length > looked * 0.9, roofed = closed || above.length > lookedUp * 0.5;
   // the ceiling's lowest part, and the roof straight up (the dive comes down through that)
   overhead.sort((x, y) => x - y);
   const lowest = overhead[Math.floor(overhead.length * 0.1)] ?? CUTAWAY_M;
@@ -91,8 +94,8 @@ export function buildShell(depth: Float32Array): Shell {
 
   // surfaces first, then curtains (triangles across depth jumps: they fill what the photo couldn't
   // see, only drawn near the spot; from the spot itself they're invisible), then what's overhead
-  const surf = new Uint32Array(GW * GH * 6), jumps = new Uint32Array(GW * GH * 6), ceil = new Uint32Array(GW * GH * 6);
-  let ns = 0, nj = 0, nc = 0;
+  const surf = new Uint32Array(GW * GH * 6), jumps = new Uint32Array(GW * GH * 6), ceil = new Uint32Array(GW * GH * 6), across = new Uint32Array(GW * GH * 6);
+  let ns = 0, nj = 0, nc = 0, nb = 0;
   const ok = (a: number, b: number, c: number) => {
     const ra = r[a], rb = r[b], rc = r[c];
     if (ra < 0 && rb < 0 && rc < 0) return true; // sky
@@ -102,17 +105,21 @@ export function buildShell(depth: Float32Array): Shell {
   const high = (q: number) => r[q] > 0 && pos[q * 3 + 2] > cut;
   // (every triangle runs counterclockwise as the photo saw it: that's its front)
   const tri = (a: number, b: number, c: number) => {
-    if (high(a) || high(b) || high(c)) { ceil[nc++] = a; ceil[nc++] = b; ceil[nc++] = c; }
-    else if (ok(a, b, c)) { surf[ns++] = a; surf[ns++] = b; surf[ns++] = c; }
+    const whole = ok(a, b, c), up = high(a) || high(b) || high(c);
+    if (up && whole) { ceil[nc++] = a; ceil[nc++] = b; ceil[nc++] = c; }
+    // (under trees or an arch, with sky around it, what's across a jump waits like any other curtain:
+    // from a leaf to the sky 1.5 km behind it was a fan of streaks all the way down, Dec 2026)
+    else if (up && closed) { across[nb++] = a; across[nb++] = b; across[nb++] = c; }
+    else if (whole) { surf[ns++] = a; surf[ns++] = b; surf[ns++] = c; }
     else { jumps[nj++] = a; jumps[nj++] = b; jumps[nj++] = c; }
   };
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
     const a = j * (GW + 1) + i, b = a + 1, c = a + GW + 1, d = c + 1;
     tri(a, c, b); tri(b, c, d);
   }
-  const index = new Uint32Array(ns + nj + nc);
-  index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns); index.set(ceil.subarray(0, nc), ns + nj);
-  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: nc, roofM };
+  const index = new Uint32Array(ns + nj + nc + nb);
+  index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns); index.set(ceil.subarray(0, nc), ns + nj); index.set(across.subarray(0, nb), ns + nj + nc);
+  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: nc, beams: nb, roofM };
 }
 
 function median(of: number[]): number | undefined {

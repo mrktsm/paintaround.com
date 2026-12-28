@@ -208,3 +208,31 @@ test("a round pole's normals are the pole's, not the wall's behind it", () => {
   assert.ok(count > 100, `pole pixels: ${count}`);
   assert.ok(err / count < 10, `mean normal error on the pole ${(err / count).toFixed(1)}°`);
 });
+
+test('a piece baked a little at a time is the same picture as baked at once', () => {
+  class Picture {
+    data: Uint8ClampedArray; width: number; height: number;
+    constructor(width: number, height: number) { this.width = width; this.height = height; this.data = new Uint8ClampedArray(width * height * 4); }
+  }
+  const page = globalThis as unknown as Record<string, unknown>, was = { ImageData: page.ImageData, document: page.document };
+  const canvas = () => ({ width: 0, height: 0, picture: null as Picture | null, getContext() { return { putImageData: (p: Picture) => { this.picture = p; } }; } });
+  Object.assign(page, { ImageData: Picture, document: { createElement: canvas } });
+  try {
+    const paint = (steps: boolean) => {
+      const g = new GeodesicMap(scene({ c0: 1030, c1: 1034, depth: 0.7 }), 0.5, 0.5, { ...wallBasis, n: [0, 0, -1], s: 0.0045 });
+      for (let u = 0.5; u < 0.52; u += 0.002) { g.openTo(u, 0.5); g.markNear(u, 0.5, 20 * g.s); }
+      const src = new Picture(400, 120);
+      for (let i = 0; i < src.data.length; i++) src.data[i] = i % 4 === 3 ? 255 : (i * 7) % 256;
+      const rect = { x0: 980, y0: 964, w: 400, h: 120 };
+      let calls = 1;
+      if (steps) { g.startBake(src, rect, null); while (!g.bakeSome(0)) calls++; } else g.bake(src, rect, null);
+      const { canvas: c, ...place } = g.baked;
+      return { place, pixels: Buffer.from((c as unknown as ReturnType<typeof canvas>).picture!.data), calls };
+    };
+    const once = paint(false), bits = paint(true);
+    assert.ok(bits.calls > 20, 'it stopped in between');
+    assert.ok(once.pixels.some((v) => v > 0), 'there is paint');
+    assert.deepEqual(bits.place, once.place);
+    assert.ok(bits.pixels.equals(once.pixels));
+  } finally { Object.assign(page, was); }
+});

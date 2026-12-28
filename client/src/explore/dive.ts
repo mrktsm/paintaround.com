@@ -8,13 +8,18 @@
  * heading is known (photos don't say where north is; measured by lining the ground up with the
  * satellite's streets).
  */
-import maplibregl, { MercatorCoordinate, type CustomLayerInterface } from 'maplibre-gl';
+import maplibregl, { MercatorCoordinate } from 'maplibre-gl';
 import { START_ZOOM } from '../../../shared/startView';
 import { PAINT_LAYER } from '../../../shared/realtime';
+import { getPanoramaImageBuffer } from '../pool/panoramaImages';
 import { drawingsVersion, ownPaint } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
 import { DEPTH_VARIANT } from '../deep/depthVariant';
 import { track } from '../telemetry';
+import { DivePhoto, type PaintTile } from './divePhoto';
+import { diveStage } from './diveStage';
+import { EYE, type Shell } from './diveShell';
+import type { DiveJob, DiveResult } from './diveWorker';
 
 const KEY = 'paintaround-dive';
 const flag = new URLSearchParams(location.search).get('dive');
@@ -174,20 +179,17 @@ function takeBackFrom(id: string): LookingAt | null {
   return b;
 }
 
-// ── the shell ──
+// ── the dive's measures ──
 
-/** how high the camera was (tripod), metres: the depth is scaled so the ground below is this far */
-const EYE = 1.7;
-const DW = 2048, DH = 1024;
-const GW = 512, GH = GW / 2;
-const SKY_M = 1500;
-/** nothing here is taller than this, metres */
-const ROOF_M = 32;
-/** indoors, nothing above this is drawn on the way down, metres */
-const CUTAWAY_M = 4;
 /** metres up where tilting up to eye level starts */
 const TILT_M = 12;
 const DIVE_MS = 2800;
+/** the full photo is unpacked this long into it: the small one does until it's down in the street, ms */
+const FULL_AFTER_MS = 700;
+/** tilted this far up (half way, 45 degrees), the camera is under a room's roof: from any higher up the view would reach out over its walls */
+const UNDER_ROOF_TILT = 0.5;
+/** metres up where the satellite's colour is measured, just before the 3D starts to show */
+const MEASURE_M = 290;
 /** a dive to a place far off for how high you are climbs first: this share of the move, travelling
  * this share of the way across while it does, taking up to this much longer */
 /** metres up where the flight hands over to the descent into the place */
@@ -204,111 +206,6 @@ const MAP_PITCH = 84;
 /** the viewer's field of view (top to bottom) at a zoom: 90° at 0, each step halves tan(fov / 2) */
 const viewerFov = (zoom: number) => 2 * Math.atan(1 / 2 ** zoom) * 180 / Math.PI;
 
-interface Shell { pos: Float32Array; uv: Float32Array; seen: Float32Array; index: Uint32Array; count: number; curtains: number; ceiling: number; ceilingM: number; roofM: number }
-
-async function buildShell(id: string): Promise<Shell> {
-  // the small file made for dives (scripts/dive-depth.mjs, 0.5 MB), else the full depth (8 MB)
-  let at: (i: number, j: number) => number, down: number;
-  const fetchSmall = async () => {
-    if (DEPTH_VARIANT) {
-      const r = await fetch(`/deep-layers/${id}/dive-${DEPTH_VARIANT}.f32`);
-      if (r.ok && r.headers.get('content-type')?.includes('html') !== true) return r;
-    }
-    return fetch(`/deep-layers/${id}/dive.f32`);
-  };
-  const small = await fetchSmall();
-  if (small.ok && small.headers.get('content-type')?.includes('html') !== true) {
-    const d = new Float32Array(await small.arrayBuffer());
-    if (d.length !== 1 + (GW + 1) * (GH + 1)) throw new Error(`bad dive depth for ${id}`);
-    down = d[0];
-    at = (i, j) => d[1 + j * (GW + 1) + i];
-  } else {
-    const res = await fetch(`/deep-layers/${id}/distance.f32`);
-    if (!res.ok) throw new Error(`no depth for ${id}`);
-    const dist = new Float32Array(await res.arrayBuffer());
-    const below: number[] = [];
-    for (let y = Math.floor(DH * 0.97); y < DH; y++) for (let x = 0; x < DW; x += 8) if (dist[y * DW + x] > 0) below.push(dist[y * DW + x]);
-    below.sort((a, b) => a - b);
-    down = below[below.length >> 1];
-    at = (i, j) => dist[Math.min(DH - 1, Math.floor(Math.min(j / GH, 0.9999) * DH)) * DW + (Math.floor((i / GW) * DW) % DW)];
-  }
-  // scale: the ground straight below is EYE away
-  const k = EYE / down;
-  const n = (GW + 1) * (GH + 1);
-  const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), r = new Float32Array(n);
-  for (let j = 0; j <= GH; j++) for (let i = 0; i <= GW; i++) {
-    const p = j * (GW + 1) + i, u = i / GW, v = j / GH;
-    const d0 = at(i, j);
-    const lon = u * 2 * Math.PI - Math.PI, lat = Math.PI / 2 - v * Math.PI, c = Math.cos(lat);
-    // far above any roof here (depth noise where buildings meet the sky): part of the sky
-    const d = d0 > 0 && Math.sin(lat) * d0 * k + EYE > ROOF_M ? 0 : d0;
-    const range = d > 0 ? d * k : SKY_M;
-    pos[p * 3] = c * Math.sin(lon) * range; pos[p * 3 + 1] = c * Math.cos(lon) * range; pos[p * 3 + 2] = Math.sin(lat) * range + EYE;
-    uv[p * 2] = u; uv[p * 2 + 1] = v;
-    r[p] = d > 0 ? range : -1;
-  }
-  // how squarely the photo saw each point (1: face on, 0: edge on): edge-on bits are a few pixels
-  // stretched over metres, fine from the photo's spot, spikes from anywhere else
-  const seen = new Float32Array(n).fill(1);
-  const P = (q: number) => [pos[q * 3], pos[q * 3 + 1], pos[q * 3 + 2] - EYE];
-  for (let j = 1; j < GH; j++) for (let i = 0; i <= GW; i++) {
-    const q = j * (GW + 1) + i;
-    if (r[q] < 0) continue;
-    const a = P(q), e1 = P(j * (GW + 1) + ((i + 1) % (GW + 1))), e2 = P((j + 1) * (GW + 1) + i);
-    const ux = e1[0] - a[0], uy = e1[1] - a[1], uz = e1[2] - a[2], vx = e2[0] - a[0], vy = e2[1] - a[1], vz = e2[2] - a[2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const nl = Math.hypot(nx, ny, nz), al = Math.hypot(a[0], a[1], a[2]);
-    if (nl > 0 && al > 0) seen[q] = Math.abs(nx * a[0] + ny * a[1] + nz * a[2]) / (nl * al);
-  }
-  // surfaces first, then curtains (triangles across depth jumps: they fill what the photo couldn't
-  // see, only drawn near the spot; from the spot itself they're invisible)
-  const surf = new Uint32Array(GW * GH * 6), jumps = new Uint32Array(GW * GH * 6);
-  let ns = 0, nj = 0;
-  const ok = (a: number, b: number, c2: number) => {
-    const ra = r[a], rb = r[b], rc = r[c2];
-    if (ra < 0 && rb < 0 && rc < 0) return true; // sky
-    if (ra < 0 || rb < 0 || rc < 0) return false; // sky against something: a jump
-    return Math.max(ra, rb, rc) / Math.min(ra, rb, rc) < 1.25;
-  };
-  // indoors (next to no sky above eye level), the ceiling seen from above is the photo's ceiling inside
-  // out: what's higher than CUTAWAY_M is drawn apart, only once the camera is under the ceiling (so the
-  // dive comes down into the room like a dollhouse, and from inside the room is whole)
-  let skyUp = 0, up = 0;
-  for (let j = 0; j < GH / 2; j++) for (let i = 0; i < GW; i++) { up++; if (r[j * (GW + 1) + i] < 0) skyUp++; }
-  const indoor = skyUp < up * 0.02;
-  // the ceiling's lowest part straight-ish up (the camera is under it below this)
-  const zs: number[] = [];
-  for (let j = 0; j < GH / 4; j++) for (let i = 0; i < GW; i += 4) { const q = j * (GW + 1) + i; if (r[q] > 0) zs.push(pos[q * 3 + 2]); }
-  zs.sort((x, y) => x - y);
-  const ceilingM = zs.length ? zs[Math.floor(zs.length * 0.1)] : CUTAWAY_M;
-  // the roof straight overhead: the dive comes down through it, and the room is whole once it's under it
-  // (from the lowest ceiling seen anywhere, walls near the camera, it came back metres too late and
-  // looking up at landing the top was missing: Dec 2026)
-  const zz: number[] = [];
-  for (let j = 0; j < GH / 12; j++) for (let i = 0; i < GW; i += 2) { const q = j * (GW + 1) + i; if (r[q] > 0) zz.push(pos[q * 3 + 2]); }
-  zz.sort((x, y) => x - y);
-  const roofM = Math.max(ceilingM, zz.length ? zz[Math.floor(zz.length / 2)] : ceilingM);
-  // cut under a low ceiling too (a subway's, 3 m up)
-  const cut = Math.min(CUTAWAY_M, ceilingM - 0.4);
-  const high = (q: number) => indoor && pos[q * 3 + 2] > cut;
-  const ceil = new Uint32Array(GW * GH * 6);
-  let nc = 0;
-  const tri = (a: number, b: number, c2: number) => {
-    if (high(a) || high(b) || high(c2)) {
-      ceil[nc++] = a; ceil[nc++] = b; ceil[nc++] = c2;
-      return;
-    }
-    if (ok(a, b, c2)) { surf[ns++] = a; surf[ns++] = b; surf[ns++] = c2; } else { jumps[nj++] = a; jumps[nj++] = b; jumps[nj++] = c2; }
-  };
-  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
-    const a = j * (GW + 1) + i, b = a + 1, c2 = a + GW + 1, d = c2 + 1;
-    tri(a, c2, b); tri(b, c2, d);
-  }
-  const index = new Uint32Array(ns + nj + nc);
-  index.set(surf.subarray(0, ns)); index.set(jumps.subarray(0, nj), ns); index.set(ceil.subarray(0, nc), ns + nj);
-  return { pos, uv, seen, index, count: ns, curtains: nj, ceiling: indoor ? nc : 0, ceilingM, roofM };
-}
-
 // ── matrices (doubles, so metres stay exact at Earth scale) ──
 
 type M4 = Float64Array;
@@ -321,44 +218,6 @@ function mul(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
   }
   return o;
 }
-const VS = `#version 300 es
-in vec3 a_pos; in vec2 a_uv; in float a_seen;
-uniform mat4 u_mvp; uniform float u_offspot; uniform float u_round;
-out vec2 v_uv; out float v_far; out float v_sky; out float v_keep; out vec3 v_pos;
-void main() {
-  v_pos = a_pos;
-  // away from the photo's spot, what it saw edge-on fades out
-  v_keep = mix(1.0, smoothstep(0.12, 0.35, a_seen), u_offspot);
-  // at the photo's spot it's drawn as a plain sphere around it, as the viewer draws the photo: from
-  // there the depth can't be seen anyway, and a triangle across a depth jump (a lamp post close by
-  // against the square behind) bends the photo inside it, a jump at the handover
-  vec3 eye = vec3(0.0, 0.0, ${EYE}), ray = a_pos - eye;
-  // (the sky too: a triangle from a rooftop to the sky far behind bends it the same way)
-  vec3 p = eye + mix(ray, normalize(ray) * 30.0, u_round);
-  gl_Position = u_mvp * vec4(p, 1.0);
-  v_uv = a_uv;
-  v_sky = length(a_pos) > ${SKY_M * 0.9}.0 ? 1.0 : 0.0;
-  // the sky at the very back: never cut off by the map's far plane (short, that close to the ground)
-  if (v_sky > 0.5) gl_Position.z = 0.9999 * gl_Position.w;
-  v_far = length(a_pos.xy);
-}`;
-const FS = `#version 300 es
-precision highp float;
-in vec2 v_uv; in float v_far; in float v_sky; in float v_keep; in vec3 v_pos;
-uniform sampler2D u_photo; uniform vec3 u_gain; uniform float u_match; uniform float u_opacity; uniform float u_skyOpacity; uniform vec2 u_fade; uniform float u_satMix;
-out vec4 color;
-void main() {
-  float a = v_sky > 0.5 ? u_skyOpacity : u_opacity * v_keep * (1.0 - smoothstep(u_fade.x, u_fade.y, v_far));
-  if (a < 0.01) discard;
-  vec3 c = texture(u_photo, v_uv).rgb * u_gain;
-  // hazier and less saturated while it's part of the satellite map, like the map is
-  c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.3 * u_match);
-  // high up the square's floor is see-through: what shows is the live satellite map itself
-  if (v_sky < 0.5) a *= 1.0 - u_satMix * (1.0 - smoothstep(0.4, 2.5, v_pos.z));
-  if (a < 0.003) discard;
-  color = vec4(clamp(c, 0.0, 1.0) * a, a);
-}`;
-
 interface Pose { lng: number; lat: number; alt: number; bearing: number; pitch: number }
 interface Path { at(s: number): Pose }
 
@@ -381,8 +240,6 @@ const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 3
 
 /** The place's paint layer (older strokes, flattened by the server into tiles over the whole photo):
  * the tiles it has, where they go. None if it has no drawings. */
-/** a paint tile of the layer, or (x -1) all of it at once: your own, from leaving the place */
-type PaintTile = { x: number; y: number; bitmap: CanvasImageSource };
 async function loadPaint(id: string): Promise<PaintTile[]> {
   const v = drawingsVersion(id);
   // what you drew yourself shows on the way in, even before the server has it (Dec 2026)
@@ -396,45 +253,10 @@ async function loadPaint(id: string): Promise<PaintTile[]> {
     try {
       const res = await fetch(`/api/layer/${encodeURIComponent(id)}/${x}_${y}?v=${v}`);
       if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) return null; // (no paint there)
-      return { x, y, bitmap: await createImageBitmap(await res.blob()) };
+      return { x, y, bitmap: await createImageBitmap(await res.blob(), { premultiplyAlpha: 'premultiply' }) };
     } catch { return null; }
   }));
   return [...tiles.filter(t => t !== null), ...mine];
-}
-
-/** the photo with its paint on, as the place shows it */
-function withPaint(photo: HTMLImageElement, paint: PaintTile[]): TexImageSource {
-  if (!paint.length) return photo;
-  const c = document.createElement('canvas');
-  c.width = photo.naturalWidth; c.height = photo.naturalHeight;
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(photo, 0, 0);
-  const { width: LW, height: LH, tile: T } = PAINT_LAYER;
-  const sx = c.width / LW, sy = c.height / LH;
-  for (const { x, y, bitmap } of paint) {
-    if (x < 0) ctx.drawImage(bitmap, 0, 0, c.width, c.height);
-    else ctx.drawImage(bitmap, x * T * sx, y * T * sy, T * sx, T * sy);
-  }
-  return c;
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`no photo ${url}`));
-    img.src = url;
-  });
-}
-
-/** average colour of the photo below the horizon */
-function groundColour(img: HTMLImageElement): number[] {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
-  const g = c.getContext('2d')!; g.drawImage(img, 0, 0, 256, 128);
-  const d = g.getImageData(0, 64, 256, 64).data;
-  const sum = [0, 0, 0];
-  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
-  return sum.map(v => v / (d.length / 4));
 }
 
 /** below this it's the 3D street, not the map any more, metres */
@@ -465,37 +287,31 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const CENTER: [number, number] = [place.lng, place.lat];
   let shell: Shell | null = null, failed = false, readyAt = 0;
   /** the photo on the 3D: the small one first, the full one once it's in */
-  let img: TexImageSource | null = null, imgFull = false, texDirty = false;
-  /** the photo on show, and the paint on it (once in) */
-  let base: HTMLImageElement | null = null, paint: Awaited<ReturnType<typeof loadPaint>> = [];
-  const show = (photo: HTMLImageElement) => { base = photo; img = withPaint(photo, paint); texDirty = true; map.triggerRepaint(); };
-  const painted = loadPaint(place.id).then(p => { paint = p; if (base && p.length) show(base); }, () => {});
-  /**
-   * Landed: the place has its own full photo now. The 3D keeps a half-size one for rising out (a
-   * phone counts every big texture against the page; two full photos at once, with the map kept
-   * under the place, got Safari to reload it: Dec 2026).
-   */
-  const shrink = () => {
-    const src = img as (TexImageSource & { width: number; height: number }) | null;
-    if (!src || src.width <= 2048) return;
-    const c = document.createElement('canvas');
-    c.width = 2048; c.height = Math.round(2048 * src.height / src.width);
-    c.getContext('2d')!.drawImage(src as CanvasImageSource, 0, 0, c.width, c.height);
-    base = null; img = c; texDirty = true;
-    map.triggerRepaint();
-  };
+  const photo = new DivePhoto();
   let photoGround = [128, 128, 128];
   let satGround: number[] | null = null;
-  const fullPhoto = loadImage(place.imageUrl).then(full => { imgFull = true; show(full); }, () => {});
-  void Promise.all([buildShell(place.id), loadImage(place.previewUrl ?? place.imageUrl)]).then(([s, small]) => {
-    if (!img) show(small);
-    photoGround = groundColour(small);
-    shell = s;
-    map.addLayer(layer);
-    readyAt = performance.now();
-  }, (e) => { console.warn('dive', e); failed = true; });
+  // (a worker of its own: what it used is given back when it ends)
+  const worker = new Worker(new URL('./diveWorker.ts', import.meta.url), { type: 'module' });
+  const ask = (job: DiveJob) => worker.postMessage(job);
+  const abs = (url: string) => new URL(url, location.href).href;
+  const give = (what: string, why: unknown) => { if (what !== 'full' && !shell) { console.warn('dive', what, why); failed = true; } };
+  worker.onmessage = ({ data }: MessageEvent<DiveResult>) => {
+    if (data.kind === 'failed') { give(data.what, data.why); return; }
+    if (data.kind === 'ground') { photoGround = data.colour; return; }
+    if (data.kind === 'strip') photo.add(data);
+    else { shell = data.shell; readyAt = performance.now(); }
+    map.triggerRepaint();
+  };
+  worker.onerror = (e) => give('worker', e.message);
+  const files = `/deep-layers/${place.id}`;
+  ask({ kind: 'shell', urls: { small: [...(DEPTH_VARIANT ? [`${files}/dive-${DEPTH_VARIANT}.f32`] : []), `${files}/dive.f32`].map(abs), full: abs(`${files}/distance.f32`) } });
+  ask({ kind: 'photo', which: 'small', photo: abs(place.previewUrl ?? place.imageUrl) });
+  // (the same download the place opens with; unpacked a little into the dive, not on top of its first frames)
+  const later = new Promise(r => setTimeout(r, FULL_AFTER_MS));
+  void Promise.all([getPanoramaImageBuffer(place.imageUrl), later]).then(([b]) => ask({ kind: 'photo', which: 'full', photo: new Blob([b]) }), () => {});
+  const painted = loadPaint(place.id).then(p => { if (p.length) { photo.setPaint(p); map.triggerRepaint(); } }, () => {});
 
-  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, ceiling: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null };
+  const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null, alt: Infinity };
 
   const mercator = MercatorCoordinate.fromLngLat(CENTER, 0), metre = mercator.meterInMercatorCoordinateUnits();
   const h = heading * Math.PI / 180, ch = Math.cos(h), sh = Math.sin(h);
@@ -517,77 +333,82 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     return mul(proj, mul(view, enu));
   };
 
-  const readMapColour = (g: WebGL2RenderingContext): number[] | null => {
-    // the neighbourhood around the place (not just the spot: a crossroads can be in shadow)
-    const p = map.project(CENTER), dpr = g.drawingBufferWidth / map.getCanvas().clientWidth, R = Math.round(Math.min(g.drawingBufferWidth, g.drawingBufferHeight) * 0.3);
-    const x = Math.round(p.x * dpr) - R, y = Math.round(g.drawingBufferHeight - p.y * dpr) - R;
-    if (x < 0 || y < 0 || x + 2 * R > g.drawingBufferWidth || y + 2 * R > g.drawingBufferHeight) return null;
-    const px = new Uint8Array(4 * R * R * 4);
-    g.readPixels(x, y, 2 * R, 2 * R, g.RGBA, g.UNSIGNED_BYTE, px);
-    const sum = [0, 0, 0];
-    for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
-    return sum.map(v => v / (px.length / 4));
+  /** The satellite's average colour in the neighbourhood around the place (not just the spot: a crossroads
+   * can be in shadow), from what the map just drew there. Asked for, and picked up a frame or two later:
+   * waiting for it held the page up. */
+  let asked: { buffer: WebGLBuffer; done: WebGLSync; bytes: number } | null = null;
+  const measureMap = (g: WebGL2RenderingContext): void => {
+    if (!asked) {
+      const p = map.project(CENTER), dpr = g.drawingBufferWidth / map.getCanvas().clientWidth, R = Math.round(Math.min(g.drawingBufferWidth, g.drawingBufferHeight) * 0.3);
+      const x = Math.round(p.x * dpr) - R, y = Math.round(g.drawingBufferHeight - p.y * dpr) - R;
+      if (x < 0 || y < 0 || x + 2 * R > g.drawingBufferWidth || y + 2 * R > g.drawingBufferHeight) return;
+      const buffer = g.createBuffer()!, bytes = 4 * R * R * 4;
+      g.bindBuffer(g.PIXEL_PACK_BUFFER, buffer);
+      g.bufferData(g.PIXEL_PACK_BUFFER, bytes, g.STREAM_READ);
+      g.readPixels(x, y, 2 * R, 2 * R, g.RGBA, g.UNSIGNED_BYTE, 0);
+      asked = { buffer, bytes, done: g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE, 0)! };
+    } else {
+      const s = g.clientWaitSync(asked.done, 0, 0);
+      if (s !== g.ALREADY_SIGNALED && s !== g.CONDITION_SATISFIED) return;
+      const px = new Uint8Array(asked.bytes), sum = [0, 0, 0];
+      g.bindBuffer(g.PIXEL_PACK_BUFFER, asked.buffer);
+      g.getBufferSubData(g.PIXEL_PACK_BUFFER, 0, px);
+      g.deleteSync(asked.done); g.deleteBuffer(asked.buffer);
+      asked = null;
+      let n = 0;
+      for (let i = 0; i < px.length; i += 28, n++) for (let k = 0; k < 3; k++) sum[k] += px[i + k]; // (every 7th is plenty)
+      satGround = sum.map(v => v / n);
+    }
+    g.bindBuffer(g.PIXEL_PACK_BUFFER, null);
   };
 
-  const LAYER = 'dive-shell';
-  let prog: WebGLProgram, vao: WebGLVertexArrayObject, tex: WebGLTexture;
+  const stage = diveStage(map);
+  let vao: WebGLVertexArrayObject | null = null;
   const bufs: WebGLBuffer[] = [];
-  const loc: Record<string, WebGLUniformLocation | null> = {};
-  const layer: CustomLayerInterface = {
-    id: LAYER, type: 'custom', renderingMode: '3d',
-    onAdd(_m, gl) {
-      const g = gl as WebGL2RenderingContext;
-      const compile = (type: number, src: string) => { const s = g.createShader(type)!; g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)!); return s; };
-      prog = g.createProgram()!;
-      g.attachShader(prog, compile(g.VERTEX_SHADER, VS)); g.attachShader(prog, compile(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-      for (const n of ['u_mvp', 'u_photo', 'u_opacity', 'u_skyOpacity', 'u_fade', 'u_offspot', 'u_round', 'u_gain', 'u_match', 'u_satMix']) loc[n] = g.getUniformLocation(prog, n);
-      vao = g.createVertexArray()!; g.bindVertexArray(vao);
-      const attr = (name: string, data: Float32Array, n: number) => {
-        const b = g.createBuffer()!; bufs.push(b); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
-        const l = g.getAttribLocation(prog, name); g.enableVertexAttribArray(l); g.vertexAttribPointer(l, n, g.FLOAT, false, 0, 0);
-      };
-      const sh0 = shell!;
-      attr('a_pos', sh0.pos, 3); attr('a_uv', sh0.uv, 2); attr('a_seen', sh0.seen, 1);
-      const ib = g.createBuffer()!; bufs.push(ib); g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, ib); g.bufferData(g.ELEMENT_ARRAY_BUFFER, sh0.index, g.STATIC_DRAW);
-      g.bindVertexArray(null);
-      tex = g.createTexture()!;
-      g.bindTexture(g.TEXTURE_2D, tex);
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT);
-    },
-    onRemove(_m, gl) {
-      const g = gl as WebGL2RenderingContext;
-      g.deleteProgram(prog); g.deleteVertexArray(vao); g.deleteTexture(tex);
+  /** The shell, on the GPU. */
+  const putUp = (g: WebGL2RenderingContext, sh0: Shell): WebGLVertexArrayObject => {
+    const made = g.createVertexArray()!;
+    g.bindVertexArray(made);
+    ([[sh0.pos, 3], [sh0.uv, 2], [sh0.seen, 1]] as const).forEach(([data, n], at) => { // (in the order of ATTRIBUTES)
+      const b = g.createBuffer()!; bufs.push(b); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
+      g.enableVertexAttribArray(at); g.vertexAttribPointer(at, n, g.FLOAT, false, 0, 0);
+    });
+    const ib = g.createBuffer()!; bufs.push(ib); g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, ib); g.bufferData(g.ELEMENT_ARRAY_BUFFER, sh0.index, g.STATIC_DRAW);
+    g.bindVertexArray(null);
+    return made;
+  };
+  stage.show({
+    end(g) {
+      g.deleteVertexArray(vao);
+      photo.dispose(g);
       for (const b of bufs) g.deleteBuffer(b);
     },
-    render(gl, args) {
-      const g = gl as WebGL2RenderingContext;
+    before(g) {
+      if (shell) vao ??= putUp(g, shell);
+      photo.work(g, stage.painter);
+      if (photo.busy) map.triggerRepaint();
+    },
+    draw(g, matrix) {
       const sh0 = shell;
-      if (!sh0 || !img) return;
-      if (texDirty) {
-        texDirty = false;
-        g.bindTexture(g.TEXTURE_2D, tex);
-        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img);
-        g.generateMipmap(g.TEXTURE_2D);
-      }
+      if (!satGround && state.alt < MEASURE_M) measureMap(g);
+      if (!sh0 || !vao || !photo.texture) return;
       // arriving late, it comes in gently instead of all at once
       const arrive = smoothstep(0, 300, performance.now() - readyAt);
       if (arrive < 1) map.triggerRepaint();
       const opacity = state.opacity * arrive, skyOpacity = state.skyOpacity * arrive;
       if (opacity < 0.01 && skyOpacity < 0.01) return;
-      const mvp = state.own ? ownMatrix(state.own, state.fov * Math.PI / 180, g.drawingBufferWidth / g.drawingBufferHeight) : mul(args.defaultProjectionData.mainMatrix, model);
-      g.useProgram(prog);
+      const mvp = state.own ? ownMatrix(state.own, state.fov * Math.PI / 180, g.drawingBufferWidth / g.drawingBufferHeight) : mul(matrix, model);
+      const { program, at: loc } = stage.shell;
+      g.useProgram(program);
       g.uniformMatrix4fv(loc.u_mvp, false, new Float32Array(mvp));
       g.uniform1f(loc.u_opacity, opacity); g.uniform1f(loc.u_skyOpacity, skyOpacity);
       g.uniform2f(loc.u_fade, state.fade, state.fade * 2);
       g.uniform1f(loc.u_offspot, state.offspot); g.uniform1f(loc.u_round, state.round);
-      // the satellite under the place, measured once from what the map just drew there
-      if (!satGround && opacity > 0.01) satGround = readMapColour(g);
       const k = state.match, gain = satGround ? satGround.map((c, i) => Math.min(1.15, Math.max(0.87, Math.sqrt(c / Math.max(1, photoGround[i]))))) : [1, 1, 1];
       g.uniform1f(loc.u_match, k);
       g.uniform1f(loc.u_satMix, state.satMix);
       g.uniform3f(loc.u_gain, mix(1, gain[0], k), mix(1, gain[1], k), mix(1, gain[2], k));
-      g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.uniform1i(loc.u_photo, 0);
+      g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, photo.texture); g.uniform1i(loc.u_photo, 0);
       g.enable(g.DEPTH_TEST); g.depthFunc(g.LESS); g.depthMask(true); g.clear(g.DEPTH_BUFFER_BIT);
       g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
       g.disable(g.CULL_FACE);
@@ -597,13 +418,15 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         g.uniform1f(loc.u_opacity, opacity * state.curtains);
         g.drawElements(g.TRIANGLES, sh0.curtains, g.UNSIGNED_INT, sh0.count * 4);
       }
-      if (sh0.ceiling > 0 && state.ceiling > 0.01) {
-        g.uniform1f(loc.u_opacity, opacity * state.ceiling);
+      if (sh0.ceiling > 0) { // (see Shell.ceiling)
+        g.enable(g.CULL_FACE); g.cullFace(g.BACK); g.frontFace(g.CCW);
+        g.uniform1f(loc.u_opacity, opacity);
         g.drawElements(g.TRIANGLES, sh0.ceiling, g.UNSIGNED_INT, (sh0.count + sh0.curtains) * 4);
+        g.disable(g.CULL_FACE);
       }
       g.bindVertexArray(null);
     },
-  };
+  });
 
   // ── the camera ──
 
@@ -627,19 +450,21 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   map.setMaxPitch(85); map.setMaxZoom(24);
   // the map's own lines and labels (roads drawn over the satellite) step aside once low enough for
   // the 3D to take over: they float over it as bands across the street
-  const overlays = (map.getStyle().layers ?? []).filter(l => l.type !== 'raster' && l.type !== 'background' && map.getLayoutProperty(l.id, 'visibility') !== 'none').map(l => l.id);
+  // (as if out of their zoom range: switching their visibility had the map load all its tiles again)
+  const overlays = map.getLayersOrder().map(id => map.getLayer(id)!).filter(l => l.type !== 'raster' && l.type !== 'background' && l.type !== 'custom').map(layer => ({ layer, minzoom: layer.minzoom }));
   let overlaysShown = true;
   const showOverlays = (on: boolean) => {
     if (on === overlaysShown) return;
     overlaysShown = on;
-    for (const id of overlays) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    for (const { layer, minzoom } of overlays) layer.minzoom = on ? minzoom : 99;
+    map.triggerRepaint();
   };
 
   /** the field of view goes from the map's to the place's as the camera tilts up to eye level */
   let landFov = viewerFov(START_ZOOM);
   const place3 = (p: Pose) => {
     const fov = mix(before.fov, landFov, Math.min(1, Math.max(0, p.pitch / 90)));
-    state.fov = fov;
+    state.fov = fov; state.alt = p.alt;
     map.setVerticalFieldOfView(fov);
     state.own = p.pitch > MAP_PITCH ? p : null;
     const { elevation, ...cam } = map.calculateCameraOptionsFromCameraLngLatAltRotation([p.lng, p.lat], p.alt, p.bearing, Math.min(p.pitch, MAP_PITCH));
@@ -648,24 +473,35 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
     state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
     const away = Math.hypot(distanceTo(p), p.alt - EYE);
-    // fill what the photo couldn't see (behind things) near the spot; from far off it'd be spikes
-    // and only near eye level: from above, curtains (out to far walls, or to the sky 1.5 km off) are a fan
-    // of streaks (Dec 2026)
-    state.curtains = (1 - smoothstep(25, 45, away)) * (1 - smoothstep(1.5, 5, p.alt - EYE));
     // normalised to the map's colours most of the way down, the photo's own only as you land
     const t = Math.min(1, Math.max(0, Math.log(p.alt / EYE) / Math.log(150 / EYE)));
     state.match = Math.sqrt(t * t * t * (t * (t * 6 - 15) + 10));
     const g = Math.min(1, Math.max(0, Math.log(p.alt / 4) / Math.log(120 / 4)));
     state.satMix = g * g * (3 - 2 * g);
     state.offspot = smoothstep(3, 12, away);
-    // indoors: the ceiling the moment the camera is under the roof
-    state.ceiling = shell ? 1 - smoothstep(shell.roofM - 0.6, shell.roofM + 0.2, p.alt) : 0;
     state.round = 1 - smoothstep(0.2, 4, away); // (the last few metres: it barely moves by then)
+    // fill what the photo couldn't see (behind things) once it's nearly the photo again: any sooner, the
+    // fill (out to far walls, or to the sky 1.5 km off) is a fan of streaks (Dec 2026)
+    state.curtains = smoothstep(0.55, 0.9, state.round);
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
     showOverlays(p.alt > 400);
   };
 
+  /**
+   * How much sooner than at a steady rate the way down loses height (1: steady). A room is looked into from
+   * above, through its roof, then looked around in from under it. At a steady rate a camera tilting from
+   * TILT_M down was looking out over a low ceiling before it was under it: an empty top half, which the
+   * ceiling then faded into (Dec 2026). So it's down there by the time it looks up, and settles more gently.
+   */
+  let hurry = 1;
+  const hurryFor = (top: number): number => {
+    const roof = shell?.roofM;
+    if (!roof || top <= TILT_M) return 1;
+    const whole = Math.log(top / EYE), under = Math.log(Math.max(1.1, (roof - 0.2) / EYE)) / whole;
+    const left = (Math.log(TILT_M / EYE) * (1 - UNDER_ROOF_TILT)) / whole; // of the way, when it's tilted that far
+    return Math.min(3, Math.max(1, Math.log(under) / Math.log(left)));
+  };
   /** down onto the spot in a straight line at a steady rate (height as a ratio), tilting up to eye
    * level only from TILT_M down. Facing `streetBearing` in the street; any turn from the start's
    * bearing to it happens while it's still the map (above STREET_M), never in the 3D */
@@ -684,7 +520,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const pt = map.project(CENTER), c = map.getCanvas();
     return pt.x >= 0 && pt.y >= 0 && pt.x <= c.clientWidth && pt.y <= c.clientHeight;
   };
-  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number; fly: boolean } => {
+  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number; fly: boolean; top: number } => {
     const d0 = distanceTo(start);
     const toward = unwrap(streetBearing, start.bearing);
     const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * mPerLng, (start.lat - CENTER[1]) * 111_320) * 180 / Math.PI : 0;
@@ -722,21 +558,23 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     return {
       flightMs,
       fly,
+      top,
       at(s) {
-        let alt: number, away: number;
+        let alt: number, away: number, steady = Infinity;
         if (s < share) {
           const [u, w] = at((s / share) * S);
           alt = w; away = d0 - u;
         } else {
           const q = share < 1 ? (s - share) / (1 - share) : 1;
-          alt = Math.exp(mix(Math.log(top), lnB, q));
+          alt = Math.exp(mix(Math.log(top), lnB, 1 - (1 - q) ** hurry));
+          steady = Math.exp(mix(Math.log(top), lnB, q));
           // the place comes to the middle of the screen over the first part of the way down, then it's
           // straight down into it (along the line of sight it stayed off to the side until the last
           // metres, and on a narrow phone screen off it: Dec 2026)
           away = alt * (dTop / top) * (1 - smoothstep(0, CENTRE_SHARE, q));
         }
         const [lng, lat] = offset(from, away);
-        const tq = Math.min(1, Math.max(0, Math.log(TILT_M / alt) / Math.log(TILT_M / EYE)));
+        const tq = Math.min(1, Math.max(0, Math.log(TILT_M / steady) / Math.log(TILT_M / EYE)));
         const turn = sStreet > 0 ? smoothstep(0, sStreet, s) : 1;
         return { lng, lat, alt, bearing: mix(start.bearing, toward, turn), pitch: 90 * tq * tq * (3 - 2 * tq) };
       },
@@ -745,13 +583,14 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
 
   let anim = 0;
   /** false: stopped (the 3D couldn't be had) */
-  const run = (path: Path, from: number, to: number, ms: number, onStep?: (at: number, left: number) => void, easing = ease) => new Promise<boolean>(resolve => {
+  const run = (path: Path & { top: number }, from: number, to: number, ms: number, onStep?: (at: number, left: number) => void, easing = ease) => new Promise<boolean>(resolve => {
     cancelAnimationFrame(anim);
     let t = 0, last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(now - last, 50); // a long frame doesn't jump ahead
       last = now;
       if (failed) { resolve(false); return; }
+      hurry += (hurryFor(path.top) - hurry) * (1 - Math.exp(-dt / 150)); // (known once the shell is in, up high)
       // not in yet: it waits up high rather than show an empty square (on a slow line, at worst)
       const next = Math.min(1, t + dt / ms);
       if (shell || path.at(mix(from, to, easing(next))).alt > 300) t = next;
@@ -766,7 +605,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     anim = requestAnimationFrame(step);
   });
 
-  let path: Path | null = null;
+  let path: (Path & { top: number }) | null = null;
   let landed: Pose | null = null;
   // the viewer's direction for a pose and back: u across the photo from its heading, v from the tilt
   const toAt = (p: Pose, zoom: number): LookingAt => ({ u: ((((p.bearing - heading + 180) / 360) % 1) + 1) % 1, v: Math.min(1, Math.max(0, 0.5 - (p.pitch - 90) / 180)), zoom });
@@ -803,11 +642,16 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       tell();
       landed = path.at(1);
       // the landing is the place's first frame: with the full photo (the place waits for it anyway)
-      if (!imgFull) await Promise.race([fullPhoto, new Promise(r => setTimeout(r, 4000))]);
+      await Promise.race([photo.full, new Promise(r => setTimeout(r, 4000))]);
       await Promise.race([painted, new Promise(r => setTimeout(r, 1000))]); // (its paint too, if it's coming)
       open();
       landedNow();
-      shrink();
+      // the place has its own full photo now. The 3D keeps a half-size one for rising out (a phone counts
+      // every big texture against the page; two full photos at once, with the map kept under the place, got
+      // Safari to reload it: Dec 2026)
+      photo.shrink();
+      map.triggerRepaint();
+      worker.terminate();
       return true;
     },
     async rise(onMap) {
@@ -820,8 +664,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       // the same heading out of the street (no turning back to how you landed), tilting down to the
       // map; once it's the map again it turns back to how the map faced before the dive (north, usually)
       const up = swoopFrom({ lng: top.lng, lat: top.lat, alt: top.alt, bearing: top.bearing, pitch: 0 }, here.bearing);
-      const fromHere: Path = { at: (s) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
+      const fromHere = { top: up.top, at: (s: number) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
       state.ends = 1;
+      hurry = hurryFor(up.top);
       place3(fromHere.at(1));
       map.redraw(); // that first frame before the map shows, not the one it was hidden with
       let map0 = false;
@@ -833,8 +678,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     },
     remove() {
       cancelAnimationFrame(anim);
+      worker.terminate();
       setMapKept(false); // (left before the place's photo was up)
-      if (map.getLayer(LAYER)) map.removeLayer(LAYER);
+      stage.show(null);
       showOverlays(true);
       map.setVerticalFieldOfView(before.fov);
       map.setMaxPitch(before.maxPitch);

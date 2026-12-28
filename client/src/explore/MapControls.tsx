@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import type { Map } from 'maplibre-gl';
 import Compass from '../components/Compass';
 import { SOURCE_CODE } from '../sourceCode';
@@ -14,13 +14,21 @@ const CREDITS: Record<MapSource, ReactNode> = {
   carto: <>© <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a></>,
 };
 
+/** The compass turns by itself (`turnRef`): as the page's state, every frame of a turning map re-rendered the whole page, places and all. */
+type Turn = RefObject<((bearing: number) => void) | null>;
+function MapCompass({ map, turnRef }: { map: RefObject<Map | null>; turnRef: Turn }) {
+  const [bearing, setBearing] = useState(0);
+  useEffect(() => { turnRef.current = setBearing; return () => { turnRef.current = null; }; }, [turnRef]);
+  return <Compass bearing={bearing} background={DARK_UI ? 'rgba(36, 36, 38, 0.82)' : undefined} onClick={() => map.current?.easeTo({ bearing: 0, pitch: 0 })} />;
+}
+
 /** The compass, zoom buttons and credits over the map. */
-export default function MapControls({ map, bearing }: { map: RefObject<Map | null>; bearing: number }) {
+export default function MapControls({ map, compass }: { map: RefObject<Map | null>; compass: Turn }) {
   const [creditOpen, setCreditOpen] = useState(false);
   return (
     <>
       <div className="ex-ctl ex-ctl--tr">
-        <Compass bearing={bearing} background={DARK_UI ? 'rgba(36, 36, 38, 0.82)' : undefined} onClick={() => map.current?.easeTo({ bearing: 0, pitch: 0 })} />
+        <MapCompass map={map} turnRef={compass} />
       </div>
 
       {/* MapTiler free plan requires their logo on the map */}

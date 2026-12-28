@@ -1,5 +1,6 @@
 import type { Viewer } from "mapillary-js";
 import type { ToolType } from "../deep/decalTools";
+import { reliefSoon, SMALL_DEVICE, type LightMap, type Relief } from "../deep/paintSurface";
 import { loadDeepData, type DeepData } from "../deep/surfaceDecal";
 import type { PreviewView } from "../pool/localPreview";
 import { followCamera, screenProjection, type PhotoTransform, type RenderCamera, type Subscription } from "../viewer/mapillaryInternals";
@@ -49,6 +50,7 @@ export class DrawingOverlay {
   private last: [number, number] = [0, 0];
   private moved = false;
   private strokeTool: ToolType | null = null;
+  private disposed = false;
   private frameId: number | null = null;
   private subscriptions: Subscription[] = [];
   private cleanUp: (() => void)[] = [];
@@ -164,13 +166,24 @@ export class DrawingOverlay {
       if (this.imageId !== imageId) return;
       this.better = data;
       if (!this.penDown) this.takeBetter();
+      void reliefSoon(imageId).then((relief) => { if (relief && this.imageId === imageId) this.putUpMaps(data.surface, relief); });
     }).then((data) => {
       if (this.imageId !== imageId) return;
       this.deep ??= data;
+      if (data) this.putUpMaps(data.surface, null);
       console.info(`[deep] ${imageId}: ${data ? "3D surface painting ON (depth + shading loaded)" : "no deep data for this panorama — strokes stay flat"}`);
     });
     this.scene.redraw();
     this.onReady?.();
+  }
+
+  /** The place's maps onto the GPU, a few ms a frame, before a line needs them (a phone waits until one
+   * does: many who look around a place never draw, and it's 80 MB). */
+  private putUpMaps(light: LightMap, relief: Relief | null): void {
+    if (SMALL_DEVICE || !this.gpu) return;
+    const image = this.imageId, gpu = this.gpu;
+    const step = () => { if (!this.disposed && this.imageId === image && !gpu.prepare(light, relief, 3)) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
   }
 
   /** Use the place's surfaces as worked out properly: between strokes, so none changes halfway. */
@@ -349,6 +362,7 @@ export class DrawingOverlay {
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.frameId !== null) cancelAnimationFrame(this.frameId);
     this.surface.dispose();
     this.flat.dispose();

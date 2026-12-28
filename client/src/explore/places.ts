@@ -101,7 +101,7 @@ export function startCity(): string {
 /**
  * Where the map opens on a city: on one of its three places that pull most (great drawings, people
  * drawing lately), likelier the more it pulls, so not everyone lands in the same spot; close enough to
- * see the photos. Nothing pulls there: its middle.
+ * see the photos. Nothing pulls there: the middle of its places.
  */
 export function startView(city: string): { center: [number, number]; zoom: number } | null {
   const now = Date.now();
@@ -113,10 +113,18 @@ export function startView(city: string): { center: [number, number]; zoom: numbe
   return middle && { center: middle, zoom: 12.5 };
 }
 
-/** The middle of these places. */
+/**
+ * The place with most of the others close by. (Not the average of where they are: a city's places can be
+ * 30 km apart, and a third of the cities opened on an empty bit of map between them. Dec 2026.)
+ */
 export function middleOf(places: MapLocation[]): [number, number] | null {
-  if (!places.length) return null;
-  return [places.reduce((sum, l) => sum + l.lng, 0) / places.length, places.reduce((sum, l) => sum + l.lat, 0) / places.length];
+  const near = (a: MapLocation, b: MapLocation) => Math.min(0.1, Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos(a.lat * Math.PI / 180)));
+  let middle: MapLocation | null = null, least = Infinity;
+  for (const l of places) {
+    const sum = places.reduce((s, o) => s + near(l, o), 0);
+    if (sum < least) { least = sum; middle = l; }
+  }
+  return middle && [middle.lng, middle.lat];
 }
 
 /** Four other cities' places, one each: cities drawn first (different continents first), then each one's first place. */

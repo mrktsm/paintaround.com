@@ -166,11 +166,18 @@ const unit = (v: number): number => Math.max(0, Math.min(1, v));
 /** Light falls on the paint from above and a little from the left (as on its rim: paintBody). */
 const LIGHT = { x: 0.5, y: 0.87 };
 
+/** Where a stick misses the wall. `middle`, `side`: how easily, in the line's middle and at its sides
+ * (0 never, 0.5 half of it). `small`, `big`: the sizes of the patches it misses (px). `streaks`: how much
+ * they're drawn out along the line instead (0..1), in streaks `thin` px wide and `long` px long. */
+interface Gaps { middle: number; side: number; small: number; big: number; streaks: number; thin: number; long: number }
+
 /**
- * A stick that leaves a solid line in one colour: a pencil's lead, a crayon's wax. Pencil and crayon were
- * see-through before (paper grain, loose dots), and with the wall showing they read as something on the
- * screen, not on the wall. What tells them apart is how their edge crumbles (`short`) and what the light
- * and the hand do to the colour (`tone`). Seeded, and drawn only from the points given (see BristleBrush).
+ * A stick that leaves a line in one colour: a pencil's lead, a crayon's wax. It misses the wall in places
+ * (`gaps`), with a clean edge around each: where there's paint, it covers fully. Pencil and crayon were
+ * see-through once (paper grain, loose dots, half-covered pixels), and read as something on the screen,
+ * not on the wall; without any gaps they read as icing. What else tells them apart is how their edge
+ * crumbles (`short`) and what the light and the hand do to the colour (`tone`). Seeded, and drawn only
+ * from the points given (see BristleBrush).
  */
 export abstract class Stick {
   /** path drawn so far */
@@ -187,17 +194,35 @@ export abstract class Stick {
   protected abstract readonly bulge: number;
   /** how much what the light makes brighter shines, whatever the colour (0..255) */
   protected abstract readonly gloss: number;
+  protected abstract readonly gaps: Gaps;
+  /** patches and crumbs are this much finer than at the usual size (1 = as they are) */
+  protected fine = 1;
   /** How much of `dry` is missing at x, y (0..1; below 0 it sticks out), `on` px along the path. */
   protected abstract short(x: number, y: number, on: number): number;
   /** The colour at x, y (1 = as it is), `across` px off the line's middle and `on` px along it. */
   protected abstract tone(x: number, y: number, across: number, on: number): number;
 
-  /** Draw on along these points, as wide as given at each. The image's corner is at (ox, oy). */
-  draw(img: ImageData, ox: number, oy: number, pts: [number, number][], wide: number[]): void {
+  /** How well the wall is covered at x, y (1 or more: fully, 0 or less: missed), `deep` from the line's side
+   * (0) to its middle (1). The patches drift along the path, so going over a spot again fills most of them.
+   * The stick is pressed on harder where it's put down, so a dot is a dot. `shown` as in draw(). */
+  private cover(x: number, y: number, deep: number, across: number, on: number, shown: number): number {
+    const { seed, fine, gaps: g } = this, X = x * fine, Y = y * fine, k = on / 300;
+    // (each turned its own way: noise has a grid, and big gaps showed it)
+    const patches = 0.55 * noise(seed + 7, (0.8 * X + 0.6 * Y) / g.small + k, (0.8 * Y - 0.6 * X) / g.small)
+      + 0.55 * noise(seed + 8, (0.88 * X - 0.47 * Y) / g.big + k, (0.88 * Y + 0.47 * X) / g.big);
+    const streaks = noise(seed + 9, across * fine / g.thin, on / g.long);
+    const miss = g.side + (g.middle - g.side) * ease(deep) - 0.3 * unit(1.5 - Math.abs(on) * fine / 10) - 0.4 * unit((0.55 - shown) / 0.4);
+    return 0.5 + 2.2 * g.small * (0.5 + 0.5 * (patches + (streaks - patches) * g.streaks) - miss);
+  }
+
+  /** Draw on along these points, as wide as given at each. The image's corner is at (ox, oy). `shown`: how
+   * big one of its px looks there (1 = a px on screen). Far away the gaps close: smaller than a px, they'd
+   * only make the paint look see-through. */
+  draw(img: ImageData, ox: number, oy: number, pts: [number, number][], wide: number[], shown = 1): void {
     const { width: W, height: H, data } = img, { dry, bulge, gloss, rgb } = this;
     if (inside.length < W * H) { inside = new Float32Array(W * H); bit = new Uint16Array(W * H); }
     inside.fill(-Infinity, 0, W * H);
-    // which straight bit of the line is each pixel deepest inside (all the same in the middle: the last one)?
+    // which straight bit of the line is each pixel deepest inside?
     // Coloured once, by that one: the bits overlap many times over
     const done: number[] = [this.s, this.s];
     for (let i = 1; i < pts.length; i++) {
@@ -207,7 +232,7 @@ export abstract class Stick {
       const y0 = Math.max(0, Math.floor(ay + Math.min(0, vy) - R - oy)), y1 = Math.min(H - 1, Math.ceil(ay + Math.max(0, vy) + R - oy));
       for (let y = y0; y <= y1; y++) for (let x = x0, q = y * W + x0; x <= x1; x++, q++) {
         const px = x + ox + 0.5 - ax, py = y + oy + 0.5 - ay, t = unit((px * vx + py * vy) / len2), w = wa + dw * t;
-        const dx = px - vx * t, dy = py - vy * t, cov = Math.min(w / 2 + 0.5 - Math.sqrt(dx * dx + dy * dy), dry * w + 1);
+        const dx = px - vx * t, dy = py - vy * t, cov = w / 2 + 0.5 - Math.sqrt(dx * dx + dy * dy);
         if (cov <= -bulge * w || cov < inside[q]) continue;
         inside[q] = cov;
         bit[q] = i;
@@ -219,11 +244,14 @@ export abstract class Stick {
       let cov = inside[q];
       if (cov === -Infinity) continue;
       const i = bit[q], [ax, ay] = pts[i - 1], vx = pts[i][0] - ax, vy = pts[i][1] - ay, len = Math.hypot(vx, vy) || 1e-6;
-      const X = x + ox + 0.5, Y = y + oy + 0.5, along = ((X - ax) * vx + (Y - ay) * vy) / len, t = unit(along / len), edge = dry * (wide[i - 1] + (wide[i] - wide[i - 1]) * t);
+      const X = x + ox + 0.5, Y = y + oy + 0.5, along = ((X - ax) * vx + (Y - ay) * vy) / len, t = unit(along / len), w = wide[i - 1] + (wide[i] - wide[i - 1]) * t, edge = dry * w;
+      const across = ((X - ax) * -vy + (Y - ay) * vx) / len, deep = unit(cov / (w / 2));
       if (cov < edge + 1) cov -= edge * this.short(X, Y, done[i] + t * len);
+      // (`along` even past this bit's ends: the next bit gets the same gaps there, however slow the hand)
+      if (cov > 0) cov = Math.min(cov, this.cover(X, Y, deep, across, done[i] + along, shown));
       const alpha = Math.round(255 * unit(cov)), k = q * 4;
       if (cov <= 0 || alpha < data[k + 3]) continue;
-      const shade = this.tone(X, Y, ((X - ax) * -vy + (Y - ay) * vx) / len, done[i] + along), shine = gloss * Math.max(0, shade - 1);
+      const shade = this.tone(X, Y, across, done[i] + along), shine = gloss * Math.max(0, shade - 1);
       data[k] = rgb[0] * shade + shine; // (clamped)
       data[k + 1] = rgb[1] * shade + shine;
       data[k + 2] = rgb[2] * shade + shine;
@@ -241,12 +269,13 @@ const STREAK = 0.05;
 
 /**
  * A chunky pencil. It was 3 px wide: a line needs some width for the light on the wall and its own raised
- * edge to show. Its edge is a little dry, and the lead leaves faint streaks along the line.
+ * edge to show. It's a little dry: mostly at its sides it misses the wall in thin streaks.
  */
 export class PencilLead extends Stick {
   protected readonly dry = 0.1;
   protected readonly bulge = 0;
   protected readonly gloss = 0;
+  protected readonly gaps = { middle: 0.2, side: 0.48, small: 2.4, big: 7, streaks: 0.5, thin: 1.8, long: 20 };
   protected short(x: number, y: number): number {
     return 0.5 + 0.35 * noise(this.seed, x / 2.4, y / 2.4) + 0.15 * noise(this.seed + 1, x / 7, y / 7);
   }
@@ -258,17 +287,17 @@ export class PencilLead extends Stick {
 /** The crayon's width: this many times the tool's size (decal px). */
 export const CRAYON_WIDTH = 9.5;
 /** How much the light on the wax's lumps changes its colour, and its streaks do (1 = fully). */
-const LUMPS = 0.13, WAX_STREAK = 0.03;
+const LUMPS = 0.05, WAX_STREAK = 0.03;
 
 /**
- * A wax crayon pressed on hard: its edge crumbles, and the wax lies in soft lumps that catch the light
- * from above. Both change along the way, so going over a spot again covers what crumbled the first time.
+ * A wax crayon: it catches the wall in patches, its edge crumbles, and the wax lies in soft lumps that
+ * catch the light from above. All change along the way, so going over a spot again covers more of it.
  */
 export class WaxCrayon extends Stick {
   protected readonly dry: number;
   protected readonly bulge = 0.09;
   protected readonly gloss = 60;
-  private readonly fine: number;
+  protected readonly gaps = { middle: 0.27, side: 0.5, small: 3.2, big: 13, streaks: 0.4, thin: 2.2, long: 14 };
   constructor(rand: () => number, rgb: [number, number, number], width: number) {
     super(rand, rgb);
     // a bigger crayon crumbles in bigger bits, if not as much bigger (just scaled up, its edge was furry)

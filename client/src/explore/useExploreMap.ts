@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
 import { dressMap, MAP_STYLE } from './mapStyles';
 import { rightDragPan } from './rightDragPan';
+import { diveStage } from './diveStage';
 import { PhotoPins } from './PhotoPins';
 import { middleOf, placesIn, startView } from './places';
 import { heatmapRadius, PHOTO_ZOOM, SPOTS, spotsHeatmapLayer } from './spotsHeatmap';
@@ -23,6 +24,8 @@ interface Options {
   arriving?(): boolean;
   /** True while something else drives the camera (diving into a place): coming back leaves it be. */
   holdCamera?(): boolean;
+  /** The map turned: on every frame of it, so nothing big should be re-rendered. */
+  onRotate(bearing: number): void;
   /** Where the middle of the visible map is (beside the panel, above the sheet), from the map's middle. */
   offset(): [number, number];
 }
@@ -63,7 +66,6 @@ function cityInView(m: maplibregl.Map, current: string, [ox, oy]: [number, numbe
 export function useExploreMap(container: RefObject<HTMLDivElement | null>, options: Options) {
   const { city } = options;
   const map = useRef<maplibregl.Map | null>(null);
-  const [bearing, setBearing] = useState(0);
   const latest = useRef(options);
   useEffect(() => { latest.current = options; });
   /** The city the map is at (or on its way to). */
@@ -92,11 +94,12 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     mapCity.current = latest.current.city;
     const labels = new AbortController();
     dressMap(m, labels.signal);
-    m.on('rotate', () => setBearing(m.getBearing()));
+    m.on('rotate', () => latest.current.onRotate(m.getBearing()));
     m.on('style.load', () => {
       if (!m.getSource('spots')) m.addSource('spots', { type: 'geojson', data: SPOTS });
       // the glow is the "where are places" overview, under the circles and the map's own labels
       if (!m.getLayer('spots-heatmap')) m.addLayer(spotsHeatmapLayer(), m.getStyle().layers?.find(l => l.type === 'symbol')?.id);
+      diveStage(m); // (ready before anyone dives)
     });
     new PhotoPins(m, (place) => latest.current.onOpen(place));
     const unRightPan = rightDragPan(m);
@@ -173,5 +176,5 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     if (center) m?.flyTo({ center, zoom: 12.5, offset: latest.current.offset(), duration: 1600, essential: true });
   }, [city]);
 
-  return { map, bearing };
+  return map;
 }

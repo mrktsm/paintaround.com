@@ -1,59 +1,11 @@
 import materialData from '../data/paint-materials.json';
+import { halfTable, readLight, SURFACE_H, SURFACE_W, unpacked, type LightMap } from './lightMap';
+
+export { SURFACE_H, SURFACE_W, type LightMap } from './lightMap';
 
 const materials: Record<string, { surface: string }> = materialData;
-/**
- * A place's light for paint: linear RGB, SURFACE_W x SURFACE_H x 3. Half floats, as the batch-built
- * files have them (unpacked, it was the biggest thing a place kept in memory), or the older exports' floats.
- */
-export type LightMap = Uint16Array | Float32Array;
 const cache = new Map<string, Promise<LightMap | null>>();
-export const SURFACE_W = 2048;
-export const SURFACE_H = 1024;
 const PIXELS = SURFACE_W * SURFACE_H;
-
-/** half-float -> float lookup (all 65536 bit patterns) for .f16 paint materials */
-let HALF: Float32Array | null = null;
-function halfTable(): Float32Array {
-  if (HALF) return HALF;
-  HALF = new Float32Array(65536);
-  for (let h = 0; h < 65536; h++) {
-    const sign = h & 0x8000 ? -1 : 1, exp = (h >> 10) & 0x1f, frac = h & 0x3ff;
-    HALF[h] = exp === 0 ? sign * 2 ** -14 * (frac / 1024)
-      : exp === 31 ? (frac ? NaN : sign * Infinity)
-      : sign * 2 ** (exp - 15) * (1 + frac / 1024);
-  }
-  return HALF;
-}
-
-/** A light map's values as floats, for what can't take half floats. */
-function unpacked(map: LightMap): Float32Array {
-  if (map instanceof Float32Array) return map;
-  const table = halfTable(), out = new Float32Array(map.length);
-  for (let i = 0; i < map.length; i++) out[i] = table[map[i]];
-  return out;
-}
-
-/** Files may be grey float32 (one value per pixel, the older exports), RGB float32,
- * or RGB float16 (the batch-built materials, half the download); grey ones become RGB. */
-async function readSurface(imageId: string, filename: string): Promise<LightMap | null> {
-  try {
-    const response = await fetch(`/deep-layers/${encodeURIComponent(imageId)}/${filename}`);
-    if (!response.ok) return null;
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength === PIXELS * 6) {
-      const half = new Uint16Array(buffer);
-      for (let i = 0; i < half.length; i++) if ((half[i] & 0x7c00) === 0x7c00 || half[i] > 0x8000) return null; // not finite, or below 0
-      return half;
-    }
-    if (buffer.byteLength !== PIXELS * 4 && buffer.byteLength !== PIXELS * 12) return null;
-    const values = new Float32Array(buffer);
-    if (values.some(value => !Number.isFinite(value) || value < 0)) return null;
-    if (values.length === PIXELS * 3) return values;
-    const rgb = new Float32Array(PIXELS * 3);
-    for (let p = 0; p < PIXELS; p++) rgb[p * 3] = rgb[p * 3 + 1] = rgb[p * 3 + 2] = values[p];
-    return rgb;
-  } catch { return null; }
-}
 
 /** One shared multiplier for live GPU painting, CPU preview, and finished strokes.
  * Refined lighting is already baked into the versioned file; no model or image
@@ -65,10 +17,10 @@ export function loadPaintSurface(imageId: string, photoUrl?: string): Promise<Li
     pending = (async () => {
       let surface: LightMap | null = null;
       if (upgraded) {
-        surface = await readSurface(imageId, upgraded);
+        surface = await readLight(`/deep-layers/${encodeURIComponent(imageId)}/${upgraded}`);
         if (!surface) console.warn(`[deep] ${imageId}: refined paint material unavailable; using the previous surface map.`);
       }
-      surface ??= await readSurface(imageId, 'surface.f32');
+      surface ??= await readLight(`/deep-layers/${encodeURIComponent(imageId)}/surface.f32`);
       if (PAINT_SPLIT && photoUrl && surface) return (await splitSurface(imageId, photoUrl, surface)) ?? surface;
       return surface;
     })();
@@ -172,79 +124,59 @@ export function toolRelief(tool: string | undefined): ToolRelief {
  *   stick       0..255: how much paint stays. 0 on people (paint goes behind them, the edge snapped
  *               to the photo), patchy on leaves, 255 elsewhere
  */
-import type { Material, Relief } from './relief';
-import { computeReliefGpu } from './reliefGpu';
+import type { Relief } from './relief';
+import type { ReliefJob } from './reliefWork';
 import { DEPTH_VARIANT } from './depthVariant';
 export type { Relief } from './relief';
 const reliefs = new WeakMap<LightMap, Relief>();
 const reliefJobs = new Map<string, Promise<Relief | null>>();
 /** The relief for this place's surface map, once worked out (strokes before then go without). */
 export const reliefFor = (surface: LightMap): Relief | null => reliefs.get(surface) ?? null;
-/** Work out a place's relief from its photo, once: on the GPU (well under a second), or where it
- * can't, in a worker (seconds on a phone; painting goes on meanwhile, without it). */
-let worker: Worker | null = null;
-let nextJob = 0;
-const waiting = new Map<number, (r: Relief | null) => void>();
-function inWorker(photoUrl: string, materialUrl: string): Promise<Relief | null> {
-  if (!worker) {
-    worker = new Worker(new URL('./reliefWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<{ id: number; relief: Relief | null }>) => { waiting.get(e.data.id)?.(e.data.relief); waiting.delete(e.data.id); };
-  }
-  const id = nextJob++;
-  const abs = (u: string) => new URL(u, location.href).href;
-  worker.postMessage({ id, photoUrl: abs(photoUrl), materialUrl: abs(materialUrl) });
-  return new Promise((resolve) => waiting.set(id, resolve));
-}
 /** Phones and tablets: the relief is worked out from the photo at half its size. At full size its GPU
  * buffers came to hundreds of MB right as a place opened, next to the viewer and the paint, and the
  * browser reloaded the page. A phone's screen doesn't show the difference in the grooves. */
 export const SMALL_DEVICE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-async function onGpu(photoUrl: string, materialUrl: string, surface: LightMap | null): Promise<Relief | null> {
-  // decoded off the page (createImageBitmap), so handing it to the GPU doesn't decode it there
-  const photo = fetch(photoUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
-    .then((b) => inTurn(() => createImageBitmap(b, SMALL_DEVICE ? { resizeWidth: 2048, resizeQuality: 'high' } : undefined)));
-  // the surface's own colour, where the place has it: grooves from light and shade, not paint marks
-  const albedo = fetch(materialUrl.replace(/material\.png$/, 'albedo.jpg')).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? inTurn(() => createImageBitmap(b)) : null)).catch(() => null);
-  const [bmp, mat, alb] = await Promise.all([photo, readMaterial(materialUrl), albedo]);
-  try { return await computeReliefGpu(bmp, bmp.width, bmp.height, mat, surface && { w: SURFACE_W, h: SURFACE_H, rgb: unpacked(surface) }, alb); } finally { bmp.close(); alb?.close(); }
-}
-let turn: Promise<unknown> = Promise.resolve();
-/** Phones and tablets unpack one picture at a time: a few 4096x2048 ones at once were 100 MB more, right as a place opened. */
-export function inTurn<T>(job: () => Promise<T>): Promise<T> {
-  if (!SMALL_DEVICE) return job();
-  const mine = turn.then(job);
-  turn = mine.catch(() => {});
-  return mine;
-}
 /** Let go of a place's maps; it reads them again if it's opened again. */
 export function forgetPaintSurface(imageId: string): void {
   cache.delete(imageId);
   reliefJobs.delete(imageId); // (its relief goes with the surface map it's kept by)
 }
+/**
+ * Work out a place's relief from its photo, once, off the page's thread: on the GPU there (well under a
+ * second), or where a worker can't use one (Safari before 17), on the page's GPU, or by the CPU in the worker
+ * (seconds on a phone). Painting goes on meanwhile, without it.
+ */
 export function loadRelief(imageId: string, photoUrl: string, surface: LightMap): Promise<Relief | null> | null {
   if (!PAINT_RELIEF || reliefs.has(surface) || reliefJobs.has(imageId)) return reliefJobs.get(imageId) ?? null;
-  const started = performance.now(), materialUrl = `/deep-layers/${imageId}/material.png`;
-  let where = 'GPU';
-  // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked:
-  // read first, so the GPU doesn't work out the surface's pattern too (its float buffers) only to drop it
-  const baked = readOpaque(`/deep-layers/${imageId}/opaque-${OPAQUE_LIGHT}.png`)
-    .then((o) => o ?? (DEPTH_VARIANT ? readOpaque(`/deep-layers/${imageId}/opaque-${DEPTH_VARIANT}.png`) : null))
-    .then((o) => o ?? readOpaque(`/deep-layers/${imageId}/opaque.png`));
-  const job = baked.then((opaque) => onGpu(photoUrl, materialUrl, opaque ? null : surface).catch(() => null)
-    .then((r) => r ?? (where = 'CPU', inWorker(photoUrl, materialUrl)))
-    .then(async (r) => {
-      if (r && opaque) r.detail = opaque;
-      if (r) {
-        const [hz, hc] = await Promise.all([readOpaque(`/deep-layers/${imageId}/haze.png`),
-          fetch(`/deep-layers/${imageId}/haze.json`).then((x) => (x.ok ? x.json() as Promise<{ color: [number, number, number] }> : null)).catch(() => null)]);
-        if (hz && hc?.color) r.haze = { ...hz, color: hc.color };
-      }
-      if (r) reliefs.set(surface, r);
-      console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
-      return r;
-    }));
+  const started = performance.now(), abs = (url: string) => new URL(url, location.href).href;
+  const task: ReliefJob = {
+    files: abs(`/deep-layers/${imageId}`), photo: abs(photoUrl), small: SMALL_DEVICE,
+    // the light for opaque paint re-explained by the scene's shape (bake_opaque_light.py), when baked
+    opaque: [`opaque-${OPAQUE_LIGHT}`, ...(DEPTH_VARIANT ? [`opaque-${DEPTH_VARIANT}`] : []), 'opaque'],
+    light: materials[imageId]?.surface ?? 'surface.f32',
+  };
+  const job = (async () => {
+    let where = 'GPU, worker', r = await inWorker(task, 'gpu');
+    if (!r) { where = 'GPU'; r = await import('./reliefWork').then((w) => w.workOutRelief(task, 'gpu')).catch(() => null); }
+    if (!r) { where = 'CPU'; r = await inWorker(task, 'cpu'); }
+    if (r) reliefs.set(surface, r);
+    console.info(`[deep] ${imageId}: paint relief ${r ? 'ready' : 'unavailable'} in ${Math.round(performance.now() - started)} ms (${where})`);
+    return r;
+  })();
   reliefJobs.set(imageId, job);
   return job;
+}
+/** A place's relief, once it's worked out (null: it isn't being). */
+export const reliefSoon = (imageId: string): Promise<Relief | null> => reliefJobs.get(imageId) ?? Promise.resolve(null);
+/** (A worker of its own each time: what it used is only given back when it ends.) */
+function inWorker(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<Relief | null> {
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL('./reliefWorker.ts', import.meta.url), { type: 'module' });
+    const done = (r: Relief | null) => { worker.terminate(); resolve(r); };
+    worker.onmessage = (e: MessageEvent<Relief | null>) => done(e.data);
+    worker.onerror = () => done(null);
+    worker.postMessage({ job, on });
+  });
 }
 
 /** Which light opaque paint is in: opaque-<name>.png, or opaque.png where a place doesn't have it. Usually
@@ -255,54 +187,20 @@ const lightFlag = typeof location === 'undefined' ? null : new URLSearchParams(l
 if (lightFlag !== null) { try { if (lightFlag === '0') localStorage.removeItem(LIGHT_KEY); else localStorage.setItem(LIGHT_KEY, lightFlag); } catch { /* private mode */ } }
 const OPAQUE_LIGHT = (() => { try { return localStorage.getItem(LIGHT_KEY) ?? 'clay2'; } catch { return 'clay2'; } })();
 
-/** The place's opaque.png (research/deep-brush/bake_opaque_light.py): the surface map's pattern as
- * Relief.detail, worked out from the scene's shape. Grey, so no alpha to premultiply. */
-async function readOpaque(url: string): Promise<Relief['detail'] | null> {
-  const width = SMALL_DEVICE && url.includes('/opaque-') ? SURFACE_W : 0; // clay2 is twice the surface map's size: 40 MB more than a phone needs
-  const m = await readMaterial(url, width);
-  if (!m) return null;
-  const data = new Uint8Array(m.w * m.h);
-  for (let i = 0; i < data.length; i++) data[i] = m.px[i * 4];
-  const t = url.includes('/opaque-') ? await readMaterial(url.replace(/\.png$/, '-tint.png'), width) : null;
-  if (!t || t.w !== m.w || t.h !== m.h) return { w: m.w, h: m.h, data };
-  const tint = new Uint8Array(m.w * m.h * 3);
-  for (let i = 0; i < m.w * m.h; i++) { tint[i * 3] = t.px[i * 4]; tint[i * 3 + 1] = t.px[i * 4 + 1]; tint[i * 3 + 2] = t.px[i * 4 + 2]; }
-  return { w: m.w, h: m.h, data, tint };
-}
-
-/** Opaque paint's light in the light's own colour (Relief.detail.tint) instead of the surface map's,
+/** Opaque paint's light in the light's own colour (Relief.detail.tinted) instead of the surface map's,
  * by `amount` (1 - ToolRelief.texture): s, linear RGB, in place. Bilinear, as the GPU samples it. */
 export function tintLight(r: Relief, u: number, v: number, s: Float32Array | number[], amount: number): void {
   const d = r.detail;
-  if (!d?.tint || amount <= 0) return;
+  if (!d?.tinted || amount <= 0) return;
   const x = u * d.w - 0.5, y = Math.min(d.h - 1, Math.max(0, v * d.h - 0.5));
   const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
   const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y0 = Math.max(0, yf), y1 = Math.min(d.h - 1, yf + 1);
   const mean = (s[0] + s[1] + s[2]) / 3;
   for (let c = 0; c < 3; c++) {
-    const t = d.tint;
-    const b = (t[(y0 * d.w + x0) * 3 + c] * (1 - fx) + t[(y0 * d.w + x1) * 3 + c] * fx) * (1 - fy) + (t[(y1 * d.w + x0) * 3 + c] * (1 - fx) + t[(y1 * d.w + x1) * 3 + c] * fx) * fy;
+    const t = d.data, o = c + 1;
+    const b = (t[(y0 * d.w + x0) * 4 + o] * (1 - fx) + t[(y0 * d.w + x1) * 4 + o] * fx) * (1 - fy) + (t[(y1 * d.w + x0) * 4 + o] * (1 - fx) + t[(y1 * d.w + x1) * 4 + o] * fx) * fy;
     s[c] = s[c] * (1 - amount) + mean * (1 + (b - 128) / 256) * amount;
   }
-}
-
-/** The place's material.png (R reflection, G surface; no alpha, which browsers would premultiply). */
-async function readMaterial(url: string, width = 0): Promise<Material | null> {
-  try {
-    const r = await fetch(url);
-    if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('image/')) return null;
-    const file = await r.blob();
-    return await inTurn(async () => {
-      const bmp = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(width ? { resizeWidth: width, resizeHeight: width / 2, resizeQuality: 'high' as const } : {}) });
-      const c = new OffscreenCanvas(bmp.width, bmp.height);
-      const ctx = c.getContext('2d', { willReadFrequently: true })!;
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
-      const { width: w, height: h } = c, px = ctx.getImageData(0, 0, w, h).data;
-      c.width = c.height = 0; // its memory goes now, not whenever the browser tidies up
-      return { w, h, px };
-    });
-  } catch { return null; }
 }
 
 /** Bilinear sample, as the GPU's LINEAR filtering: groove 0..1, grain -1..1, reflection 0..1, stick 0..1. */
@@ -402,7 +300,8 @@ export function patternAt(r: Relief, u: number, v: number): number {
   const x = u * d.w - 0.5, y = Math.min(d.h - 1, Math.max(0, v * d.h - 0.5));
   const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
   const x0 = ((xf % d.w) + d.w) % d.w, x1 = (x0 + 1) % d.w, y1 = Math.min(d.h - 1, yf + 1);
-  const val = (d.data[yf * d.w + x0] * (1 - fx) + d.data[yf * d.w + x1] * fx) * (1 - fy) + (d.data[y1 * d.w + x0] * (1 - fx) + d.data[y1 * d.w + x1] * fx) * fy;
+  const n = d.tinted ? 4 : 1;
+  const val = (d.data[(yf * d.w + x0) * n] * (1 - fx) + d.data[(yf * d.w + x1) * n] * fx) * (1 - fy) + (d.data[(y1 * d.w + x0) * n] * (1 - fx) + d.data[(y1 * d.w + x1) * n] * fx) * fy;
   return Math.exp(((val / 255) - 0.5) * 4);
 }
 

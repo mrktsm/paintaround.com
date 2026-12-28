@@ -136,7 +136,8 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     setCity(next);
   };
 
-  const { map, bearing } = useExploreMap(mapEl, {
+  const compass = useRef<((bearing: number) => void) | null>(null);
+  const map = useExploreMap(mapEl, {
     city,
     from,
     active,
@@ -144,6 +145,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     onCity: followCity,
     onUserMove: () => { arriving.current = false; },
     holdCamera: () => dive.current !== null,
+    onRotate: (bearing) => compass.current?.(bearing),
     arriving: () => arriving.current,
     offset: () => phone
       ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
@@ -195,7 +197,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
         : <SidePanel {...shared} open={panelOpen} root={root} side={side} body={panelBody} onToggle={setPanelOpen} />}
       <main ref={mapArea} className="ex-map">
         <div ref={mapEl} className="ex-map__canvas" />
-        <MapControls map={map} bearing={bearing} />
+        <MapControls map={map} compass={compass} />
       </main>
     </div>
   );

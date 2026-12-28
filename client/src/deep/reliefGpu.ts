@@ -199,9 +199,8 @@ void main() {
 }`;
 
 export async function computeReliefGpu(photo: TexImageSource, w: number, h: number, mat: Material | null, surface: { w: number; h: number; rgb: Float32Array } | null = null, albedo: TexImageSource | null = null): Promise<Relief | null> {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1;
-  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, premultipliedAlpha: false });
+  const canvas = typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, premultipliedAlpha: false }) as WebGL2RenderingContext | null;
   if (!gl) return null;
   try {
     if (!gl.getExtension('EXT_color_buffer_float') || gl.getParameter(gl.MAX_TEXTURE_SIZE) < Math.max(w, h)) return null;

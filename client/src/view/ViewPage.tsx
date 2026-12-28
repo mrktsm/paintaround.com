@@ -95,7 +95,7 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
       {/* looking around works as soon as the photo is up, before the drawings are */}
       {tutorial.state !== 'gone' && isLoaded && <Tutorial fading={tutorial.state === 'fading'} />}
       {/* there right away, usable once the place can be drawn on */}
-      <div style={{ pointerEvents: !isLoaded || !isReady || tutorial.state !== 'gone' ? 'none' : 'auto' }}>
+      <div className="app__controls" style={{ pointerEvents: !isLoaded || !isReady || tutorial.state !== 'gone' ? 'none' : 'auto' }}>
         <UndoRedo {...history} onUndo={() => overlay.current?.undo()} onRedo={() => overlay.current?.redo()} />
         <ViewActions
           canShare={isLoaded}

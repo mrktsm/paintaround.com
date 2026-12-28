@@ -917,11 +917,15 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
    until the photo's up), and out before rising, at
    the same pace as the map's own going and coming (explore.css) */
 .app--dived .viewer-container:not(.loaded) { background-color: transparent !important; }
-.app--dived > :not(.viewer-container) { animation: fadeIn 0.3s ease backwards; } /* (not "both": it would hold them, and the fade out as you leave would be a jump) */
-.app > :not(.viewer-container) { transition: opacity 0.3s ease; }
+/* Each frosted panel fades by itself, never something around it: inside a half see-through box a panel has
+   nothing behind it to blur, and the blur popped in once the fade was over. */
+@keyframes appear { from { opacity: 0; } } /* (to whatever it is: undo is dimmed) */
+.app--dived > :not(.viewer-container, .app__controls),
+.app--dived :is(.toolbar, .sidebar-icon-btn, .view-action) { animation: appear 0.3s ease backwards; } /* (not "both": it would hold them, and the fade out as you leave would be a jump) */
 .app--leaving, .app--leaving * { pointer-events: none !important; }
 .app--leaving .viewer-container { opacity: 0 !important; } /* the rising map shows through */
-.app--leaving > :not(.viewer-container) { opacity: 0 !important; transition-delay: 0.2s; } /* a moment, then they go */
+.app--leaving > :not(.viewer-container, .app__controls),
+.app--leaving :is(.toolbar, .sidebar-icon-btn, .view-action) { opacity: 0 !important; transition: opacity 0.3s ease 0.2s !important; } /* a moment, then they go */
 
 /* Firefox: a pen sliding out on hover briefly showed where the slide ends (pulled out, as if picked)
    before sliding. The slide runs on the GPU, and the shadow growing at the same moment repainted the

@@ -84,13 +84,25 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       zoom: back ? 15 : start?.zoom ?? 12.5,
       attributionControl: false,
       fadeDuration: 0, // tiles and labels right away instead of a 300ms fade
-      maxTileCacheSize: 800, // keep more tiles around so zooming back is instant
+      // keep more tiles around so zooming back is instant, and so is rising out of a place (as many
+      // screenfuls: 5 unless told, and on a phone that's enough memory)
+      maxTileCacheZoomLevels: window.matchMedia('(pointer: coarse)').matches ? 5 : 14,
+      trackResize: false, // (see below)
       // satellite tiles are 256 px pictures: past 2x a 3x phone only spends memory on them (with the
       // street on top, that got Safari to reload the page: Dec 2026)
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     });
     // an offset rather than camera padding, which would shift the map when the panel opens or closes
     m.easeTo({ center, offset: latest.current.offset(), duration: 0 });
+    // it follows its box, but not to nothing: hidden while you're in a place, the map took itself for
+    // 400 x 300, let most of its tiles go, and rising out started on that (Dec 2026)
+    const box = container.current;
+    const fit = () => {
+      const { width, height } = m.getCanvas().style;
+      if (box.clientWidth && (width !== `${box.clientWidth}px` || height !== `${box.clientHeight}px`)) m.resize();
+    };
+    const resized = new ResizeObserver(fit);
+    resized.observe(box);
     mapCity.current = latest.current.city;
     const labels = new AbortController();
     dressMap(m, labels.signal);
@@ -138,6 +150,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     return () => {
       labels.abort();
       unRightPan();
+      resized.disconnect();
       m.remove();
       map.current = null;
     };
@@ -149,7 +162,6 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
   useEffect(() => {
     const m = map.current;
     if (!active || !m) return;
-    m.resize();
     const from = MAP_LOCATIONS.find(l => l.id === latest.current.from);
     if (!from || latest.current.holdCamera?.()) return;
     const p = project(m, from, m.getCenter().lng), { clientWidth: W, clientHeight: H } = m.getContainer();

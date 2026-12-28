@@ -1,4 +1,4 @@
-import type { FinishedStroke, ServerMessage } from "../../../shared/realtime";
+import { LIMITS, type FinishedStroke, type ServerMessage } from "../../../shared/realtime";
 import { realtime } from "../realtime/client";
 import { History } from "./history";
 import { PaintLayer } from "./PaintLayer";
@@ -32,8 +32,8 @@ export class LiveRoom {
     this.scene = scene;
     this.strokes = strokes;
     this.history = new History(scene, strokes, this);
-    this.peers = new PeerCursors(scene);
     this.replays = new Replays(scene);
+    this.peers = new PeerCursors(scene, id => this.replays.live(id)?.st);
     this.layer = new PaintLayer(scene, strokes);
     this.previews = new PeerPreviews(scene, this.peers, {
       swap: (remove, add) => {
@@ -221,7 +221,11 @@ export class LiveRoom {
     const room = realtime.current;
     tex.liveId ??= crypto.randomUUID();
     const canvas = tex.canvas;
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.9));
+    // lossless, so others see the same edges as the drawer; a big stroke that wouldn't fit in a
+    // message (base64 grows it by a third) goes lossy as before
+    const webp = (q: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", q));
+    let blob = await webp(1);
+    if (blob && blob.size > LIMITS.maxMessageBytes * 0.6) blob = await webp(0.9);
     const finalBlob = blob?.type === "image/webp" ? blob : await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!finalBlob) return;
     const image = await new Promise<string>((resolve, reject) => {

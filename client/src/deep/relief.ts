@@ -43,7 +43,10 @@ export interface Relief {
   w: number; h: number; data: Uint8Array;
   /** The surface map's own pattern apart from its light (log, 128 +- 127 = +-2), at the map's size:
    * opaque paint hides it (see ToolRelief.texture). Absent: the pattern shows, as before. */
-  detail?: { w: number; h: number; data: Uint8Array };
+  detail?: { w: number; h: number; data: Uint8Array;
+    /** The light's colour (opaque-<name>-tint.png, RGB at the same size, 128 = 1, +-128 = +-0.5): opaque
+     * paint takes this colour instead of the surface map's, which carries the objects' own colour. */
+    tint?: Uint8Array };
   /** Air between the camera and each point (haze.png, 0..255 = 0..1; research/deep-brush/bake_haze.py):
    * paint fades towards `color` (linear RGB, the photo's sky at the horizon) the farther it is. */
   haze?: { w: number; h: number; data: Uint8Array; color: [number, number, number] };

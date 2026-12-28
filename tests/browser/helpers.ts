@@ -44,13 +44,19 @@ export async function visit(browser: Browser, options: BrowserContextOptions & {
   // flat: a place without 3D data
   if (flat) await page.route('**/deep-layers/**', route => route.fulfill({ status: 404 }));
   page.on('pageerror', e => page.problems.push(e.message));
-  let on3D = false;
-  page.on('console', m => { if (m.text().includes('3D surface painting ON')) on3D = true; });
+  let on3D = false, worked = false;
+  page.on('console', m => {
+    if (m.text().includes('3D surface painting ON')) on3D = true;
+    if (/surfaces worked out|only rough surfaces/.test(m.text())) worked = true;
+  });
   if (!firstTime) await page.addInitScript(() => { localStorage.setItem('tutorialSeen', '1'); localStorage.setItem('markerColor', '#FF00FF'); });
   await page.goto(path ?? `/${PLACE.replace(/^ph-/, '').replaceAll('_', '-')}`);
   if (!path) {
     await expect(page.locator('.viewer-container.loaded')).toBeVisible({ timeout: 20_000 });
-    if (!flat) await expect.poll(() => on3D, { message: 'strokes are drawn onto surfaces', timeout: 20_000 }).toBe(true);
+    if (!flat) {
+      await expect.poll(() => on3D, { message: 'strokes are drawn onto surfaces', timeout: 20_000 }).toBe(true);
+      await expect.poll(() => worked, { message: 'the surfaces are worked out properly', timeout: 30_000 }).toBe(true);
+    }
     await page.waitForTimeout(1500); // strokes already here fade in
   }
   return page;

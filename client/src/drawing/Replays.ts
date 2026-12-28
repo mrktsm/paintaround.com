@@ -21,11 +21,11 @@ export class Replays {
     if (!canPaintSurfaces(this.scene) || m.color === "rainbow") return false;
     const toolType = (["pencil", "marker", "crayon", "fountainPen", "watercolor"] as const).find((t) => t === m.toolType);
     if (!toolType) return false;
+    const list = this.replays.get(id) ?? [];
+    const before = list[list.length - 1];
     const st = startPiece(this.scene.deep, [m.u, m.v], 1, m.wpp, true, { color: m.color, lineWidth: m.lineWidth, toolType }, m.seed ?? 0, m.group ?? 0, m.fov, m.scale ?? 1);
     if (!st) return false;
     const r: Replay = { st, group: m.group, ended: false, dead: false, mids: [], tex: null };
-    const list = this.replays.get(id) ?? [];
-    const before = list[list.length - 1];
     if (before && before.group === m.group) st.tool.resume(before.st.tool);
     // pieces of a stroke stay until its finished bitmap arrives; a new stroke means the old one is over
     for (const o of list) if (o.ended && o.group !== m.group) this.expire(id, o, 6000);

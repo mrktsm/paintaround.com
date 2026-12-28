@@ -2,7 +2,7 @@ import { CRAYON_WIDTH, mulberry32, WaxCrayon } from "../../deep/brushParts";
 import type { Unprojector } from "./types";
 
 /**
- * The crayon where a place has no 3D data: solid wax (deep/brushParts: WaxCrayon), the same as on 3D
+ * The crayon where a place has no 3D data: the wax (deep/brushParts: WaxCrayon), the same as on 3D
  * surfaces. Drawn onto an offscreen canvas as points arrive, blitted every frame.
  */
 export class CrayonPen {

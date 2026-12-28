@@ -18,6 +18,8 @@ export interface ReliefJob {
   opaque: string[];
   /** its light map: only read without any of those */
   light: string;
+  /** look for a haze map too (an experiment: no place on the site has one) */
+  haze: boolean;
 }
 
 export async function workOutRelief(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<Relief | null> {
@@ -34,7 +36,7 @@ export async function workOutRelief(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<
   // read first, so the GPU doesn't work out the surface's pattern too (its float buffers) only to drop it
   let opaque: Relief['detail'] | null = null;
   for (const name of job.opaque) if ((opaque = await readOpaque(name, read, job.small))) break;
-  const haze = Promise.all([read('haze.png'), fetch(file('haze.json')).then((x) => (x.ok ? x.json() as Promise<{ color: [number, number, number] }> : null)).catch(() => null)]);
+  const haze = job.haze && Promise.all([read('haze.png'), fetch(file('haze.json')).then((x) => (x.ok ? x.json() as Promise<{ color: [number, number, number] }> : null)).catch(() => null)]);
   const mat = read('material.png');
 
   let relief: Relief | null;
@@ -53,7 +55,7 @@ export async function workOutRelief(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<
   }
   if (!relief) return null;
   if (opaque) relief.detail = opaque;
-  const [hz, hc] = await haze;
+  const [hz, hc] = (await haze) || [];
   if (hz && hc?.color) relief.haze = { w: hz.w, h: hz.h, data: firstOfFour(hz), color: hc.color };
   return relief;
 }

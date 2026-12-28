@@ -857,7 +857,8 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   /* tools vertically centred on the left edge (local x = screen down, so -50% on x centres) */
   .toolbar { top: 50%; transform: rotate(90deg) scale(var(--toolbar-scale)) translate(-50%, -100%); }
   @supports (zoom: 1) {
-    .toolbar { top: calc(50vh / var(--toolbar-scale)); left: calc((14px + env(safe-area-inset-left, 0px)) / var(--toolbar-scale)); transform: rotate(90deg) translate(-50%, -100%); }
+    /* (not 50vh: Safari doesn't zoom vh, the panel sat too high there) */
+    .toolbar { top: 50%; left: calc((14px + env(safe-area-inset-left, 0px)) / var(--toolbar-scale)); transform: rotate(90deg) translate(-50%, -100%); }
   }
   /* Floating pill (as before the sidebar): inset from the edge, frosted, pens rising out of its
      edge and clipped by its rounded outline. */

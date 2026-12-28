@@ -4,7 +4,6 @@ import mouseRightClick from '../assets/mouse-right-click.svg';
 import touchAndScroll from '../assets/touch-and-scroll.svg';
 import CloseIcon from '../components/CloseIcon';
 import type { Panorama } from '../pool/catalog';
-import { realtime, type RoomState } from '../realtime/client';
 import { SOURCE_CODE } from '../sourceCode';
 import { DARK_UI } from '../theme';
 
@@ -128,21 +127,6 @@ export function PhotoCredit({ panorama: p }: { panorama: Panorama }) {
       <a href="/terms">Terms</a>
       <a href={SOURCE_CODE} target="_blank" rel="noreferrer">Source code</a>
     </aside>
-  );
-}
-
-/** Says so when others can't see what you draw at the moment. */
-export function RoomNote() {
-  const [state, setState] = useState<RoomState>('in');
-  useEffect(() => {
-    realtime.onState = setState;
-    return () => { realtime.onState = null; };
-  }, []);
-  if (state === 'in') return null;
-  return (
-    <p className="room-note" role="status">
-      {state === 'full' ? 'It’s packed in here. Keep drawing, everyone will see it once there’s room.' : 'No connection. Keep drawing, everyone will see it once you’re back.'}
-    </p>
   );
 }
 

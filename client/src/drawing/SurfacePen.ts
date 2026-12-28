@@ -4,9 +4,10 @@ import { CLEAN_OBJECTS, isDepthOccluder, noteBehind, noteWay, STROKE_DEPTH_JUMP,
 import { realtime } from "../realtime/client";
 import type { LiveRoom } from "./LiveRoom";
 import { OneEuro } from "./oneEuro";
+import type { PieceBaker } from "./PieceBaker";
 import type { Scene } from "./scene";
 import type { MarkerTexture, Strokes } from "./strokes";
-import { bakePiece, canPaintSurfaces, continues, MID_SAMPLE, onItsPlane, paintFrame, pieceTexture, releasePiece, startPiece, type DecalState } from "./surfaceStrokes";
+import { canPaintSurfaces, continues, MID_SAMPLE, onItsPlane, paintFrame, pieceTexture, startPiece, type DecalState } from "./surfaceStrokes";
 
 interface Params {
   color: string;
@@ -38,8 +39,8 @@ export class SurfacePen {
   private crossing: BoundarySample[] = [];
   /** True while a depth-only handoff to a farther surface is still unconfirmed. */
   private waitingForDepthHandoff = false;
-  /** Finished pieces of the stroke in progress (merged into one bitmap when it ends). */
-  private pieces: { piece: BakedPiece; tex: MarkerTexture }[] = [];
+  /** Finished pieces of the stroke in progress (merged into one bitmap when it ends), with their picture once it's there. */
+  private pieces: { st: DecalState; baked: { piece: BakedPiece; tex: MarkerTexture } | null }[] = [];
   /** When recent pieces started: many in a row = a ragged area, so be less eager to split there. */
   private chainTimes: number[] = [];
   /** Brush samples (u, v, decal x, y) not yet sent. */
@@ -48,11 +49,13 @@ export class SurfacePen {
   private readonly scene: Scene;
   private readonly strokes: Strokes;
   private readonly room: LiveRoom;
+  private readonly baker: PieceBaker;
 
-  constructor(scene: Scene, strokes: Strokes, room: LiveRoom) {
+  constructor(scene: Scene, strokes: Strokes, room: LiveRoom, baker: PieceBaker) {
     this.scene = scene;
     this.strokes = strokes;
     this.room = room;
+    this.baker = baker;
   }
 
   /** Start a stroke at this screen point. False: there's no surface to draw on here. */
@@ -81,7 +84,12 @@ export class SurfacePen {
 
   /** Pieces of the stroke in progress that are done. */
   finishedPieces(): MarkerTexture[] {
-    return this.pieces.map((p) => p.tex);
+    return this.pieces.flatMap((p) => p.baked?.tex ?? []);
+  }
+
+  /** ... and those that have no picture yet. */
+  waitingPieces(): DecalState[] {
+    return this.pieces.flatMap((p) => (p.baked || !p.st.hasPaint ? [] : p.st));
   }
 
   /**
@@ -115,7 +123,8 @@ export class SurfacePen {
     const st = this.active;
     if (!st) return;
     this.endPiece(st);
-    const pieces = this.pieces;
+    for (const p of [...this.pieces]) this.baker.finish(p.st);
+    const pieces = this.pieces.flatMap((p) => p.baked ?? []);
     this.pieces = [];
     if (!pieces.length) { this.scene.redraw(); return; }
     let tex = pieces[0].tex;
@@ -314,20 +323,31 @@ export class SurfacePen {
     paintFrame(st, kept, track[track.length - 1].basic);
   }
 
-  /** End a piece: bake it now (it's small), free its surface map, keep the picture on screen. */
+  /** End a piece: it becomes a picture over the next frames, while the stroke goes on. */
   private endPiece(st: DecalState): void {
     this.paintTrack(st);
     this.sendSamples(true);
     realtime.send({ t: "stroke_end" });
-    const piece = bakePiece(st);
-    if (piece) this.pieces.push({ piece, tex: pieceTexture(piece, st) });
-    releasePiece(this.scene, st);
+    const done: SurfacePen["pieces"][number] = { st, baked: null };
+    this.pieces.push(done);
+    this.baker.add(st, (piece) => {
+      if (piece) done.baked = { piece, tex: pieceTexture(piece, st) };
+      else this.pieces = this.pieces.filter((p) => p !== done);
+    });
     if (this.active === st) this.active = null;
   }
 
   private dropPieces(): void {
-    for (const { tex } of this.pieces) this.strokes.forget(tex);
+    for (const { st, baked } of this.pieces) {
+      if (baked) this.strokes.forget(baked.tex);
+      else this.baker.drop(st);
+    }
     this.pieces = [];
+  }
+
+  dispose(): void {
+    this.active = null;
+    this.dropPieces();
   }
 
   /** Send the brush samples gathered so far (~20 times a second; force = now, e.g. stroke end). */

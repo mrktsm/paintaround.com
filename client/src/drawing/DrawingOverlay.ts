@@ -7,6 +7,7 @@ import { BrushCursor } from "./BrushCursor";
 import { Eraser } from "./eraser";
 import { FlatPen } from "./FlatPen";
 import { LiveRoom } from "./LiveRoom";
+import { PieceBaker } from "./PieceBaker";
 import { track } from "../telemetry";
 import type { ProjectionContext, Scene } from "./scene";
 import { StrokeRenderer } from "./StrokeRenderer";
@@ -63,10 +64,11 @@ export class DrawingOverlay {
 
     this.scene = this.createScene(container);
     this.strokes = new Strokes(this.scene);
-    this.room = new LiveRoom(this.scene, this.strokes);
+    const baker = new PieceBaker(this.scene);
+    this.room = new LiveRoom(this.scene, this.strokes, baker);
     this.cursor = new BrushCursor(this.scene);
     this.eraser = new Eraser(this.scene, this.strokes, this.room.history, this.room);
-    this.surface = new SurfacePen(this.scene, this.strokes, this.room);
+    this.surface = new SurfacePen(this.scene, this.strokes, this.room, baker);
     this.flat = new FlatPen(this.scene, this.ctx, this.strokes, this.room, () => this.viewer);
     this.flat.onActive = () => this.startFrames();
     this.renderer = new StrokeRenderer(this.scene, this.ctx, this.strokes, this.surface, this.room, () => this.viewer);
@@ -348,7 +350,7 @@ export class DrawingOverlay {
 
   dispose(): void {
     if (this.frameId !== null) cancelAnimationFrame(this.frameId);
-    this.surface.active = null;
+    this.surface.dispose();
     this.flat.dispose();
     this.renderer.dispose();
     this.cursor.dispose();

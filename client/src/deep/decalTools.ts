@@ -89,15 +89,16 @@ export abstract class DecalTool {
   /** This piece carries on a stroke from another surface: keep the pen's state instead of starting anew. */
   resume(prev: DecalTool): void { void prev; }
   /** One frame's worth of path: the points since the last call, in order. `seen`: how far that is as it
-   * looks from here (brush px), which is what the hand's speed is judged by. */
-  frame(pts: Pt[], seen = Infinity): void {
+   * looks from here (brush px), which is what the hand's speed is judged by. `shown`: how big a brush px
+   * looks there (1 = a px on screen; less far away). */
+  frame(pts: Pt[], seen = Infinity, shown = 1): void {
     let dist = 0, p = this.last;
     for (const q of pts) { dist += Math.hypot(q[0] - p[0], q[1] - p[1]); p = q; }
     if (dist < 1) return;
-    this.paint(pts, dist, Math.min(dist, seen));
+    this.paint(pts, dist, Math.min(dist, seen), shown);
     this.last = pts[pts.length - 1];
   }
-  protected abstract paint(pts: Pt[], dist: number, seen: number): void;
+  protected abstract paint(pts: Pt[], dist: number, seen: number, shown: number): void;
 }
 
 function bounds(pts: Pt[], pad: number): [number, number, number, number] {
@@ -114,7 +115,7 @@ function rgbOf(color: string): [number, number, number] {
   return hex.startsWith('#') ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
 }
 
-/** Pencil and crayon: a solid line (deep/brushParts: Stick). */
+/** Pencil and crayon (deep/brushParts: Stick). */
 abstract class StickTool extends DecalTool {
   private stick: Stick | null = null;
   private width = 0;
@@ -124,7 +125,7 @@ abstract class StickTool extends DecalTool {
   resume(prev: DecalTool): void {
     if (prev instanceof StickTool) { this.width = prev.width; this.stick = prev.stick; }
   }
-  protected paint(pts: Pt[], _dist: number, seen: number): void {
+  protected paint(pts: Pt[], _dist: number, seen: number, shown: number): void {
     this.stick ??= this.make();
     const to = this.wide(seen), from = this.width || this.wide(30 * this.scale);
     this.width = to;
@@ -132,7 +133,7 @@ abstract class StickTool extends DecalTool {
     if (w <= 0 || h <= 0) return;
     const ctx = this.layer.ctx, img = ctx.getImageData(r.x0 - this.layer.x0, r.y0 - this.layer.y0, w, h);
     const path = [this.last, ...pts];
-    this.stick.draw(img, r.x0, r.y0, path, path.map((_, i) => from + ((to - from) * i) / pts.length));
+    this.stick.draw(img, r.x0, r.y0, path, path.map((_, i) => from + ((to - from) * i) / pts.length), shown);
     ctx.putImageData(img, r.x0 - this.layer.x0, r.y0 - this.layer.y0);
   }
 }

@@ -175,10 +175,18 @@ function seenPx(st: DecalState, at: [number, number]): number {
   return size ? (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) * st.geo.distanceAt(at[0], at[1])) / size : Infinity;
 }
 
+/** How big a brush px looks at `at`, next to a px of a usual screen (SCREEN_H px high) as zoomed when the
+ * stroke began. Everyone gets the same number, whatever their screen. */
+const SCREEN_H = 800;
+function shownPx(st: DecalState, at: [number, number]): number {
+  const size = st.geo.worldPerPxAt(at[0], at[1]);
+  return size ? size / st.geo.distanceAt(at[0], at[1]) / ((st.fov * Math.PI) / 180 / SCREEN_H) : 1;
+}
+
 /** Let a piece's brush paint one frame's points; at = the last one in the panorama. */
 export function paintFrame(st: DecalState, pts: [number, number][], at: [number, number]): void {
   const g = st.geo;
-  st.tool.frame(pts, seenPx(st, at));
+  st.tool.frame(pts, seenPx(st, at), shownPx(st, at));
   st.at = at;
   st.painted = pts[pts.length - 1];
   st.hasPaint = true;

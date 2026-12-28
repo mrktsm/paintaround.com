@@ -2,6 +2,7 @@ import { BODY_NEAR_M, BODY_R, EDGE_HI, EDGE_LO, EDGE_SIGMA, PAINT_FLOOR, PAINT_G
 import type { DecalLayer } from '../deep/decalTools';
 import type { PreviewView } from '../pool/localPreview';
 import { RECORD_CANVAS } from '../telemetry';
+import { detailSheet, FLAT_DETAIL, FLAT_RELIEF, hazeSheet, lightSheet, NO_HAZE, PlaceTextures, reliefSheet } from './placeTextures';
 export interface LineSegment {
     x0: number;
     y0: number;
@@ -353,7 +354,7 @@ uniform int u_objectId;      // -1 when there is no object map
 uniform sampler2D u_relief;  // RGBA8 at the photo's resolution: groove, grain (128 +- 127), reflection, stick
 uniform vec2 u_reliefSize;   // its size in px
 uniform vec4 u_reliefTool;   // the tool: dry, pool, tooth, sheen (all 0: none; see deep/paintSurface)
-uniform float u_tinted;  // u_detail's GBA hold the light's colour (Relief.detail.tint)
+uniform float u_tinted;  // u_detail's GBA hold the light's colour (Relief.detail.tinted)
 uniform sampler2D u_detail;  // R8 at the surface map's size: its own pattern apart from its light (log, 0.5 +- 0.5 = +-2)
 uniform float u_texture;     // how much of that pattern shows in the paint (1: all, as without it)
 uniform float u_body;        // the paint as a layer of its own (ToolRelief.body, paintBody)
@@ -553,18 +554,25 @@ function createShader(gl: WebGL2RenderingContext, type: number, source: string):
     return shader;
 }
 
-function createProgram(gl: WebGL2RenderingContext, vertexShader: WebGLShader, fragmentShader: WebGLShader): WebGLProgram | null {
-    const program = gl.createProgram();
-    if (!program) return null;
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.error('Program link error:', gl.getProgramInfoLog(program));
-        gl.deleteProgram(program);
-        return null;
+/** Have the driver compile and link this, without waiting for it (asking how it went waits). */
+function startProgram(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
+    const program = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+        const shader = gl.createShader(type)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
     }
+    gl.linkProgram(program);
     return program;
+}
+
+/** The program once linked (waits if it still isn't), null if it failed. */
+function linked(gl: WebGL2RenderingContext, program: WebGLProgram): WebGLProgram | null {
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+    console.error('Program link error:', gl.getProgramInfoLog(program), ...(gl.getAttachedShaders(program) ?? []).map(s => gl.getShaderInfoLog(s)));
+    gl.deleteProgram(program);
+    return null;
 }
 
 export interface GPUProjectionUniforms {
@@ -584,6 +592,8 @@ export class WebGLDrawingRenderer {
     private gl: WebGL2RenderingContext;
     private canvas: HTMLCanvasElement;
 
+    /** Still compiling (startPrograms). */
+    private linking: Record<'line' | 'circle' | 'texture' | 'projected' | 'deep', WebGLProgram> | null = null;
     private lineProgram: WebGLProgram | null = null;
     private circleProgram: WebGLProgram | null = null;
     private textureProgram: WebGLProgram | null = null;
@@ -633,21 +643,16 @@ export class WebGLDrawingRenderer {
     private deepTexCoordBuffer: WebGLBuffer | null = null;
     private deepLocs: Record<string, WebGLUniformLocation | null> = {};
     private demTextures = new WeakMap<object, WebGLTexture>();
-    private surfaceTextures = new WeakMap<LightMap, WebGLTexture>();
+    private placeTextures: PlaceTextures;
     private objectTexture: WebGLTexture | null = null;
     private objectTextureSource: Uint8Array | undefined;
-    private reliefTextures = new WeakMap<Relief, WebGLTexture>();
-    private detailTextures = new WeakMap<Relief, WebGLTexture>();
-    private hazeTextures = new WeakMap<Relief, WebGLTexture>();
-    private noHaze: WebGLTexture | null = null;
-    private flatDetail: WebGLTexture | null = null;
-    private flatRelief: WebGLTexture | null = null;
     private toolTextures = new Map<object, { tex: WebGLTexture; gen: number }>();
     private lastProjection: GPUProjectionUniforms | null = null;
 
     private textureCache: Map<TexImageSource, WebGLTexture> = new Map();
     private _boundResize: (() => void) | null = null;
     private _contextLost: boolean = false;
+    private disposed = false;
     private cssW = 1;
     private cssH = 1;
 
@@ -685,6 +690,7 @@ export class WebGLDrawingRenderer {
 
         // Handle WebGL context loss (common on mobile under memory pressure)
         this.canvas.addEventListener('webglcontextlost', (e) => {
+            if (this.disposed) return;
             e.preventDefault();
             console.warn('[WebGLDrawingRenderer] Context lost');
             this._contextLost = true;
@@ -692,15 +698,20 @@ export class WebGLDrawingRenderer {
         this.canvas.addEventListener('webglcontextrestored', () => {
             console.warn('[WebGLDrawingRenderer] Context restored');
             this._contextLost = false;
+            // everything that was on the old context is gone with it
             this.textureCache.clear();
+            this.geometryCache.clear();
+            this.demTextures = new WeakMap();
+            this.toolTextures.clear();
+            this.placeTextures = new PlaceTextures(gl);
+            this.previewProgram = null;
             this.objectTexture = null;
             this.objectTextureSource = undefined;
-            this.initShaders();
-            this.initBuffers();
+            this.startPrograms();
         });
 
-        this.initShaders();
-        this.initBuffers();
+        this.placeTextures = new PlaceTextures(gl);
+        this.startPrograms();
     }
 
     private resizeCanvas(): void {
@@ -717,62 +728,66 @@ export class WebGLDrawingRenderer {
         }
     }
 
-    private initShaders(): void {
+    /**
+     * The programs, compiling at the same time on the driver's own threads. Waited for one by one as the
+     * overlay was made, they held a landing dive up for a fifth of a second in Safari.
+     */
+    private startPrograms(): void {
         const gl = this.gl;
+        this.linking = {
+            line: startProgram(gl, LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER),
+            circle: startProgram(gl, CIRCLE_VERTEX_SHADER, CIRCLE_FRAGMENT_SHADER),
+            texture: startProgram(gl, TEXTURE_VERTEX_SHADER, TEXTURE_FRAGMENT_SHADER),
+            projected: startProgram(gl, GPU_PROJECTED_VERTEX_SHADER, TEXTURE_FRAGMENT_SHADER),
+            deep: startProgram(gl, GPU_PROJECTED_VERTEX_SHADER, DEEP_FRAGMENT_SHADER),
+        };
+        // picked up once they're done, so the first line doesn't have to; drawing before then waits
+        const { linking } = this, parallel = gl.getExtension('KHR_parallel_shader_compile');
+        const look = () => {
+            if (this.linking !== linking) return;
+            const done = !parallel || Object.values(linking).every(p => gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR));
+            if (done) this.finishPrograms(); else setTimeout(look, 50);
+        };
+        setTimeout(look, parallel ? 50 : 1000);
+    }
 
-        const lineVS = createShader(gl, gl.VERTEX_SHADER, LINE_VERTEX_SHADER);
-        const lineFS = createShader(gl, gl.FRAGMENT_SHADER, LINE_FRAGMENT_SHADER);
-        if (lineVS && lineFS) {
-            this.lineProgram = createProgram(gl, lineVS, lineFS);
-            if (this.lineProgram) {
-                this.lineResolutionLoc = gl.getUniformLocation(this.lineProgram, 'u_resolution');
-            }
+    /** Everything that needs the programs linked. Every drawing starts with this. */
+    private finishPrograms(): void {
+        const { linking, gl } = this;
+        if (!linking || this._contextLost) return;
+        this.linking = null;
+        this.lineProgram = linked(gl, linking.line);
+        this.circleProgram = linked(gl, linking.circle);
+        this.textureProgram = linked(gl, linking.texture);
+        this.gpuProjectedProgram = linked(gl, linking.projected);
+        this.deepProgram = linked(gl, linking.deep);
+        if (this.lineProgram) this.lineResolutionLoc = gl.getUniformLocation(this.lineProgram, 'u_resolution');
+        if (this.circleProgram) this.circleResolutionLoc = gl.getUniformLocation(this.circleProgram, 'u_resolution');
+        if (this.textureProgram) {
+            this.textureResolutionLoc = gl.getUniformLocation(this.textureProgram, 'u_resolution');
+            this.textureSamplerLoc = gl.getUniformLocation(this.textureProgram, 'u_texture');
+            this.textureOpacityLoc = gl.getUniformLocation(this.textureProgram, 'u_opacity');
+            this.textureHighlightLoc = gl.getUniformLocation(this.textureProgram, 'u_highlight');
+            this.textureHueShiftLoc = gl.getUniformLocation(this.textureProgram, 'u_hueShift');
         }
-
-        const circleVS = createShader(gl, gl.VERTEX_SHADER, CIRCLE_VERTEX_SHADER);
-        const circleFS = createShader(gl, gl.FRAGMENT_SHADER, CIRCLE_FRAGMENT_SHADER);
-        if (circleVS && circleFS) {
-            this.circleProgram = createProgram(gl, circleVS, circleFS);
-            if (this.circleProgram) {
-                this.circleResolutionLoc = gl.getUniformLocation(this.circleProgram, 'u_resolution');
-            }
+        if (this.gpuProjectedProgram) {
+            const at = (name: string) => gl.getUniformLocation(this.gpuProjectedProgram!, name);
+            this.gpuCameraToWorldLoc = at('u_cameraToWorld');
+            this.gpuFocalLoc = at('u_focal');
+            this.gpuImageWidthLoc = at('u_imageWidth');
+            this.gpuImageHeightLoc = at('u_imageHeight');
+            this.gpuCk1Loc = at('u_ck1');
+            this.gpuCk2Loc = at('u_ck2');
+            this.gpuOrientationLoc = at('u_orientation');
+            this.gpuCameraTypeLoc = at('u_cameraType');
+            this.gpuProjMatrixLoc = at('u_projMatrix');
+            this.gpuViewMatrixLoc = at('u_viewMatrix');
+            this.gpuTextureLoc = at('u_texture');
+            this.gpuOpacityLoc = at('u_opacity');
+            this.gpuHighlightLoc = at('u_highlight');
+            this.gpuHueShiftLoc = at('u_hueShift');
         }
-
-        const textureVS = createShader(gl, gl.VERTEX_SHADER, TEXTURE_VERTEX_SHADER);
-        const textureFS = createShader(gl, gl.FRAGMENT_SHADER, TEXTURE_FRAGMENT_SHADER);
-        if (textureVS && textureFS) {
-            this.textureProgram = createProgram(gl, textureVS, textureFS);
-            if (this.textureProgram) {
-                this.textureResolutionLoc = gl.getUniformLocation(this.textureProgram, 'u_resolution');
-                this.textureSamplerLoc = gl.getUniformLocation(this.textureProgram, 'u_texture');
-                this.textureOpacityLoc = gl.getUniformLocation(this.textureProgram, 'u_opacity');
-                this.textureHighlightLoc = gl.getUniformLocation(this.textureProgram, 'u_highlight');
-                this.textureHueShiftLoc = gl.getUniformLocation(this.textureProgram, 'u_hueShift');
-            }
-        }
-
-        // GPU projected texture program (reuses texture fragment shader)
-        const gpuVS = createShader(gl, gl.VERTEX_SHADER, GPU_PROJECTED_VERTEX_SHADER);
-        const gpuFS = createShader(gl, gl.FRAGMENT_SHADER, TEXTURE_FRAGMENT_SHADER);
-        if (gpuVS && gpuFS) {
-            this.gpuProjectedProgram = createProgram(gl, gpuVS, gpuFS);
-            if (this.gpuProjectedProgram) {
-                this.gpuCameraToWorldLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_cameraToWorld');
-                this.gpuFocalLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_focal');
-                this.gpuImageWidthLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_imageWidth');
-                this.gpuImageHeightLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_imageHeight');
-                this.gpuCk1Loc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_ck1');
-                this.gpuCk2Loc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_ck2');
-                this.gpuOrientationLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_orientation');
-                this.gpuCameraTypeLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_cameraType');
-                this.gpuProjMatrixLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_projMatrix');
-                this.gpuViewMatrixLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_viewMatrix');
-                this.gpuTextureLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_texture');
-                this.gpuOpacityLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_opacity');
-                this.gpuHighlightLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_highlight');
-                this.gpuHueShiftLoc = gl.getUniformLocation(this.gpuProjectedProgram, 'u_hueShift');
-            }
-        }
+        if (this.lineProgram && this.circleProgram && this.textureProgram) this.initBuffers();
     }
 
     private initBuffers(): void {
@@ -894,10 +909,7 @@ export class WebGLDrawingRenderer {
         }
 
         // Deep stroke program: same projection vertex shader, deep fragment shader
-        const deepVS = createShader(gl, gl.VERTEX_SHADER, GPU_PROJECTED_VERTEX_SHADER);
-        const deepFS = createShader(gl, gl.FRAGMENT_SHADER, DEEP_FRAGMENT_SHADER);
-        if (deepVS && deepFS) {
-            this.deepProgram = createProgram(gl, deepVS, deepFS);
+        {
             if (this.deepProgram) {
                 const prog = this.deepProgram;
                 for (const name of ['u_cameraToWorld', 'u_focal', 'u_imageWidth', 'u_imageHeight', 'u_ck1', 'u_ck2', 'u_orientation', 'u_cameraType', 'u_projMatrix', 'u_viewMatrix', 'u_dem', 'u_tool', 'u_surface', 'u_toolRect', 'u_regionSize', 'u_regionOrigin', 'u_panoSize', 'u_objects', 'u_objectId', 'u_relief', 'u_reliefSize', 'u_reliefTool', 'u_detail', 'u_tinted', 'u_texture', 'u_body', 'u_reflect', 'u_haze', 'u_hazeColor', 'u_sheet']) {
@@ -932,6 +944,7 @@ export class WebGLDrawingRenderer {
     }
 
     drawLines(segments: LineSegment[]): void {
+        this.finishPrograms();
         if (segments.length === 0 || !this.lineProgram) return;
 
         const gl = this.gl;
@@ -968,6 +981,7 @@ export class WebGLDrawingRenderer {
     }
 
     drawCircles(circles: Circle[]): void {
+        this.finishPrograms();
         if (circles.length === 0 || !this.circleProgram) return;
 
         const gl = this.gl;
@@ -1035,6 +1049,7 @@ export class WebGLDrawingRenderer {
         dx1: number, dy1: number,
         dx2: number, dy2: number
     ): void {
+        this.finishPrograms();
         if (!this.textureProgram) return;
 
         const gl = this.gl;
@@ -1086,6 +1101,7 @@ export class WebGLDrawingRenderer {
         highlight: boolean = false,
         hueShift: number = 0
     ): void {
+        this.finishPrograms();
         if (!this.textureProgram || triangles.length === 0) return;
 
         const gl = this.gl;
@@ -1120,10 +1136,10 @@ export class WebGLDrawingRenderer {
     }
 
     /**
-     * Check if GPU projection is available (shader compiled successfully).
+     * Check if GPU projection is available (shader compiled successfully, or still compiling).
      */
     hasGPUProjection(): boolean {
-        return this.gpuProjectedProgram !== null && this.gpuProjectedVAO !== null;
+        return this.linking !== null || (this.gpuProjectedProgram !== null && this.gpuProjectedVAO !== null);
     }
 
     /**
@@ -1131,6 +1147,7 @@ export class WebGLDrawingRenderer {
      */
     setGPUProjectionUniforms(uniforms: GPUProjectionUniforms): void {
         this.lastProjection = uniforms;
+        this.finishPrograms();
         if (!this.gpuProjectedProgram) return;
         const gl = this.gl;
 
@@ -1210,6 +1227,7 @@ export class WebGLDrawingRenderer {
     /** Draw these textures as seen by a plain camera into a canvas (their own textures are reused). */
     renderPreview(draws: { source: TexImageSource; basic: Float32Array; uv: Float32Array; opacity: number }[], view: PreviewView, ss: number): HTMLCanvasElement | null {
         const gl = this.gl;
+        this.finishPrograms();
         if (this._contextLost || !this.gpuProjectedProgram) return null;
         const w = view.width * ss, h = view.height * ss;
         const out = document.createElement('canvas');
@@ -1301,7 +1319,15 @@ export class WebGLDrawingRenderer {
     }
 
     hasDeepStrokes(): boolean {
-        return this.deepProgram !== null && this.deepVAO !== null;
+        return this.linking !== null || (this.deepProgram !== null && this.deepVAO !== null);
+    }
+
+    /** Get this place's maps onto the GPU before a line needs them, for about `ms`; true once they're there. */
+    prepare(light: LightMap, relief: Relief | null, ms: number): boolean {
+        if (this._contextLost) return true;
+        const sheets = [lightSheet(light)];
+        if (relief) sheets.push(reliefSheet(relief), ...(relief.detail ? [detailSheet(relief.detail)] : []), ...(relief.haze ? [hazeSheet(relief.haze)] : []));
+        return this.placeTextures.ahead(sheets, ms);
     }
 
     /** Draw a live 3D-surface stroke (projection uniforms must have been set this frame). */
@@ -1337,48 +1363,16 @@ export class WebGLDrawingRenderer {
             }
         }
 
-        // surface map: once per panorama
-        let surf = this.surfaceTextures.get(d.surface);
+        // the place's maps: put up once (ahead of time, usually: prepare)
+        const maps = this.placeTextures, rmap = d.relief?.map;
         gl.activeTexture(gl.TEXTURE2);
-        if (!surf) {
-            surf = gl.createTexture()!;
-            gl.bindTexture(gl.TEXTURE_2D, surf);
-            // RGB16F is filterable in core WebGL2 (32F needs an extension); values stay below 2.5.
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, d.panoW, d.panoH, 0, gl.RGB, d.surface instanceof Uint16Array ? gl.HALF_FLOAT : gl.FLOAT, d.surface);
-            this.surfaceTextures.set(d.surface, surf);
-        } else {
-            gl.bindTexture(gl.TEXTURE_2D, surf);
-        }
-
-        // relief map: once per panorama (without one, a flat 1x1: no grooves)
+        maps.use(lightSheet(d.surface));
         gl.activeTexture(gl.TEXTURE3);
-        const rmap = d.relief?.map;
-        let rel = rmap ? this.reliefTextures.get(rmap) : this.flatRelief;
-        if (!rel) {
-            rel = gl.createTexture()!;
-            gl.bindTexture(gl.TEXTURE_2D, rel);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            if (rmap) {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rmap.w, rmap.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rmap.data);
-                this.reliefTextures.set(rmap, rel);
-            } else {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 128, 0, 255]));
-                this.flatRelief = rel;
-            }
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-        } else {
-            gl.bindTexture(gl.TEXTURE_2D, rel);
-        }
+        maps.use(rmap ? reliefSheet(rmap) : FLAT_RELIEF);
+        gl.activeTexture(gl.TEXTURE4);
+        maps.use(rmap?.detail ? detailSheet(rmap.detail) : FLAT_DETAIL);
+        gl.activeTexture(gl.TEXTURE5);
+        maps.use(rmap?.haze ? hazeSheet(rmap.haze) : NO_HAZE);
 
         // tool drawing: one texture per stroke; only the part painted since the last frame is uploaded
         gl.activeTexture(gl.TEXTURE0);
@@ -1423,59 +1417,8 @@ export class WebGLDrawingRenderer {
         gl.uniform1i(L.u_surface, 2);
         gl.uniform1i(L.u_relief, 3);
         gl.uniform2f(L.u_reliefSize, rmap?.w ?? 1, rmap?.h ?? 1);
-        // the surface's pattern: once per panorama (without one, a flat 1x1: all of it shows)
-        gl.activeTexture(gl.TEXTURE4);
-        const dmap = rmap?.detail ? rmap : null;
-        let det = dmap ? this.detailTextures.get(dmap) : this.flatDetail;
-        if (!det) {
-            det = gl.createTexture()!;
-            gl.bindTexture(gl.TEXTURE_2D, det);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            if (dmap?.detail?.tint) {
-                const { w, h, data, tint } = dmap.detail, px = new Uint8Array(w * h * 4);
-                for (let i = 0; i < w * h; i++) { px[i * 4] = data[i]; px[i * 4 + 1] = tint[i * 3]; px[i * 4 + 2] = tint[i * 3 + 1]; px[i * 4 + 3] = tint[i * 3 + 2]; }
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
-                this.detailTextures.set(dmap, det);
-            } else if (dmap?.detail) {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dmap.detail.w, dmap.detail.h, 0, gl.RED, gl.UNSIGNED_BYTE, dmap.detail.data);
-                this.detailTextures.set(dmap, det);
-            } else {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([128]));
-                this.flatDetail = det;
-            }
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-        } else {
-            gl.bindTexture(gl.TEXTURE_2D, det);
-        }
         gl.uniform1i(L.u_detail, 4);
-        gl.uniform1f(L.u_tinted, dmap?.detail?.tint ? 1 : 0);
-        // the air between camera and surface: once per panorama (without one, a 1x1 of none)
-        gl.activeTexture(gl.TEXTURE5);
-        const hmap = rmap?.haze ? rmap : null;
-        let hzt = hmap ? this.hazeTextures.get(hmap) : this.noHaze;
-        if (!hzt) {
-            hzt = gl.createTexture()!;
-            gl.bindTexture(gl.TEXTURE_2D, hzt);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            if (hmap?.haze) {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, hmap.haze.w, hmap.haze.h, 0, gl.RED, gl.UNSIGNED_BYTE, hmap.haze.data);
-                this.hazeTextures.set(hmap, hzt);
-            } else {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
-                this.noHaze = hzt;
-            }
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-        } else {
-            gl.bindTexture(gl.TEXTURE_2D, hzt);
-        }
+        gl.uniform1f(L.u_tinted, rmap?.detail?.tinted ? 1 : 0);
         gl.uniform1i(L.u_haze, 5);
         if (d.objects) {
             gl.activeTexture(gl.TEXTURE6);
@@ -1490,7 +1433,7 @@ export class WebGLDrawingRenderer {
         }
         gl.uniform1i(L.u_objects, d.objects ? 6 : 5);
         gl.uniform1i(L.u_objectId, d.objects ? d.objectId : -1);
-        const hc = hmap?.haze?.color ?? [0, 0, 0];
+        const hc = rmap?.haze?.color ?? [0, 0, 0];
         gl.uniform3f(L.u_hazeColor, hc[0], hc[1], hc[2]);
         gl.uniform1f(L.u_texture, d.relief?.tool.texture ?? 1);
         gl.uniform1f(L.u_body, d.relief?.tool.body ?? 0);
@@ -1561,12 +1504,16 @@ export class WebGLDrawingRenderer {
     }
 
     dispose(): void {
+        this.linking = null;
         this.clearTextureCache();
         this.gl.deleteTexture(this.objectTexture);
         if (this._boundResize) {
             window.removeEventListener('resize', this._boundResize);
         }
         this.canvas.remove();
+        // its memory (the place's maps, 80 MB) goes now, not whenever the browser tidies up
+        this.disposed = true;
+        this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
 }
 

@@ -7,7 +7,9 @@ import type { LookingAt } from '../../../shared/shareView';
 import type { Panorama } from '../pool/catalog';
 import { showOwnDrawing } from '../pool/localPreview';
 import { START_ZOOM } from '../../../shared/startView';
-import { photoFadedIn } from '../viewer/mapillaryInternals';
+import { getPanoramaImageBuffer } from '../pool/panoramaImages';
+import { photoFadedIn, redrawOnRestore } from '../viewer/mapillaryInternals';
+import { uploadInStrips } from '../viewer/photoUpload';
 
 /** Only the photo: the viewer's own controls are replaced by ours. */
 const COMPONENTS = {
@@ -46,6 +48,7 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
         await Promise.all([
           Promise.race([o.drawingsLoaded(), new Promise(r => setTimeout(r, WAIT_FOR_DRAWINGS_MS))]),
           photoFadedIn(v),
+          photoUp.done,
         ]);
         if (disposed) return;
         o.show();
@@ -59,6 +62,8 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
         component: COMPONENTS,
         transitionMode: TransitionMode.Instantaneous,
       });
+      const photoUp = uploadInStrips(v, getPanoramaImageBuffer(panorama.imageUrl), panorama.width);
+      redrawOnRestore(v);
       const o = new DrawingOverlay(el);
       viewer.current = v;
       overlay.current = o;
@@ -104,6 +109,7 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
 
       return () => {
         disposed = true;
+        photoUp.dispose();
         if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
         setIsLoaded(false);
         showOwnDrawing(panorama, o); // left some other way (browser back)

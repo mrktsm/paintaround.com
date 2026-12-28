@@ -10,9 +10,11 @@ import type { FinishedStroke } from '../shared/realtime.ts';
 import { strokeOverlays, type PaintLayer } from './layer.ts';
 
 /** Panorama images: the site's copy on the server, or client/public/ when running locally. */
-const PANO_DIR = process.env.PANO_DIR ?? new URL('../client/public/panorama-pool/', import.meta.url).pathname;
+export const PANO_DIR = process.env.PANO_DIR ?? new URL('../client/public/panorama-pool/', import.meta.url).pathname;
 const SAFE_ID = /^[\w.-]{1,128}$/;
 const DEBOUNCE_MS = 6000;
+/** Somewhere people never stop drawing gets its preview at least this often. */
+const MAX_WAIT_MS = 45_000;
 /** Renders at once: each decodes a whole panorama, so many together (a restart restoring every place) run out of memory. */
 const MAX_RENDERS = Number(process.env.MAX_PREVIEW_RENDERS ?? 2);
 let rendering = 0;
@@ -29,6 +31,8 @@ export interface Drawings { layer: PaintLayer; strokes: FinishedStroke[] }
 
 const previews = new Map<string, Preview>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** since when a place has been waiting for its render */
+const since = new Map<string, number>();
 const running = new Set<string>();
 /** latest way to read each place's drawings (rendering always uses the current state) */
 const sources = new Map<string, () => Drawings>();
@@ -39,16 +43,19 @@ export const getPreview = (id: string) => previews.get(id);
 /** Re-render a place's previews a few seconds after its drawings last changed (batches strokes). */
 export function schedulePreview(id: string, drawings: () => Drawings) {
   if (!SAFE_ID.test(id)) return;
+  const now = Date.now();
   sources.set(id, drawings);
-  changed.set(id, Date.now());
+  changed.set(id, now);
+  if (!since.has(id)) since.set(id, now);
   clearTimeout(timers.get(id));
   timers.set(id, setTimeout(() => {
     timers.delete(id);
     // one render at a time per place; if one is running, try again after the debounce
-    if (running.has(id)) return schedulePreview(id, drawings);
+    if (running.has(id)) { since.delete(id); return schedulePreview(id, drawings); }
+    since.delete(id);
     running.add(id);
     void slot(() => render(id, (sources.get(id) ?? drawings)()));
-  }, DEBOUNCE_MS));
+  }, Math.max(0, Math.min(DEBOUNCE_MS, since.get(id)! + MAX_WAIT_MS - now))));
 }
 
 /** A place's whole panorama with its drawings, as raw RGB. */

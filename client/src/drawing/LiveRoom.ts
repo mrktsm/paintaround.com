@@ -1,4 +1,4 @@
-import { LIMITS, type FinishedStroke, type ServerMessage } from "../../../shared/realtime";
+import { LIMITS, type FinishedStroke, type LayerTiles, type ServerMessage } from "../../../shared/realtime";
 import { realtime } from "../realtime/client";
 import { History } from "./history";
 import { PaintLayer } from "./PaintLayer";
@@ -23,6 +23,8 @@ export class LiveRoom {
   /** Resolves once the drawings that were here when we came are on screen. */
   loaded: Promise<void> = Promise.resolve();
   private onLoaded: () => void = () => {};
+  /** The ids of our own strokes here. */
+  private readonly own = new Set<string>();
   /** Strokes being encoded for the room. */
   private readonly sharing = new Set<Promise<void>>();
   private ownChanges = false;
@@ -121,10 +123,14 @@ export class LiveRoom {
   private receive(msg: ServerMessage): void {
     switch (msg.t) {
       case "welcome":
-        // strokes others drew in this room before we arrived (held in server memory)
+        this.previews.clear();
+        this.replays.clear();
         this.peers.clear();
         for (const p of msg.peers) this.peers.colors.set(p.id, p.color);
-        void Promise.all([msg.layer && this.layer.apply(this.room!, msg.layer), ...msg.strokes.map((s) => this.add(s))]).then(this.onLoaded);
+        void this.show(msg.strokes, msg.layer).then(this.onLoaded);
+        return;
+      case "full":
+        void this.show(msg.strokes, msg.layer).then(this.onLoaded);
         return;
       case "flattened":
         // swap the separate strokes for the updated layer once its tiles are on screen
@@ -178,6 +184,17 @@ export class LiveRoom {
     }
   }
 
+  /** What's drawn here as we come in, or come back after losing the connection. */
+  private async show(strokes: FinishedStroke[], layer?: LayerTiles): Promise<void> {
+    const here = new Set(strokes.map((s) => s.id)), shared = this.strokes.list.filter((t) => t.liveId);
+    const own = new Set(shared.filter((t) => this.own.has(t.liveId!)).map((t) => t.liveId!));
+    await Promise.all([layer && this.layer.apply(this.room!, layer), ...strokes.filter((s) => !own.has(s.id)).map((s) => this.add(s))]);
+    // what isn't separate any more is in the layer by now, or was erased while we were away
+    const gone = shared.map((t) => t.liveId!).filter((id) => !here.has(id));
+    this.history.forget(gone.filter((id) => own.has(id) && !realtime.isUnsent(id)));
+    if (this.strokes.removeShared(gone.filter((id) => !own.has(id)))) this.scene.redraw();
+  }
+
   /** Add someone else's finished stroke (or replace it, e.g. after their redo). */
   private async add(s: FinishedStroke): Promise<void> {
     const room = this.room;
@@ -221,6 +238,7 @@ export class LiveRoom {
     if (!tex.canvas) return;
     const room = realtime.current;
     tex.liveId ??= crypto.randomUUID();
+    this.own.add(tex.liveId);
     const canvas = tex.canvas;
     // lossless, so others see the same edges as the drawer; a big stroke that wouldn't fit in a
     // message (base64 grows it by a third) goes lossy as before

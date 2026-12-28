@@ -4,8 +4,8 @@
  *
  * Per place, SNAPSHOT_DIR/<place id>/ holds its paint-layer tiles (<x>_<y>.webp, the same tiles
  * GET /api/layer serves) and state.json: each tile's version (so browsers' cached tiles stay valid)
- * and the fresh strokes that aren't in the layer yet, with their moderation state. Strokes still
- * waiting for moderation aren't saved: they'd come back unchecked.
+ * and the fresh strokes that aren't in the layer yet, with their moderation state (the ones still
+ * waiting to be checked get checked after the restart).
  *
  * A place is written to a temporary folder first and then swapped in, so a crash mid-write leaves
  * the previous snapshot whole. The relay saves changed places every SNAPSHOT_EVERY_MS and once more
@@ -21,7 +21,7 @@ export const SNAPSHOT_DIR = process.env.SNAPSHOT_DIR ?? new URL('../snapshots/',
 const TILE = /^(\d+)_(\d+)\.webp$/;
 const ID = /^[\w.-]+$/;
 
-export interface SavedStroke { stroke: FinishedStroke; added: number; author: string; mod: 'ok' | 'hold' }
+export interface SavedStroke { stroke: FinishedStroke; added: number; author: string; artist?: string; mod: 'pending' | 'ok' | 'hold' }
 /** drawn: when something was last drawn there that everyone sees (0: unknown, e.g. only a seed) */
 /** when a drawing there was last rated worth keeping for months / exceptional (moderation's lifespan) */
 export interface Great { months?: number; exceptional?: number }

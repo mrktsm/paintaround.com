@@ -62,7 +62,8 @@ export class PaintLayer {
   async bake(strokes: FinishedStroke[]): Promise<LayerTiles> {
     const perTile = new Map<string, { input: Buffer; left: number; top: number }[]>();
     for (const s of strokes) {
-      for (const p of await strokePieces(s, LW, LH, T)) {
+      // (one that can't be read is left out: it would keep all the others from ever getting in)
+      for (const p of await strokePieces(s, LW, LH, T).catch(() => [])) {
         const [tx, ty] = p.key.split('_').map(Number);
         if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) continue;
         const list = perTile.get(p.key) ?? [];

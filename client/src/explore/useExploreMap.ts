@@ -156,7 +156,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     };
   }, [container]);
 
-  // back from a place: the map is as you left it, sized to the window as it is now; if you went on
+  // back from a place: the map is as you left it; if you went on
   // from there (to a place off this map), it opens on where you came back from
   const { active } = options;
   useEffect(() => {
@@ -168,6 +168,8 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
     if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) {
       m.jumpTo({ center: [from.lng, from.lat], zoom: Math.max(m.getZoom(), 15) });
       m.easeTo({ center: [from.lng, from.lat], offset: latest.current.offset(), duration: 0 });
+      // the panel too (opened by its link, the place wasn't in the city the map had picked)
+      if (from.city !== latest.current.city && latest.current.onCity(from.city)) mapCity.current = from.city;
     }
   }, [active]);
 

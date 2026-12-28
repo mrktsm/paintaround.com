@@ -8,7 +8,7 @@ async function sharedLink(page: Page): Promise<string> {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.evaluate(() => { Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }); }); // no share sheet here
   await page.click('.view-share');
-  await expect(page.locator('.view-copied')).toHaveText('Link copied');
+  await expect(page.locator('.view-share')).toHaveAccessibleName('Link copied');
   return page.evaluate(() => navigator.clipboard.readText());
 }
 const whole = { x: 0, y: 0, width: 1280, height: 800 };
@@ -28,7 +28,7 @@ test('a shared link opens looking at the same spot, with the drawings', async ({
   await a.waitForTimeout(1500);
   const link = await sharedLink(a);
   expect(link).toMatch(/\/colosseum\?at=[\d.]+,[\d.]+,[\d.]+$/);
-  await expect(a.locator('.view-copied')).toHaveCount(0, { timeout: 4000 });
+  await expect(a.locator('.view-share')).toHaveAccessibleName('Share', { timeout: 4000 });
   const mine = await look(a, [], whole);
 
   const b = await opens(browser, link);

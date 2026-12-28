@@ -8,7 +8,7 @@ import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPrevie
 import { prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { canDive, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
+import { canDive, leavingPlace, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -56,7 +56,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   const scroll = useRef<HTMLDivElement>(null);
   const panelBody = useRef<HTMLDivElement>(null);
   /** The place you came back from. */
-  const { from } = (useLocation().state ?? {}) as { from?: string };
+  const { from = leavingPlace() } = (useLocation().state ?? {}) as { from?: string };
   const [city, setCity] = useState(() => firstCity(from));
   /** Still the city picked for you on arrival: nothing moved or picked yet (coming back: the place you left). */
   const arriving = useRef(!from);

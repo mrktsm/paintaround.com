@@ -1,13 +1,11 @@
-import { mulberry32 } from "../../deep/brushParts";
+import { CRAYON_WIDTH, mulberry32, WaxCrayon } from "../../deep/brushParts";
 import type { Unprojector } from "./types";
 
 /**
- * Chalk/crayon brush adapted from p5.js "Chalk Brush" by Kora-Lee.
- * Stamps a random-walk cloud of dots at each cursor position, creating
- * a grainy, dusty texture that mimics real chalk or crayon.
- * Same public interface as Pen so it can be used interchangeably.
+ * The crayon where a place has no 3D data: solid wax (deep/brushParts: WaxCrayon), the same as on 3D
+ * surfaces. Drawn onto an offscreen canvas as points arrive, blitted every frame.
  */
-export class ChalkBrush {
+export class CrayonPen {
   basicX: number = 0;
   basicY: number = 0;
   screenX: number = 0;
@@ -31,8 +29,9 @@ export class ChalkBrush {
 
   private _offscreen: HTMLCanvasElement;
   private _offCtx: CanvasRenderingContext2D;
-  private _lastStampX: number = -Infinity;
-  private _lastStampY: number = -Infinity;
+  private _wax: WaxCrayon | null = null;
+  /** where the wax has got to */
+  private _at: [number, number] | null = null;
 
   minX: number = Infinity;
   minY: number = Infinity;
@@ -61,7 +60,7 @@ export class ChalkBrush {
     this._offscreen = document.createElement("canvas");
     this._offscreen.width = canvasWidth || 1920;
     this._offscreen.height = canvasHeight || 1080;
-    this._offCtx = this._offscreen.getContext("2d")!;
+    this._offCtx = this._offscreen.getContext("2d", { willReadFrequently: true })!; // (the wax is written into its pixels)
 
     this._updateBounds(screenX, screenY);
   }
@@ -81,7 +80,7 @@ export class ChalkBrush {
   }
 
   private _updateBounds(x: number, y: number): void {
-    const pad = this.size * 2;
+    const pad = this.size * CRAYON_WIDTH;
     this.minX = Math.min(this.minX, x - pad);
     this.minY = Math.min(this.minY, y - pad);
     this.maxX = Math.max(this.maxX, x + pad);
@@ -105,34 +104,23 @@ export class ChalkBrush {
     this._strokeId = id;
   }
 
-  /**
-   * Random-walk stamp — exact algorithm from p5.js Chalk Brush by Kora-Lee:
-   * 2500 steps, start at (0, 2.2), step by random(-1,1), draw within r/2.
-   */
-  private _stamp(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    radius: number,
-    color: string,
-  ): void {
-    ctx.fillStyle = color;
-    ctx.beginPath(); // all dots in one path: one fill instead of thousands
+  private _rgb(): [number, number, number] {
+    this._offCtx.fillStyle = this.color;
+    const hex = String(this._offCtx.fillStyle);
+    return hex.startsWith("#") ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] : [0, 0, 0];
+  }
 
-    let currentX = 0;
-    let currentY = 2.2;
-    for (let d = 0; d <= 2500; d++) {
-      if (
-        currentX * currentX + currentY * currentY <
-        (radius / 2) * (radius / 2)
-      ) {
-        ctx.moveTo(cx + currentX + 1, cy + currentY);
-        ctx.arc(cx + currentX, cy + currentY, 1, 0, Math.PI * 2);
-      }
-      currentX += this._rand() * 2 - 1;
-      currentY += this._rand() * 2 - 1;
-    }
-    ctx.fill();
+  /** Draw on to this point. */
+  private _draw(x: number, y: number, width: number): void {
+    const [px, py] = this._at ?? [x, y], pad = width * 0.6 + 2, { width: W, height: H } = this._offscreen;
+    const x0 = Math.max(0, Math.floor(Math.min(px, x) - pad)), y0 = Math.max(0, Math.floor(Math.min(py, y) - pad));
+    const x1 = Math.min(W, Math.ceil(Math.max(px, x) + pad)), y1 = Math.min(H, Math.ceil(Math.max(py, y) + pad));
+    this._at = [x, y];
+    if (x1 <= x0 || y1 <= y0) return;
+    this._wax ??= new WaxCrayon(this._rand, this._rgb(), width);
+    const img = this._offCtx.getImageData(x0, y0, x1 - x0, y1 - y0);
+    this._wax.draw(img, x0, y0, [[px, py], [x, y]], [width, width]);
+    this._offCtx.putImageData(img, x0, y0);
   }
 
   async render(
@@ -170,28 +158,7 @@ export class ChalkBrush {
       }
     }
 
-    const radius = this.size * fovScale * 8;
-    const firstStamp = this._lastStampX === -Infinity;
-    const stampDist = firstStamp
-      ? 0
-      : Math.sqrt((x - this._lastStampX) ** 2 + (y - this._lastStampY) ** 2);
-
-    if (firstStamp || stampDist > 2) {
-      if (firstStamp || stampDist < 4) {
-        this._stamp(this._offCtx, x, y, radius, this.color);
-      } else {
-        const spacing = Math.max(2, radius / 6);
-        const steps = Math.min(100, Math.max(1, Math.ceil(stampDist / spacing)));
-        for (let s = 0; s <= steps; s++) {
-          const t = s / steps;
-          const ix = this._lastStampX + (x - this._lastStampX) * t;
-          const iy = this._lastStampY + (y - this._lastStampY) * t;
-          this._stamp(this._offCtx, ix, iy, radius, this.color);
-        }
-      }
-      this._lastStampX = x;
-      this._lastStampY = y;
-    }
+    if (!this._at || Math.hypot(x - this._at[0], y - this._at[1]) > 2) this._draw(x, y, this.size * CRAYON_WIDTH * fovScale);
 
     ctx.drawImage(this._offscreen, 0, 0);
   }
@@ -202,5 +169,6 @@ export class ChalkBrush {
 
   updateColor(newColor: string): void {
     this.color = newColor;
+    if (this._wax) this._wax.rgb = this._rgb();
   }
 }

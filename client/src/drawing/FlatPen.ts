@@ -2,7 +2,7 @@ import type { Viewer } from "mapillary-js";
 import type { ToolType } from "../deep/decalTools";
 import { applyShading, shadeRegion } from "../deep/strokeShading";
 import { realtime } from "../realtime/client";
-import { ChalkBrush } from "./flat/crayon";
+import { CrayonPen } from "./flat/crayon";
 import { FountainPenBrush } from "./flat/fountainPen";
 import { Brush, type Drop } from "./flat/marker";
 import { Pen } from "./flat/pencil";
@@ -208,7 +208,7 @@ export class FlatPen {
     const { project, unproject, ctx: { canvas: { width: w, height: h } } } = this;
     switch (toolType) {
       case "marker": return new Brush(x, y, color, project, unproject, lineWidth * 4, lineWidth, fov);
-      case "crayon": return new ChalkBrush(x, y, color, unproject, lineWidth, fov, w, h);
+      case "crayon": return new CrayonPen(x, y, color, unproject, lineWidth, fov, w, h);
       case "fountainPen": return new FountainPenBrush(x, y, color, unproject, lineWidth, fov, w, h);
       case "watercolor": return new WatercolorBrush(x, y, color, unproject, lineWidth, fov, w, h);
       default: return new Pen(x, y, color, project, unproject, lineWidth, fov);

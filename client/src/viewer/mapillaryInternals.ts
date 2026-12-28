@@ -45,7 +45,8 @@ interface StateService {
 }
 
 interface Internals {
-  _container?: { renderService?: { renderCameraFrame$?: Observable<RenderCamera> }; _container?: HTMLElement; container?: HTMLElement; element?: HTMLElement };
+  _container?: { renderService?: { renderCameraFrame$?: Observable<RenderCamera> }; _container?: HTMLElement; container?: HTMLElement; element?: HTMLElement;
+    glRenderer?: { webGLRenderer$?: Observable<{ getContext(): WebGL2RenderingContext }>; opaqueRender$?: Observable<void> } };
   _navigator: { stateService: StateService };
   _observer?: { _projection?: Projection };
 }
@@ -76,6 +77,31 @@ export function photoFadedIn(viewer: Viewer, timeoutMs = 1500): Promise<void> {
     const timer = setTimeout(finish, timeoutMs);
     holder.sub = state$.subscribe(frame => { if ((frame.state?.alpha ?? 1) >= 1) finish(); });
     if (done) holder.sub.unsubscribe();
+  });
+}
+
+/** Gives the viewer's WebGL context as it's made, before it has drawn anything. False: it can't be reached. */
+export function onViewerContext(viewer: Viewer, use: (gl: WebGL2RenderingContext) => void): boolean {
+  const renderer$ = internals(viewer)._container?.glRenderer?.webGLRenderer$;
+  renderer$?.subscribe((renderer) => use(renderer.getContext()));
+  return !!renderer$;
+}
+
+/** The viewer only draws when something changed. A phone may take its WebGL context away in the background: back
+ * from there, the photo stayed black until you moved (Dec 2026). Call before it draws anything. */
+export function redrawOnRestore(viewer: Viewer): void {
+  onViewerContext(viewer, (gl) => {
+    gl.canvas.addEventListener('webglcontextrestored', () => setTimeout(() => viewer.triggerRerender()));
+  });
+}
+
+/** Draws the photo again; resolves once it has (it takes a frame or two to get to it). */
+export function drawnAgain(viewer: Viewer): Promise<void> {
+  return new Promise((resolve) => {
+    const drawn = internals(viewer)._container?.glRenderer?.opaqueRender$?.subscribe(() => finish());
+    const finish = () => { clearTimeout(timer); drawn?.unsubscribe(); resolve(); };
+    const timer = setTimeout(finish, 250);
+    viewer.triggerRerender();
   });
 }
 

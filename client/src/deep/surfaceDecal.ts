@@ -17,11 +17,11 @@
  * lon = u*2π - π (0 = image centre = +z), lat = π/2 - v*π.
  */
 
-import { forgetPaintSurface, inTurn, loadPaintSurface, loadRelief, sampleSurface, paintReflectance, SMALL_DEVICE, type LightMap } from './paintSurface';
+import { forgetPaintSurface, loadPaintSurface, loadRelief, sampleSurface, paintReflectance, SMALL_DEVICE, type LightMap } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 import { DEPTH_VARIANT } from './depthVariant';
-import { logReal, metresPerUnit, roughSurfaces, type Ruler, type Surfaces } from './surfaces';
-import type { SurfaceWork } from './surfacesWorker';
+import { logReal, metresPerUnit, roughSurfaces, type Ruler } from './surfaces';
+import type { FoundSurfaces, SurfaceWork } from './surfacesWorker';
 
 const W = 2048;
 const H = 1024;
@@ -61,10 +61,10 @@ const cache = new Map<string, Loading>();
  * A place's surfaces, worked out off the page's thread (a second or so for the proper ones here,
  * several on a phone). In a worker of its own each time: what it used is only given back when it ends.
  */
-function surfacesOf(work: SurfaceWork): Promise<Surfaces> {
+function surfacesOf(work: SurfaceWork): Promise<FoundSurfaces> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./surfacesWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<Surfaces>) => { worker.terminate(); resolve(e.data); };
+    worker.onmessage = (e: MessageEvent<FoundSurfaces>) => { worker.terminate(); resolve(e.data); };
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'the worker failed')); };
     worker.postMessage(work); // (copied, not handed over: the page has the depth still if the worker can't start)
   });
@@ -114,13 +114,12 @@ function load(imageId: string): Loading {
     // the surfaces after: each needs a lot of memory for a moment, and what one used isn't back at once
     const relief = photo ? loadRelief(imageId, photo, surface)?.catch(() => null) : null;
     if (SMALL_DEVICE) await Promise.race([relief, new Promise((done) => setTimeout(done, 5000))]);
-    const pixels = photo ? await photoPixels(photo, SMALL_DEVICE ? W : 0) ?? undefined : undefined; // (as big as it is: 24 MB kept, 100 more for a moment)
     if (left()) return rough;
-    const proper = { rgb: pixels && SNAP ? halve(pixels) : null, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } };
+    const proper = { photo: photo ? new URL(photo, location.href).href : null, width: SMALL_DEVICE ? W : 0, snap: SNAP, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } };
     const found = await surfacesOf({ dist, proper }), metres = metresPerUnit(found.dist);
     console.info(`[deep] ${imageId}: surfaces worked out in ${found.ms} ms (${found.snapped} depth px snapped to the photo's edges)`);
-    const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: pixels };
-    return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: pixels };
+    const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: found.photo };
+    return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: found.photo };
   };
   const loading: Loading = { soon, full: soon };
   loading.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return soon; });
@@ -136,41 +135,6 @@ export function paintDepth(data: DeepData, u: number, v: number): DeepData {
 
 /** Depth edges snapped to the photo (edgeSnap); ?snap=0 to compare without. */
 const SNAP = typeof location === 'undefined' || new URLSearchParams(location.search).get('snap') !== '0';
-
-/** The photo, RGB bytes, at its own size (`width` 0) or resized to `width` x width/2 (null if it can't be read). */
-async function photoPixels(url: string, width: number): Promise<{ w: number; h: number; rgb: Uint8Array } | null> {
-  try {
-    const blob = await (await fetch(url)).blob();
-    return await inTurn(async () => {
-      const bmp = width ? await createImageBitmap(blob, { resizeWidth: width, resizeHeight: width / 2, resizeQuality: 'high' }) : await createImageBitmap(blob);
-      const w = bmp.width, h = bmp.height;
-      const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
-      const rgba = ctx.getImageData(0, 0, w, h).data, rgb = new Uint8Array(w * h * 3);
-      canvas.width = canvas.height = 0; // its memory goes now, not whenever the browser tidies up
-      for (let p = 0, q = 0; p < rgba.length; p += 4, q += 3) { rgb[q] = rgba[p]; rgb[q + 1] = rgba[p + 1]; rgb[q + 2] = rgba[p + 2]; }
-      return { w, h, rgb };
-    });
-  } catch {
-    return null;
-  }
-}
-
-/** The photo at the depth's size (W x H), averaging blocks (or as it is, if already that size). */
-function halve(f: { w: number; h: number; rgb: Uint8Array }): Uint8Array | null {
-  if (f.w === W && f.h === H) return f.rgb;
-  const k = f.w / W;
-  if (!Number.isInteger(k) || f.h !== H * k) return null;
-  const out = new Uint8Array(W * H * 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {
-    let acc = 0;
-    for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) acc += f.rgb[((y * k + dy) * f.w + x * k + dx) * 3 + c];
-    out[(y * W + x) * 3 + c] = Math.round(acc / (k * k));
-  }
-  return out;
-}
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

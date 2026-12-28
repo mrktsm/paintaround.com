@@ -1,6 +1,7 @@
+import type { PieceBaker } from "./PieceBaker";
 import type { Scene } from "./scene";
 import { texSource, type MarkerTexture } from "./strokes";
-import { bakePiece, canPaintSurfaces, MID_SAMPLE, paintFrame, pieceTexture, releasePiece, startPiece, type DecalState, type Replay } from "./surfaceStrokes";
+import { canPaintSurfaces, MID_SAMPLE, paintFrame, pieceTexture, releasePiece, startPiece, type DecalState, type Replay } from "./surfaceStrokes";
 
 /**
  * Others' strokes on 3D surfaces, replayed with the same brush. The drawer sends the decal's origin
@@ -11,9 +12,11 @@ import { bakePiece, canPaintSurfaces, MID_SAMPLE, paintFrame, pieceTexture, rele
 export class Replays {
   private readonly replays = new Map<string, Replay[]>();
   private readonly scene: Scene;
+  private readonly baker: PieceBaker;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, baker: PieceBaker) {
     this.scene = scene;
+    this.baker = baker;
   }
 
   /** A piece of their stroke starts. False: it can't be replayed here (no 3D data, rainbow). */
@@ -74,9 +77,10 @@ export class Replays {
 
   end(id: string, r: Replay): void {
     r.ended = true;
-    const piece = bakePiece(r.st);
-    if (piece) r.tex = pieceTexture(piece, r.st);
-    releasePiece(this.scene, r.st);
+    this.baker.add(r.st, (piece) => {
+      if (piece) r.tex = pieceTexture(piece, r.st);
+      this.scene.redraw();
+    });
     // the finished bitmap arrives once the whole stroke (all its pieces) is over
     this.expire(id, r, 60000);
     this.scene.redraw();
@@ -107,10 +111,10 @@ export class Replays {
     return out;
   }
 
-  /** Pieces being painted right now. */
+  /** Pieces being painted right now, or waiting for their picture. */
   pieces(): DecalState[] {
     const out: DecalState[] = [];
-    for (const list of this.replays.values()) for (const r of list) if (!r.ended && !r.dead && r.st.hasPaint) out.push(r.st);
+    for (const list of this.replays.values()) for (const r of list) if (!r.dead && r.st.hasPaint && (!r.ended || this.baker.has(r.st))) out.push(r.st);
     return out;
   }
 
@@ -130,7 +134,8 @@ export class Replays {
       if (!list.length) this.replays.delete(id);
     }
     if (r.tex) this.scene.renderer?.invalidateTexture(texSource(r.tex));
-    if (!r.ended) releasePiece(this.scene, r.st);
+    if (r.ended) this.baker.drop(r.st);
+    else releasePiece(this.scene, r.st);
     this.scene.redraw();
   }
 }

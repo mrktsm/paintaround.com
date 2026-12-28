@@ -59,6 +59,7 @@ class PaintCount {
 }
 const H = 1024;
 const TWO_PI = Math.PI * 2;
+const TAPS = SOFT_TAPS.flat();
 
 type V3 = [number, number, number];
 export type Basis = { P0: V3; n: V3; nSurf: V3; t1: V3; t2: V3; s: number };
@@ -71,6 +72,26 @@ const CORRIDOR = 40;
 const UNDER_BRUSH = 0.7;
 /** decal -> panorama lookups: placed nodes bucketed by 16 decal px, as linked lists */
 const CELL = 16, CELLS = 2048 / CELL;
+
+type Box = { r0: number; c0: number; r1: number; c1: number };
+/** Looking for bare spots to paint (fillSeams, fillHoles): the next row, up to r1, and what was found so far. */
+interface Fill { row: number; r1: number; c0: number; c1: number; found: number[]; paint: PaintCount }
+/** A finished piece becoming a picture (startBake, bakeSome). */
+interface Baking {
+  src: ImageData;
+  rect: { x0: number; y0: number; w: number; h: number };
+  surface: LightMap | null;
+  relief: { map: Relief; tool: ToolRelief } | null;
+  ss: number;
+  fill: Fill | null;
+  holes: boolean; // the seams are done, this is the holes' turn
+  img: ImageData | null; // the picture so far, up to row
+  row: number;
+  r0: number; c0: number; pw: number; ph: number; // what it covers, in region px
+  paint: PaintCount | null;
+  shade: Float32Array;
+  rs: Float32Array;
+}
 
 export class GeodesicMap {
   /** region of panorama pixels this stroke may cover (origin col j0 is unwrapped, may be < 0) */
@@ -386,7 +407,7 @@ export class GeodesicMap {
     const RW = this.RW, RH = this.RH;
     const r = (n / RW) | 0, c = n - r * RW;
     const P = this.P, Q = this.Q, N = this.N, NK = this.NK;
-    const dq = this.point(n, P);
+    const dq = this.point(n, P), kq = this.k(dq);
     this.normal(n, N);
     let x = this.cx, y = this.cy;
     if (!(r === this.seedR && c === this.seedC)) {
@@ -404,7 +425,7 @@ export class GeodesicMap {
           if (this.state[k] !== 2 || this.parted(r, c, dr, dc)) continue;
           const dk = this.point(k, Q);
           this.normal(k, NK);
-          const ke = 0.5 * (this.k(dq) + this.k(dk));
+          const ke = 0.5 * (kq + this.k(dk));
           let ex = P[0] - Q[0], ey = P[1] - Q[1], ez = P[2] - Q[2];
           let len = Math.hypot(ex, ey, ez);
           if (!(len > 0)) continue;
@@ -453,7 +474,7 @@ export class GeodesicMap {
       // The depth scaling bends "straight" on the sheet: carrying the frame under the scaled
       // metric rotates it about the normal by n . (step x grad log k), grad log k = -X_tan/|X|^2.
       // (Without this, neighbours disagree and the sheet's sideways scale drifts.)
-      if (this.k(dq) < GeodesicMap.KMAX && this.k(dq) > 1 / GeodesicMap.KMAX) {
+      if (kq < GeodesicMap.KMAX && kq > 1 / GeodesicMap.KMAX) {
         const inv = this.bend(dq) / (dq * dq);
         const pn = P[0] * N[0] + P[1] * N[1] + P[2] * N[2];
         const gx = -(P[0] - pn * N[0]) * inv, gy = -(P[1] - pn * N[1]) * inv, gz = -(P[2] - pn * N[2]) * inv;
@@ -504,7 +525,7 @@ export class GeodesicMap {
         if (!(dm > 0)) continue; // sky / no surface
         if (Math.abs(dm - dq) / Math.min(dm, dq) > 0.12) continue; // depth jump = another object
         if (this.parted(r, c, dr, dc)) continue;
-        const g = this.geo[n] + Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]) * 0.5 * (this.k(dq) + this.k(dm));
+        const g = this.geo[n] + Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]) * 0.5 * (kq + this.k(dm));
         if (g < this.geo[m] && g <= this.maxGeo) {
           this.geo[m] = g;
           this.state[m] = 1;
@@ -696,7 +717,7 @@ export class GeodesicMap {
     for (let qi = 0; qi < queue.length; qi++) {
       const n = queue[qi], d = near[n];
       const r = (n / RW) | 0, c = n - r * RW;
-      const dP = this.point(n, P);
+      const kP = this.k(this.point(n, P));
       for (let dr = -1; dr <= 1; dr++) {
         const rr = r + dr;
         if (rr < 0 || rr >= RH) continue;
@@ -707,7 +728,7 @@ export class GeodesicMap {
           const m = rr * RW + cc;
           if (this.state[m] !== 2) continue; // only over the placed (connected) surface
           const dQ = this.point(m, Q);
-          const hop = Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]) * 0.5 * (this.k(dP) + this.k(dQ)), nd = d + hop;
+          const hop = Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]) * 0.5 * (kP + this.k(dQ)), nd = d + hop;
           if (nd >= near[m]) continue;
           if (nd > radius) {
             // farther by its middle: does its near side come under the brush, from anywhere in the path's pixel?
@@ -731,17 +752,37 @@ export class GeodesicMap {
    * the two sides' decal coordinates averaged. Paint on one side only (an object nobody painted)
    * doesn't spread. Over `box` (default: what changed since the renderer last took it).
    */
-  fillSeams(box: { r0: number; c0: number; r1: number; c1: number } | null = this.dirty): void {
+  fillSeams(box: Box | null = this.dirty): void {
     if (!box) return;
+    const f = this.startFill(box, GeodesicMap.SEAM);
+    for (; f.row <= f.r1; f.row++) this.seamRow(f, f.row);
+    this.writeFill(f);
+  }
+
+  private startFill(box: Box, margin: number): Fill {
+    const r0 = Math.max(0, box.r0 - margin), r1 = Math.min(this.RH - 1, box.r1 + margin);
+    const c0 = Math.max(0, box.c0 - margin), c1 = Math.min(this.RW - 1, box.c1 + margin);
+    return { row: r0, r1, c0, c1, found: [], paint: new PaintCount(this.tex, this.RW, this.RH, { r0, c0, r1, c1 }, margin) };
+  }
+
+  /** (Written after the scan, so a fill doesn't feed the next one: paint creeping along or across a thin object.) */
+  private writeFill(f: Fill): void {
+    const tex = this.tex, found = f.found;
+    for (let i = 0; i < found.length; i += 4) {
+      const n = found[i];
+      tex[n * 4] = found[i + 1]; tex[n * 4 + 1] = found[i + 2]; tex[n * 4 + 3] = found[i + 3] * this.metres;
+      this.mark(n);
+    }
+  }
+
+  private seamRow(f: Fill, r: number): void {
     const RW = this.RW, RH = this.RH, tex = this.tex, S = GeodesicMap.SEAM;
-    const r0 = Math.max(0, box.r0 - S), r1 = Math.min(RH - 1, box.r1 + S);
-    const c0 = Math.max(0, box.c0 - S), c1 = Math.min(RW - 1, box.c1 + S);
+    const { c0, c1, found: fill, paint } = f;
     const painted = (r: number, c: number) => r >= 0 && r < RH && c >= 0 && c < RW && tex[(r * RW + c) * 4 + 2] > 0.5;
     const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
     const J = GeodesicMap.SEAM_DEPTH;
     const near = (d: number, k: number) => { const dk = tex[k * 4 + 3] / this.metres; return dk > 0 && Math.max(d, dk) / Math.min(d, dk) <= J; };
-    const fill: number[] = [], paint = new PaintCount(tex, RW, RH, { r0, c0, r1, c1 }, S);
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    for (let c = c0; c <= c1; c++) {
       const n = r * RW + c;
       if (tex[n * 4 + 2] > 0.5 || paint.in(r - S, c - S, r + S, c + S) < 2 || !this.matchesObject(r, c)) continue;
       const j = this.j0 + c;
@@ -764,12 +805,6 @@ export class GeodesicMap {
         break;
       }
     }
-    // written after the scan, so a fill doesn't feed the next one (paint creeping across a thin object)
-    for (let i = 0; i < fill.length; i += 4) {
-      const n = fill[i];
-      tex[n * 4] = fill[i + 1]; tex[n * 4 + 1] = fill[i + 2]; tex[n * 4 + 3] = fill[i + 3] * this.metres;
-      this.mark(n);
-    }
   }
   static SEAM = 2;
   /** How close in depth (ratio) a seam pixel must be to one of its two painted sides. */
@@ -783,13 +818,17 @@ export class GeodesicMap {
    * with the decal coordinates around it. A stroke's straight edge (paint on one side) doesn't grow, paint
    * beside a pole (two sides) doesn't spread onto it, nor paint on a fence onto the far park between its bars.
    */
-  fillHoles(box: { r0: number; c0: number; r1: number; c1: number } | null = this.dirty): void {
+  fillHoles(box: Box | null = this.dirty): void {
     if (!box) return;
+    const f = this.startFill(box, GeodesicMap.HOLE);
+    for (; f.row <= f.r1; f.row++) this.holeRow(f, f.row);
+    this.writeFill(f);
+  }
+
+  private holeRow(f: Fill, r: number): void {
     const RW = this.RW, RH = this.RH, tex = this.tex, S = GeodesicMap.HOLE, J = GeodesicMap.HOLE_DEPTH;
-    const r0 = Math.max(0, box.r0 - S), r1 = Math.min(RH - 1, box.r1 + S);
-    const c0 = Math.max(0, box.c0 - S), c1 = Math.min(RW - 1, box.c1 + S);
-    const fill: number[] = [], paint = new PaintCount(tex, RW, RH, { r0, c0, r1, c1 }, S);
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const { c0, c1, found: fill, paint } = f;
+    for (let c = c0; c <= c1; c++) {
       const n = r * RW + c;
       if (tex[n * 4 + 2] > 0.5 || !paint.in(r - S, c - S, r + S, c + S)) continue;
       const sides = Math.sign(paint.in(r - S, c - S, r, c)) + Math.sign(paint.in(r - S, c, r, c + S)) + Math.sign(paint.in(r, c - S, r + S, c)) + Math.sign(paint.in(r, c, r + S, c + S));
@@ -821,12 +860,6 @@ export class GeodesicMap {
       if (this.state[n] === 2) fill.push(n, tex[n * 4], tex[n * 4 + 1], d);
       // (where the sheet ends there's no hole: the stroke goes on there on the next one. Filled, it was a blob)
       else if (beside < 0 || !this.pastEnd(n, beside)) fill.push(n, sx / sw, sy / sw, d);
-    }
-    // written after the scan, so a fill doesn't feed the next one (paint creeping along an edge)
-    for (let i = 0; i < fill.length; i += 4) {
-      const n = fill[i];
-      tex[n * 4] = fill[i + 1]; tex[n * 4 + 1] = fill[i + 2]; tex[n * 4 + 3] = fill[i + 3] * this.metres;
-      this.mark(n);
     }
   }
   static HOLE = 5;
@@ -866,22 +899,15 @@ export class GeodesicMap {
     return [(this.j0 + c + 0.5) / W, (this.i0 + r + 0.5) / H];
   }
 
-  /**
-   * Bake the finished stroke: sample the tool's decal-space drawing at every reached pixel inside
-   * `rect` (decal px) and write an equirect bitmap (supersampled), shaded by the surface map.
-   * Returns the bitmap + a grid of basic coords spanning it corner to corner.
-   */
+  private pin = [0, 0, 0];
+  private pout = [0, 0, 0];
+  private c3 = [0, 0, 0];
   /** Edge coverage decided by the full photo (PHOTO_EDGE): this point's colour against the painted
    * and the other cells' around (4 x 4 from rb, cb), projected between the two; `fallback` where the
    * photo can't tell them apart. rx, ry: the point in region px. */
   private photoEdge(photo: { w: number; h: number; rgb: Uint8Array }, rb: number, cb: number, rx: number, ry: number, fallback: number): number {
-    const k = photo.w / W, pw = photo.w, ph = photo.h, rgb = photo.rgb;
-    const at = (x: number, y: number, out: number[]): void => { // bilinear, photo px
-      const xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
-      const x0 = ((xf % pw) + pw) % pw, x1 = (x0 + 1) % pw, y0 = Math.max(0, Math.min(ph - 1, yf)), y1 = Math.max(0, Math.min(ph - 1, yf + 1));
-      for (let c = 0; c < 3; c++) out[c] = (rgb[(y0 * pw + x0) * 3 + c] * (1 - fx) + rgb[(y0 * pw + x1) * 3 + c] * fx) * (1 - fy) + (rgb[(y1 * pw + x0) * 3 + c] * (1 - fx) + rgb[(y1 * pw + x1) * 3 + c] * fx) * fy;
-    };
-    const pin = [0, 0, 0], pout = [0, 0, 0], c3 = [0, 0, 0];
+    const k = photo.w / W, pin = this.pin, pout = this.pout, c3 = this.c3;
+    pin[0] = pin[1] = pin[2] = pout[0] = pout[1] = pout[2] = 0;
     let nin = 0, nout = 0;
     for (let dr = -1; dr < 3; dr++) {
       const r = rb + dr;
@@ -889,25 +915,29 @@ export class GeodesicMap {
       for (let dc = -1; dc < 3; dc++) {
         const c = cb + dc;
         if (c < 0 || c >= this.RW) continue;
-        at((this.j0 + c + 0.5) * k - 0.5, (this.i0 + r + 0.5) * k - 0.5, c3);
+        photoAt(photo, (this.j0 + c + 0.5) * k - 0.5, (this.i0 + r + 0.5) * k - 0.5, c3);
         const kk = r * this.RW + c;
         if (this.tex[kk * 4 + 2] >= 0.5 && this.matchesObject(r, c)) { pin[0] += c3[0]; pin[1] += c3[1]; pin[2] += c3[2]; nin++; }
         else { pout[0] += c3[0]; pout[1] += c3[1]; pout[2] += c3[2]; nout++; }
       }
     }
     if (!nin || !nout) return fallback;
-    const d = [pin[0] / nin - pout[0] / nout, pin[1] / nin - pout[1] / nout, pin[2] / nin - pout[2] / nout];
-    const contrast = Math.hypot(d[0], d[1], d[2]);
+    const d0 = pin[0] / nin - pout[0] / nout, d1 = pin[1] / nin - pout[1] / nout, d2 = pin[2] / nin - pout[2] / nout;
+    const contrast = Math.hypot(d0, d1, d2);
     if (contrast < PHOTO_EDGE_MIN) return fallback;
     // this point's colour, over a photo px or so (the stone's grain alone shouldn't move the edge)
-    const px = (this.j0 + rx + 0.5) * k - 0.5, py = (this.i0 + ry + 0.5) * k - 0.5, acc = [0, 0, 0];
-    for (const [ox, oy] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) { at(px + ox, py + oy, c3); acc[0] += c3[0] / 4; acc[1] += c3[1] / 4; acc[2] += c3[2] / 4; }
-    c3[0] = acc[0]; c3[1] = acc[1]; c3[2] = acc[2];
-    const t = ((c3[0] - pout[0] / nout) * d[0] + (c3[1] - pout[1] / nout) * d[1] + (c3[2] - pout[2] / nout) * d[2]) / (contrast * contrast);
+    const px = (this.j0 + rx + 0.5) * k - 0.5, py = (this.i0 + ry + 0.5) * k - 0.5;
+    let a0 = 0, a1 = 0, a2 = 0;
+    for (let q = 0; q < 4; q++) { photoAt(photo, px + (q & 1 ? 0.7 : -0.7), py + (q & 2 ? 0.7 : -0.7), c3); a0 += c3[0] / 4; a1 += c3[1] / 4; a2 += c3[2] / 4; }
+    const t = ((a0 - pout[0] / nout) * d0 + (a1 - pout[1] / nout) * d1 + (a2 - pout[2] / nout) * d2) / (contrast * contrast);
     const w = Math.min(1, (contrast - PHOTO_EDGE_MIN) / (PHOTO_EDGE_FULL - PHOTO_EDGE_MIN));
     return fallback * (1 - w) + Math.max(0, Math.min(1, t)) * w;
   }
 
+  /**
+   * Bake the finished stroke: sample the tool's decal-space drawing at every reached pixel inside
+   * `rect` (decal px) and write an equirect bitmap (supersampled), shaded by the surface map.
+   */
   bake(
     src: ImageData, // the tool drawing for `rect` only (top-left = rect.x0, rect.y0)
     rect: { x0: number; y0: number; w: number; h: number },
@@ -916,11 +946,56 @@ export class GeodesicMap {
     relief: { map: Relief; tool: ToolRelief } | null = null,
     ss = 2,
   ): BakedPiece | null {
-    const rs = new Float32Array(4);
-    this.fillSeams(this.paintBox);
-    this.fillHoles(this.paintBox);
-    // which region pixels map into the tool's drawn rectangle?
-    const { x0, y0, w, h } = rect;
+    this.startBake(src, rect, surface, relief, ss);
+    this.bakeSome();
+    return this.baked;
+  }
+
+  private baking: Baking | null = null;
+  /** The finished stroke's picture (null: nothing to see). */
+  baked: BakedPiece | null = null;
+
+  /** Bake it bit by bit instead: call bakeSome until it's done. Nothing may be painted on it any more. */
+  startBake(src: ImageData, rect: Baking['rect'], surface: LightMap | null, relief: Baking['relief'] = null, ss = 2): void {
+    this.baked = null;
+    this.baking = {
+      src, rect, surface, relief, ss, fill: this.startFill(this.paintBox, GeodesicMap.SEAM), holes: false,
+      img: null, row: 0, r0: 0, c0: 0, pw: 0, ph: 0, paint: null, shade: new Float32Array(3), rs: new Float32Array(4),
+    };
+  }
+
+  /** Go on baking for about this many ms. True: done. */
+  bakeSome(ms = Infinity): boolean {
+    const b = this.baking, until = ms === Infinity ? ms : performance.now() + ms;
+    if (!b) return true;
+    while (b.fill) {
+      const f = b.fill;
+      while (f.row <= f.r1) {
+        if (b.holes) this.holeRow(f, f.row++); else this.seamRow(f, f.row++);
+        if (performance.now() >= until) return false;
+      }
+      this.writeFill(f);
+      b.fill = b.holes ? null : this.startFill(this.paintBox, GeodesicMap.HOLE);
+      b.holes = true;
+    }
+    if (!b.img && !this.startPicture(b)) { this.baking = null; return true; }
+    const img = b.img!;
+    while (b.row < img.height) {
+      this.bakeRow(b, img, b.row++);
+      if (performance.now() >= until) return false;
+    }
+    const out = document.createElement('canvas');
+    out.width = img.width;
+    out.height = img.height;
+    out.getContext('2d')!.putImageData(img, 0, 0);
+    this.baked = { canvas: out, col: this.j0 + b.c0, row: this.i0 + b.r0, cols: b.pw, rows: b.ph, ss: b.ss };
+    this.baking = null;
+    return true;
+  }
+
+  /** Which region pixels map into the tool's drawn rectangle? False: none. */
+  private startPicture(b: Baking): boolean {
+    const { x0, y0, w, h } = b.rect;
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
     const bb = this.paintBox;
     for (let r = bb.r0; r <= bb.r1; r++) for (let c = bb.c0; c <= bb.c1; c++) {
@@ -931,156 +1006,168 @@ export class GeodesicMap {
       if (r < r0) r0 = r; if (r > r1) r1 = r;
       if (c < c0) c0 = c; if (c > c1) c1 = c;
     }
-    if (!isFinite(r0)) return null;
+    if (!isFinite(r0)) return false;
     r0 = Math.max(0, r0 - 1); c0 = Math.max(0, c0 - 1);
     r1 = Math.min(this.RH - 1, r1 + 1); c1 = Math.min(this.RW - 1, c1 + 1);
-    const pw = c1 - c0 + 1, ph = r1 - r0 + 1;
-    const ow = pw * ss, oh = ph * ss;
-    const out = document.createElement('canvas');
-    out.width = ow;
-    out.height = oh;
-    const octx = out.getContext('2d')!;
-    const img = octx.createImageData(ow, oh);
-    const o = img.data, sd = src.data, SW = src.width, SH = src.height;
-    const shade = new Float32Array(3), paint = new PaintCount(this.tex, this.RW, this.RH, { r0, c0, r1, c1 }, 3);
-    for (let oy = 0; oy < oh; oy++) {
-      const ry = r0 + (oy + 0.5) / ss - 0.5;
-      const rb = Math.floor(ry), fy = ry - rb;
-      for (let ox = 0; ox < ow; ox++) {
-        const rx = c0 + (ox + 0.5) / ss - 0.5;
-        const cb = Math.floor(rx), fx = rx - cb;
-        const cells = paint.in(rb - 1, cb - 1, rb + 2, cb + 2); // of the 16 its edge is worked out from
-        if (!cells || !this.matchesObject(Math.floor(ry + 0.5), Math.floor(rx + 0.5))) continue;
-        // bilinear decal coord from placed nodes
-        let sx = 0, sy = 0, sw = 0, sm = 0, surfaceWeight = 0;
-        for (let dr = 0; dr < 2; dr++) {
+    b.r0 = r0; b.c0 = c0; b.pw = c1 - c0 + 1; b.ph = r1 - r0 + 1;
+    b.img = new ImageData(b.pw * b.ss, b.ph * b.ss);
+    b.paint = new PaintCount(this.tex, this.RW, this.RH, { r0, c0, r1, c1 }, 3);
+    return true;
+  }
+
+  /** One row of the picture. */
+  private bakeRow(b: Baking, img: ImageData, oy: number): void {
+    const { src, surface, relief, ss, r0, c0, shade, rs } = b, { x0, y0 } = b.rect, paint = b.paint!;
+    const ow = img.width, o = img.data, sd = src.data, SW = src.width, SH = src.height;
+    const ry = r0 + (oy + 0.5) / ss - 0.5;
+    const rb = Math.floor(ry), fy = ry - rb;
+    for (let ox = 0; ox < ow; ox++) {
+      const rx = c0 + (ox + 0.5) / ss - 0.5;
+      const cb = Math.floor(rx), fx = rx - cb;
+      const cells = paint.in(rb - 1, cb - 1, rb + 2, cb + 2); // of the 16 its edge is worked out from
+      if (!cells || !this.matchesObject(Math.floor(ry + 0.5), Math.floor(rx + 0.5))) continue;
+      // bilinear decal coord from placed nodes
+      let sx = 0, sy = 0, sw = 0, sm = 0, surfaceWeight = 0;
+      for (let dr = 0; dr < 2; dr++) {
+        const r = rb + dr;
+        if (r < 0 || r >= this.RH) continue;
+        for (let dc = 0; dc < 2; dc++) {
+          const c = cb + dc;
+          if (c < 0 || c >= this.RW) continue;
+          if (!this.matchesObject(r, c)) continue;
+          const wt = (dc ? fx : 1 - fx) * (dr ? fy : 1 - fy);
+          surfaceWeight += wt;
+          const k = r * this.RW + c;
+          if (this.tex[k * 4 + 2] < 0.5) continue;
+          sx += this.tex[k * 4] * wt; sy += this.tex[k * 4 + 1] * wt; sm += this.tex[k * 4 + 3] * wt; sw += wt;
+        }
+      }
+      // Fade for missing paint on this surface. The other side of an object boundary
+      // contributes zero weight, otherwise both pieces pull back and leave a hairline.
+      let coverage = sw / (this.hasObjectMask ? surfaceWeight : 1);
+      let px = sx / sw, py = sy / sw, away = sm / sw, edgeLo = 0.5, edgeHi = 1;
+      if (SMOOTH_EDGE && cells === 16 && !this.hasObjectMask) {
+        coverage = 1; edgeLo = EDGE_LO; edgeHi = EDGE_HI; // paint all round
+      } else if (SMOOTH_EDGE) {
+        // as the deep shader: coverage from a gaussian over the cells around (SMOOTH_EDGE)
+        let gs = 0, gc = 0, gx = 0, gy = 0, ga = 0;
+        for (let dr = -1; dr < 3; dr++) {
           const r = rb + dr;
           if (r < 0 || r >= this.RH) continue;
-          for (let dc = 0; dc < 2; dc++) {
+          for (let dc = -1; dc < 3; dc++) {
             const c = cb + dc;
-            if (c < 0 || c >= this.RW) continue;
-            if (!this.matchesObject(r, c)) continue;
-            const wt = (dc ? fx : 1 - fx) * (dr ? fy : 1 - fy);
-            surfaceWeight += wt;
+            if (c < 0 || c >= this.RW || !this.matchesObject(r, c)) continue;
+            const ox_ = dc - fx, oy_ = dr - fy, g = Math.exp(-(ox_ * ox_ + oy_ * oy_) / (2 * EDGE_SIGMA * EDGE_SIGMA));
+            gs += g;
             const k = r * this.RW + c;
             if (this.tex[k * 4 + 2] < 0.5) continue;
-            sx += this.tex[k * 4] * wt; sy += this.tex[k * 4 + 1] * wt; sm += this.tex[k * 4 + 3] * wt; sw += wt;
+            gc += g; gx += this.tex[k * 4] * g; gy += this.tex[k * 4 + 1] * g; ga += this.tex[k * 4 + 3] * g;
           }
         }
-        // Fade for missing paint on this surface. The other side of an object boundary
-        // contributes zero weight, otherwise both pieces pull back and leave a hairline.
-        let coverage = sw / (this.hasObjectMask ? surfaceWeight : 1);
-        let px = sx / sw, py = sy / sw, away = sm / sw, edgeLo = 0.5, edgeHi = 1;
-        if (SMOOTH_EDGE && cells === 16 && !this.hasObjectMask) {
-          coverage = 1; edgeLo = EDGE_LO; edgeHi = EDGE_HI; // paint all round
-        } else if (SMOOTH_EDGE) {
-          // as the deep shader: coverage from a gaussian over the cells around (SMOOTH_EDGE)
-          let gs = 0, gc = 0, gx = 0, gy = 0, ga = 0;
-          for (let dr = -1; dr < 3; dr++) {
-            const r = rb + dr;
-            if (r < 0 || r >= this.RH) continue;
-            for (let dc = -1; dc < 3; dc++) {
-              const c = cb + dc;
-              if (c < 0 || c >= this.RW || !this.matchesObject(r, c)) continue;
-              const ox_ = dc - fx, oy_ = dr - fy, g = Math.exp(-(ox_ * ox_ + oy_ * oy_) / (2 * EDGE_SIGMA * EDGE_SIGMA));
-              gs += g;
-              const k = r * this.RW + c;
-              if (this.tex[k * 4 + 2] < 0.5) continue;
-              gc += g; gx += this.tex[k * 4] * g; gy += this.tex[k * 4 + 1] * g; ga += this.tex[k * 4 + 3] * g;
-            }
-          }
-          coverage = gs > 0 ? gc / gs : 0;
-          const photo = this.data.photo;
-          if (PHOTO_EDGE && photo && coverage > 0.02 && coverage < 0.98) coverage = this.photoEdge(photo, rb, cb, rx, ry, coverage);
-          if (!(sw > 0) && gc > 0) { px = gx / gc; py = gy / gc; away = ga / gc; }
-          edgeLo = EDGE_LO; edgeHi = EDGE_HI;
-        }
-        if (!(coverage >= edgeLo)) continue;
-        const dx = px - 0.5 - x0, dy = py - 0.5 - y0;
-        // bilinear sample of the tool drawing (premultiply for correct filtering)
-        const ix = Math.floor(dx), iy = Math.floor(dy);
-        if (ix < 0 || iy < 0 || ix + 1 >= SW || iy + 1 >= SH) continue;
-        const ax = dx - ix, ay = dy - iy;
-        let cr = 0, cg = 0, cbb = 0, ca = 0;
-        const far = farness(away), soft = PHOTO_SOFT * far;
-        if (soft > 0.02) {
-          // as soft as the photo (PHOTO_SOFT), as the deep shader
-          let xx = 0, xy = 0, xw = 0, yx = 0, yy = 0, yw = 0;
-          const T = this.tex, at4 = (r: number, c: number): number => (r >= 0 && r < this.RH && c >= 0 && c < this.RW && this.matchesObject(r, c) && T[(r * this.RW + c) * 4 + 2] >= 0.5 ? (r * this.RW + c) * 4 : -1);
-          const n00 = at4(rb, cb), n01 = at4(rb, cb + 1), n10 = at4(rb + 1, cb), n11 = at4(rb + 1, cb + 1);
-          if (n00 >= 0 && n01 >= 0) { const w_ = 1.001 - fy; xx += (T[n01] - T[n00]) * w_; xy += (T[n01 + 1] - T[n00 + 1]) * w_; xw += w_; }
-          if (n10 >= 0 && n11 >= 0) { const w_ = 0.001 + fy; xx += (T[n11] - T[n10]) * w_; xy += (T[n11 + 1] - T[n10 + 1]) * w_; xw += w_; }
-          if (n00 >= 0 && n10 >= 0) { const w_ = 1.001 - fx; yx += (T[n10] - T[n00]) * w_; yy += (T[n10 + 1] - T[n00 + 1]) * w_; yw += w_; }
-          if (n01 >= 0 && n11 >= 0) { const w_ = 0.001 + fx; yx += (T[n11] - T[n01]) * w_; yy += (T[n11 + 1] - T[n01 + 1]) * w_; yw += w_; }
-          const S = this.sheet;
-          if (xw) { xx /= xw; xy /= xw; } else { xx = S; xy = 0; }
-          if (yw) { yx /= yw; yy /= yw; } else { yx = -xy; yy = xx; }
-          const lx = Math.min(1, (4 * S) / Math.max(0.001, Math.hypot(xx, xy))) * soft, ly = Math.min(1, (4 * S) / Math.max(0.001, Math.hypot(yx, yy))) * soft;
-          for (const [tx, ty] of SOFT_TAPS) {
-            const qx = dx + xx * lx * tx + yx * ly * ty, qy = dy + xy * lx * tx + yy * ly * ty, jx = Math.floor(qx), jy = Math.floor(qy), bx = qx - jx, by = qy - jy;
-            if (jx < 0 || jy < 0 || jx + 1 >= SW || jy + 1 >= SH) continue;
-            for (let k = 0; k < 4; k++) {
-              const q = ((jy + (k >> 1)) * SW + jx + (k & 1)) * 4, a = sd[q + 3] * ((k & 1) ? bx : 1 - bx) * ((k >> 1) ? by : 1 - by) / 16;
-              cr += sd[q] * a; cg += sd[q + 1] * a; cbb += sd[q + 2] * a; ca += a;
-            }
-          }
-        } else for (let k = 0; k < 4; k++) {
-          const px = ix + (k & 1), py = iy + (k >> 1);
-          const wt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay);
-          const q = (py * SW + px) * 4;
-          const a = sd[q + 3] * wt;
-          cr += sd[q] * a; cg += sd[q + 1] * a; cbb += sd[q + 2] * a; ca += a;
-        }
-        if (ca < 0.5) continue;
-        let R = cr / ca, G = cg / ca, B = cbb / ca;
-        let cover = 1;
-        if (surface) {
-          // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
-          const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
-          sampleSurface(surface, u, v, shade);
-          let k = 1, sheen = 0;
-          if (relief) {
-            sampleRelief(relief.map, u, v, rs);
-            const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
-            cover = m.cover;
-            sheen = m.sheen;
-            // opaque paint hides the surface's own pattern, keeping its light (ToolRelief.texture)
-            const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
-            shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
-            tintLight(relief.map, u, v, shade, 1 - relief.tool.texture);
-            k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
-            if (relief.tool.body > 0) {
-              // the tool drawing's coverage around this point, bilinear like the GPU's
-              const at = (x: number, y: number): number => {
-                const jx = Math.floor(x), jy = Math.floor(y), bx = x - jx, by = y - jy;
-                let acc = 0;
-                for (let n = 0; n < 4; n++) {
-                  const px = jx + (n & 1), py = jy + (n >> 1);
-                  if (px < 0 || py < 0 || px >= SW || py >= SH) continue;
-                  acc += sd[(py * SW + px) * 4 + 3] * ((n & 1) ? bx : 1 - bx) * ((n >> 1) ? by : 1 - by);
-                }
-                return acc / 255;
-              };
-              k *= paintBody(at(dx, dy - BODY_R), at(dx, dy + BODY_R), at(dx - BODY_R, dy), at(dx + BODY_R, dy), relief.tool.body * bodyFade(away) * (1 - far));
-            }
-          }
-          let lr = (lin8(R) * k + sheen) * shade[0], lg = (lin8(G) * k + sheen) * shade[1], lb = (lin8(B) * k + sheen) * shade[2];
-          if (relief?.map.haze) {
-            // the air between: far paint fades towards the sky's colour at the horizon (the shader does the same)
-            const h = hazeAt(relief.map, u, v), c = relief.map.haze.color;
-            lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
-          }
-          R = srgb8(lr); G = srgb8(lg); B = srgb8(lb);
-        }
-        // Match the live shader's edge coverage.
-        const e = Math.max(0, Math.min(1, (coverage - edgeLo) / (edgeHi - edgeLo))), edge = e * e * (3 - 2 * e);
-        const q = (oy * ow + ox) * 4;
-        o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge * cover;
+        coverage = gs > 0 ? gc / gs : 0;
+        const photo = this.data.photo;
+        if (PHOTO_EDGE && photo && coverage > 0.02 && coverage < 0.98) coverage = this.photoEdge(photo, rb, cb, rx, ry, coverage);
+        if (!(sw > 0) && gc > 0) { px = gx / gc; py = gy / gc; away = ga / gc; }
+        edgeLo = EDGE_LO; edgeHi = EDGE_HI;
       }
+      if (!(coverage >= edgeLo)) continue;
+      const dx = px - 0.5 - x0, dy = py - 0.5 - y0;
+      // bilinear sample of the tool drawing (premultiply for correct filtering)
+      const ix = Math.floor(dx), iy = Math.floor(dy);
+      if (ix < 0 || iy < 0 || ix + 1 >= SW || iy + 1 >= SH) continue;
+      const ax = dx - ix, ay = dy - iy;
+      let cr = 0, cg = 0, cbb = 0, ca = 0;
+      const far = farness(away), soft = PHOTO_SOFT * far;
+      if (soft > 0.02) {
+        // as soft as the photo (PHOTO_SOFT), as the deep shader
+        let xx = 0, xy = 0, xw = 0, yx = 0, yy = 0, yw = 0;
+        const T = this.tex, n00 = this.paintedCell(rb, cb), n01 = this.paintedCell(rb, cb + 1), n10 = this.paintedCell(rb + 1, cb), n11 = this.paintedCell(rb + 1, cb + 1);
+        if (n00 >= 0 && n01 >= 0) { const w_ = 1.001 - fy; xx += (T[n01] - T[n00]) * w_; xy += (T[n01 + 1] - T[n00 + 1]) * w_; xw += w_; }
+        if (n10 >= 0 && n11 >= 0) { const w_ = 0.001 + fy; xx += (T[n11] - T[n10]) * w_; xy += (T[n11 + 1] - T[n10 + 1]) * w_; xw += w_; }
+        if (n00 >= 0 && n10 >= 0) { const w_ = 1.001 - fx; yx += (T[n10] - T[n00]) * w_; yy += (T[n10 + 1] - T[n00 + 1]) * w_; yw += w_; }
+        if (n01 >= 0 && n11 >= 0) { const w_ = 0.001 + fx; yx += (T[n11] - T[n01]) * w_; yy += (T[n11 + 1] - T[n01 + 1]) * w_; yw += w_; }
+        const S = this.sheet;
+        if (xw) { xx /= xw; xy /= xw; } else { xx = S; xy = 0; }
+        if (yw) { yx /= yw; yy /= yw; } else { yx = -xy; yy = xx; }
+        const lx = Math.min(1, (4 * S) / Math.max(0.001, Math.hypot(xx, xy))) * soft, ly = Math.min(1, (4 * S) / Math.max(0.001, Math.hypot(yx, yy))) * soft;
+        for (let t = 0; t < TAPS.length; t += 2) {
+          const tx = TAPS[t], ty = TAPS[t + 1];
+          const qx = dx + xx * lx * tx + yx * ly * ty, qy = dy + xy * lx * tx + yy * ly * ty, jx = Math.floor(qx), jy = Math.floor(qy), bx = qx - jx, by = qy - jy;
+          if (jx < 0 || jy < 0 || jx + 1 >= SW || jy + 1 >= SH) continue;
+          for (let k = 0; k < 4; k++) {
+            const q = ((jy + (k >> 1)) * SW + jx + (k & 1)) * 4, a = sd[q + 3] * ((k & 1) ? bx : 1 - bx) * ((k >> 1) ? by : 1 - by) / 16;
+            cr += sd[q] * a; cg += sd[q + 1] * a; cbb += sd[q + 2] * a; ca += a;
+          }
+        }
+      } else for (let k = 0; k < 4; k++) {
+        const px = ix + (k & 1), py = iy + (k >> 1);
+        const wt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay);
+        const q = (py * SW + px) * 4;
+        const a = sd[q + 3] * wt;
+        cr += sd[q] * a; cg += sd[q + 1] * a; cbb += sd[q + 2] * a; ca += a;
+      }
+      if (ca < 0.5) continue;
+      let R = cr / ca, G = cg / ca, B = cbb / ca;
+      let cover = 1;
+      if (surface) {
+        // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
+        const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
+        sampleSurface(surface, u, v, shade);
+        let k = 1, sheen = 0;
+        if (relief) {
+          sampleRelief(relief.map, u, v, rs);
+          const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
+          cover = m.cover;
+          sheen = m.sheen;
+          // opaque paint hides the surface's own pattern, keeping its light (ToolRelief.texture)
+          const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
+          shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
+          tintLight(relief.map, u, v, shade, 1 - relief.tool.texture);
+          k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
+          if (relief.tool.body > 0) {
+            k *= paintBody(coverageAt(sd, SW, SH, dx, dy - BODY_R), coverageAt(sd, SW, SH, dx, dy + BODY_R), coverageAt(sd, SW, SH, dx - BODY_R, dy), coverageAt(sd, SW, SH, dx + BODY_R, dy), relief.tool.body * bodyFade(away) * (1 - far));
+          }
+        }
+        let lr = (lin8(R) * k + sheen) * shade[0], lg = (lin8(G) * k + sheen) * shade[1], lb = (lin8(B) * k + sheen) * shade[2];
+        if (relief?.map.haze) {
+          // the air between: far paint fades towards the sky's colour at the horizon (the shader does the same)
+          const h = hazeAt(relief.map, u, v), c = relief.map.haze.color;
+          lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
+        }
+        R = srgb8(lr); G = srgb8(lg); B = srgb8(lb);
+      }
+      // Match the live shader's edge coverage.
+      const e = Math.max(0, Math.min(1, (coverage - edgeLo) / (edgeHi - edgeLo))), edge = e * e * (3 - 2 * e);
+      const q = (oy * ow + ox) * 4;
+      o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge * cover;
     }
-    octx.putImageData(img, 0, 0);
-    return { canvas: out, col: this.j0 + c0, row: this.i0 + r0, cols: pw, rows: ph, ss };
   }
+
+  /** Where a painted cell's place on the sheet is in `tex` (-1: bare, or another object). */
+  private paintedCell(r: number, c: number): number {
+    if (r < 0 || r >= this.RH || c < 0 || c >= this.RW || !this.matchesObject(r, c)) return -1;
+    const k = (r * this.RW + c) * 4;
+    return this.tex[k + 2] >= 0.5 ? k : -1;
+  }
+}
+
+/** The tool drawing's coverage (0..1) at a point of it, bilinear like the GPU's. */
+function coverageAt(sd: Uint8ClampedArray, SW: number, SH: number, x: number, y: number): number {
+  const jx = Math.floor(x), jy = Math.floor(y), bx = x - jx, by = y - jy;
+  let acc = 0;
+  for (let n = 0; n < 4; n++) {
+    const px = jx + (n & 1), py = jy + (n >> 1);
+    if (px < 0 || py < 0 || px >= SW || py >= SH) continue;
+    acc += sd[(py * SW + px) * 4 + 3] * ((n & 1) ? bx : 1 - bx) * ((n >> 1) ? by : 1 - by);
+  }
+  return acc / 255;
+}
+
+/** The photo's colour at a point (photo px), bilinear. */
+function photoAt(photo: { w: number; h: number; rgb: Uint8Array }, x: number, y: number, out: number[]): void {
+  const pw = photo.w, ph = photo.h, rgb = photo.rgb, xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf;
+  const x0 = ((xf % pw) + pw) % pw, x1 = (x0 + 1) % pw, y0 = Math.max(0, Math.min(ph - 1, yf)), y1 = Math.max(0, Math.min(ph - 1, yf + 1));
+  for (let c = 0; c < 3; c++) out[c] = (rgb[(y0 * pw + x0) * 3 + c] * (1 - fx) + rgb[(y0 * pw + x1) * 3 + c] * fx) * (1 - fy) + (rgb[(y1 * pw + x0) * 3 + c] * (1 - fx) + rgb[(y1 * pw + x1) * 3 + c] * fx) * fy;
 }
 
 /** A finished piece: its bitmap covers panorama px [col, col + cols) x [row, row + rows), ss times finer. */

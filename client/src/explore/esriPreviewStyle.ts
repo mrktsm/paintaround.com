@@ -6,18 +6,34 @@ const service = 'https://services.arcgisonline.com/ArcGIS/rest/services';
 const imageryUrl = (z: number, y: number, x: number) => `${service}/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 /** Esri's "Map data not yet available" tile: the same grey picture, byte for byte, wherever there's no imagery this close */
 const PLACEHOLDER_BYTES = 2521;
-const tileBytes = new Map<string, Promise<ArrayBuffer>>();
-const fetchTile = (z: number, y: number, x: number, signal: AbortSignal): Promise<ArrayBuffer> => {
-  const key = `${z}/${y}/${x}`;
-  let p = tileBytes.get(key);
-  if (!p) {
-    p = fetch(imageryUrl(z, y, x), { signal }).then(r => { if (!r.ok) throw new Error(`tile ${r.status}`); return r.arrayBuffer(); });
-    p.catch(() => tileBytes.delete(key));
-    tileBytes.set(key, p);
-    if (tileBytes.size > 256) tileBytes.delete(tileBytes.keys().next().value!);
-  }
-  return p;
-};
+interface Download { bytes: Promise<ArrayBuffer>; wanted: number; done: boolean; stop: AbortController }
+const downloads = new Map<string, Download>();
+function download(key: string, url: string): Download {
+  const stop = new AbortController();
+  const d: Download = {
+    wanted: 0, done: false, stop,
+    bytes: fetch(url, { signal: stop.signal }).then(r => { if (!r.ok) throw new Error(`tile ${r.status}`); return r.arrayBuffer(); }),
+  };
+  d.bytes.then(() => { d.done = true; }, () => { if (downloads.get(key) === d) downloads.delete(key); });
+  downloads.set(key, d);
+  if (downloads.size > 256) downloads.delete(downloads.keys().next().value!);
+  return d;
+}
+/** A tile's bytes. The same one gets asked for more than once (by two layers, or by finer tiles with nothing
+ * of their own): it's one download, called off only when nobody wants it any more. */
+const fetchTile = (z: number, y: number, x: number, signal: AbortSignal) => new Promise<ArrayBuffer>((resolve, reject) => {
+  if (signal.aborted) { reject(signal.reason); return; }
+  const key = `${z}/${y}/${x}`, d = downloads.get(key) ?? download(key, imageryUrl(z, y, x));
+  d.wanted++;
+  const giveUp = () => {
+    reject(signal.reason);
+    if (--d.wanted > 0 || d.done) return;
+    if (downloads.get(key) === d) downloads.delete(key);
+    d.stop.abort();
+  };
+  signal.addEventListener('abort', giveUp, { once: true });
+  d.bytes.then(resolve, reject).finally(() => signal.removeEventListener('abort', giveUp));
+});
 /**
  * Imagery tiles, but where Esri has nothing this close (out in the countryside, zoomed in) the nearest
  * coarser tile that does have imagery, enlarged, rather than a grey "Map data not yet available" (Dec 2026).
@@ -56,6 +72,14 @@ export const ESRI_PREVIEW_STYLE: StyleSpecification = {
       tileSize: 256,
       maxzoom: 3,
     },
+    // and close up a few nearer ones: rising out of a place outran the detailed tiles, and the map had
+    // bare patches in it (Dec 2026)
+    'esri-underlay': {
+      type: 'raster',
+      tiles: imageryTiles,
+      tileSize: 256,
+      maxzoom: 14,
+    },
     'esri-imagery': {
       type: 'raster',
       tiles: imageryTiles,
@@ -66,6 +90,7 @@ export const ESRI_PREVIEW_STYLE: StyleSpecification = {
   },
   layers: [
     { id: 'esri-overview', type: 'raster', source: 'esri-overview', paint: { 'raster-fade-duration': 0 } },
+    { id: 'esri-underlay', type: 'raster', source: 'esri-underlay', minzoom: 13.5, paint: { 'raster-fade-duration': 0 } },
     { id: 'esri-imagery', type: 'raster', source: 'esri-imagery', paint: { 'raster-fade-duration': 0 } },
   ],
 };

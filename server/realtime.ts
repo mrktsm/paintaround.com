@@ -1,49 +1,69 @@
 /**
  * Live drawing relay. One room per panorama; relays cursors and strokes to everyone else in the
- * room and keeps the room's finished strokes in memory (nothing touches disk) so people who come
- * later see what's been drawn. Drawings stay as long as the server runs (a restart clears them),
- * within a total memory budget. Also serves previews with the drawings on them (server/previews).
+ * room and keeps the room's finished strokes in memory (saved every little while, server/snapshots),
+ * so people who come later see what's been drawn, within a total memory budget. Also serves previews
+ * with the drawings on them (server/previews).
  *
  * Run:  node server/realtime.ts           (Node 23.6+, types stripped natively)
  * Settings: .env.example
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { drawingsChanged, getPreview, previewManifest, schedulePreview } from './previews.ts';
-import { isPlace, placeNamed, placePage, sharePicture } from './share.ts';
+import { canDrawAt, isPlace, placeNamed, placePage, sharePicture } from './share.ts';
 import { PaintLayer } from './layer.ts';
+import { LiveFeed, toAll } from './live.ts';
+import { imagePixels, isColor, isNum, isStr, isUV, strokePixels, TOOLS } from './validate.ts';
 import { seededPlaces, seedTiles } from './seeds.ts';
 import { loadSnapshots, saveSnapshot, SNAPSHOT_DIR, type Great, type SavedStroke } from './snapshots.ts';
 import { alertFlagged, alertGood } from './alerts.ts';
-import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Verdict } from './moderation.ts';
+import { LOG_ONLY, MODERATION_ON, moderate, splitDrawings, type Pair, type Verdict } from './moderation.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { parseAt } from '../shared/shareView.ts';
 import { LIMITS, PEER_COLORS, type ClientMessage, type FinishedStroke, type Peer, type ServerMessage } from '../shared/realtime.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
-    .split(',').map(s => s.trim()).filter(Boolean),
-);
+const ALLOWED_ORIGINS = new Set((process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean));
+/** Without that setting this is a dev server: any port on this machine (Vite takes another when 5173 is busy). */
+const mayConnect = (origin: string) => ALLOWED_ORIGINS.has(origin) || (!process.env.ALLOWED_ORIGINS && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
 
 interface Client {
   ws: WebSocket;
   peer: Peer;
   room: Room | null;
   alive: boolean;
+  /** still to be sent to them when that was last looked at (a slow connection isn't a dead one) */
+  behind: number;
   tokens: number;
   lastRefill: number;
-  strokeTimes: number[];
+  /** when they came into a place, and what they drew (pixels), in the last minute */
+  joins: number[];
+  drew: { at: number; pixels: number }[];
   /** this browser's lasting id, scrambled (it says it on join; not a person: anyone can make a new one) */
   artist?: string;
 }
 
-interface Drawn { stroke: FinishedStroke; bytes: number; added: number; author: string; mod: 'pending' | 'ok' | 'hold' }
+interface Drawn {
+  stroke: FinishedStroke;
+  bytes: number;
+  pixels: number;
+  added: number;
+  author: string;
+  /** the author's browser (Client.artist): still them after their connection dropped */
+  artist?: string;
+  mod: 'pending' | 'ok' | 'hold';
+  /** checks that got no usable answer about this stroke */
+  unclear?: number;
+}
 
 interface Room {
   id: string;
   clients: Set<Client>;
+  /** what they're doing right now */
+  live: LiveFeed;
+  /** people who came when it was full: the first gets in when someone leaves */
+  waiting: Set<Client>;
   /**
    * fresh strokes, oldest first (undo / erase still work on these). mod: 'pending' until the
    * author's batch has been checked; only 'ok' strokes get baked into the layer or shown in
@@ -54,6 +74,8 @@ interface Room {
   layer: PaintLayer;
   flattening: boolean;
   bytes: number;
+  /** its separate strokes, unpacked: what they take up for everyone looking at them */
+  pixels: number;
   /** last time someone drew or erased here (oldest rooms give way when memory runs short) */
   touched: number;
   /** when the newest stroke everyone sees was drawn, also once it's baked into the layer (0: none yet) */
@@ -64,10 +86,29 @@ interface Room {
   artists: string[];
 }
 
+/** People drawing in one place together (lower only in tests). */
+const PEERS_PER_ROOM = Number(process.env.PEERS_PER_ROOM ?? LIMITS.maxPeersPerRoom);
+const JOINS_PER_MINUTE = 40;
+/** Connections at once, in all and from one address (an office or a school can share one). */
+const MAX_CONNECTIONS = 3000, MAX_PER_ADDRESS = 60;
 /** Browsers remembered per place as having drawn there (the most recent ones). */
 const MAX_ARTISTS = 200;
 /** Strokes older than this get flattened into the room's paint layer. */
 const FLATTEN_AFTER_MS = Number(process.env.FLATTEN_AFTER_MS ?? 3 * 60_000);
+/**
+ * A busy place doesn't wait that long: everyone who comes has to load its separate strokes one by one.
+ * From this many on, the ones older than `after` go into the layer.
+ */
+const BUSY = [
+  { strokes: 500, bytes: 20 * 1024 ** 2, pixels: 100e6, after: Math.min(5_000, FLATTEN_AFTER_MS) },
+  { strokes: 120, bytes: 4 * 1024 ** 2, pixels: 30e6, after: Math.min(45_000, FLATTEN_AFTER_MS) },
+];
+/** Strokes baked at a time: live drawing gets its turn in between. */
+const BAKE_AT_ONCE = 60;
+/** A place never has more separate strokes than this (only if they can't be checked as fast as they come). */
+const FULL = { strokes: 1500, bytes: 64 * 1024 ** 2, pixels: 250e6 };
+const over = (room: Room, most: { strokes: number; bytes: number; pixels: number }) =>
+  room.strokes.size > most.strokes || room.bytes - room.layer.bytes > most.bytes || room.pixels > most.pixels;
 /** Finished strokes each person may send a minute (raised only for local scripted painting). */
 const STROKES_PER_MINUTE = Number(process.env.STROKES_PER_MINUTE ?? LIMITS.finishedStrokesPerMinute);
 
@@ -83,25 +124,40 @@ function drawnAt(room: Room): number {
   return t;
 }
 const roomDrawings = (room: Room) => () => ({ layer: room.layer, strokes: [...room.strokes.values()].filter(shown).map(s => s.stroke) });
+/** A stroke leaves the room: erased, taken down, or in the paint layer now. */
+function drop(room: Room, id: string): Drawn | undefined {
+  const s = room.strokes.get(id);
+  if (!s) return;
+  room.strokes.delete(id);
+  room.bytes -= s.bytes;
+  room.pixels -= s.pixels;
+  totalBytes -= s.bytes;
+  return s;
+}
+function put(room: Room, s: Drawn) {
+  room.strokes.set(s.stroke.id, s);
+  room.bytes += s.bytes;
+  room.pixels += s.pixels;
+  totalBytes += s.bytes;
+}
+/** Too much waiting in this place: the oldest stroke goes of whoever has the most here. */
+function trimRoom(room: Room) {
+  while (over(room, FULL)) {
+    const count = new Map<string, number>();
+    for (const s of room.strokes.values()) count.set(s.author, (count.get(s.author) ?? 0) + 1);
+    const [most] = [...count].reduce((a, b) => (b[1] > a[1] ? b : a));
+    drop(room, [...room.strokes.values()].find(s => s.author === most)!.stroke.id);
+  }
+}
+/** Too much in all: the oldest separate strokes go, of the place nobody drew in for longest. Never a paint layer: that's what people made there. */
 function trimMemory(keep: Room) {
   while (totalBytes > TOTAL_STROKE_BYTES) {
     let oldest: Room | null = null;
-    for (const r of rooms.values()) if (r !== keep && (r.strokes.size || r.layer.bytes) && (!oldest || r.touched < oldest.touched)) oldest = r;
+    for (const r of rooms.values()) if (r !== keep && r.strokes.size && (!oldest || r.touched < oldest.touched)) oldest = r;
     const victim = oldest ?? keep;
     const first = victim.strokes.keys().next();
-    if (first.done) {
-      // only a paint layer left: the least recently drawn place loses it
-      if (!victim.layer.bytes) return;
-      totalBytes -= victim.layer.bytes;
-      victim.bytes -= victim.layer.bytes;
-      victim.layer.clear();
-      schedulePreview(victim.id, roomDrawings(victim));
-      continue;
-    }
-    const s = victim.strokes.get(first.value)!;
-    victim.strokes.delete(first.value);
-    victim.bytes -= s.bytes;
-    totalBytes -= s.bytes;
+    if (first.done) return;
+    drop(victim, first.value);
     schedulePreview(victim.id, roomDrawings(victim));
   }
 }
@@ -118,7 +174,8 @@ const SNAPSHOT_EVERY_MS = Number(process.env.SNAPSHOT_EVERY_MS ?? 60_000);
  * place's seed drawing (seeds.ts), otherwise empty. (A saved place has its seed baked in already.)
  */
 function newRoom(id: string): Room {
-  const room: Room = { id, clients: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, touched: Date.now(), drawn: 0, great: {}, artists: [] };
+  const clients = new Set<Client>();
+  const room: Room = { id, clients, live: new LiveFeed(clients), waiting: new Set(), strokes: new Map(), layer: new PaintLayer(), flattening: false, bytes: 0, pixels: 0, touched: Date.now(), drawn: 0, great: {}, artists: [] };
   const snapshot = saved.get(id);
   saved.delete(id); // used once: a room made again later (it emptied) starts fresh
   const tiles = snapshot?.tiles ?? seedTiles(id);
@@ -127,21 +184,19 @@ function newRoom(id: string): Room {
   room.artists = [...snapshot?.artists ?? []];
   if (tiles) room.layer.load(tiles);
   room.bytes += room.layer.bytes;
+  totalBytes += room.layer.bytes;
   for (const s of snapshot?.strokes ?? []) {
-    const bytes = s.stroke.image.length;
-    room.strokes.set(s.stroke.id, { stroke: s.stroke, bytes, added: s.added, author: s.author, mod: s.mod });
-    room.bytes += bytes;
+    put(room, { ...s, bytes: s.stroke.image.length, pixels: imagePixels(s.stroke.image) ?? 0, mod: s.mod === 'pending' && !MODERATION_ON ? 'ok' : s.mod });
+    if (s.mod === 'pending' && MODERATION_ON) scheduleModeration(room, s.author);
   }
-  totalBytes += room.bytes;
   return room;
 }
 
 // ── snapshots: save what changed, so a restart doesn't wipe the drawings ──
-/** What each place looked like when it was last saved (tile versions + checked strokes). */
+/** What each place looked like when it was last saved (tile versions + separate strokes). */
 const lastSaved = new Map<string, string>();
-const keptStrokes = (room: Room) => [...room.strokes.values()].filter((s): s is Drawn & { mod: 'ok' | 'hold' } => s.mod !== 'pending');
 const signature = (room: Room) =>
-  [...room.layer.tiles].map(([k, t]) => `${k}:${t.version}`).sort().join(',') + '|' + keptStrokes(room).map(s => `${s.stroke.id}:${s.mod}`).join(',') +
+  [...room.layer.tiles].map(([k, t]) => `${k}:${t.version}`).sort().join(',') + '|' + [...room.strokes.values()].map(s => `${s.stroke.id}:${s.mod}`).join(',') +
   `|${room.great.months ?? ''},${room.great.exceptional ?? ''},${room.artists.length},${room.artists.at(-1) ?? ''}`;
 /** Only its seed, untouched: nothing to save (a newer seed from the repo then takes effect on restart). */
 function onlySeed(room: Room): boolean {
@@ -162,7 +217,7 @@ async function saveChanged(): Promise<void> {
     for (const room of rooms.values()) {
       const sig = onlySeed(room) ? '' : signature(room);
       if (lastSaved.get(room.id) === sig || (!lastSaved.has(room.id) && sig === '|')) continue;
-      const strokes: SavedStroke[] = sig ? keptStrokes(room).map(s => ({ stroke: s.stroke, added: s.added, author: s.author, mod: s.mod })) : [];
+      const strokes: SavedStroke[] = sig ? [...room.strokes.values()].map(({ stroke, added, author, artist, mod }) => ({ stroke, added, author, artist, mod })) : [];
       await saveSnapshot(room.id, sig ? room.layer.tiles : new Map(), strokes, sig ? drawnAt(room) : 0, { great: room.great, artists: room.artists });
       lastSaved.set(room.id, sig);
     }
@@ -182,65 +237,56 @@ const clients = new Set<Client>();
 const send = (c: Client, msg: ServerMessage) => {
   if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
 };
-const broadcast = (room: Room, from: Client, msg: ServerMessage) => {
-  const data = JSON.stringify(msg);
-  for (const c of room.clients) if (c !== from && c.ws.readyState === c.ws.OPEN) c.ws.send(data);
+/** To everyone in the room (but them), after everything that happened before it. */
+const broadcast = (room: Room, msg: ServerMessage, except?: Client) => {
+  room.live.flush();
+  toAll(room.clients, msg, except);
 };
 
 function leave(c: Client) {
   const room = c.room;
   if (!room) return;
-  room.clients.delete(c);
   c.room = null;
+  if (room.waiting.delete(c)) return;
+  room.clients.delete(c);
+  room.live.left(c.peer.id);
   // the room (and its drawings) stays when the last person leaves; only empty rooms are dropped
   if (room.clients.size === 0 && room.strokes.size === 0 && room.layer.tiles.size === 0) rooms.delete(room.id);
-  else if (room.clients.size) broadcast(room, c, { t: 'peer_leave', id: c.peer.id });
+  else if (room.clients.size) broadcast(room, { t: 'peer_leave', id: c.peer.id });
+  const next = room.waiting.values().next().value;
+  if (next) { room.waiting.delete(next); next.room = null; join(next, room.id, next.peer.color); }
+}
+
+/** What someone who comes now sees. What still isn't checked by the time it would be in the layer isn't shown to them. */
+function look(room: Room) {
+  const late = Date.now() - FLATTEN_AFTER_MS;
+  return {
+    room: room.id,
+    strokes: [...room.strokes.values()].filter(s => s.mod !== 'pending' || s.added > late).map(s => s.stroke),
+    ...(room.layer.tiles.size ? { layer: room.layer.manifest() } : {}),
+  };
 }
 
 function join(c: Client, roomId: string, preferred?: string) {
-  if (c.room?.id === roomId) return;
-  leave(c);
+  leave(c); // (also when it's the same place: they left and came back before the connection closed)
   let room = rooms.get(roomId);
-  if (room && room.clients.size >= LIMITS.maxPeersPerRoom) return send(c, { t: 'error', reason: 'room_full' });
   if (!room) rooms.set(roomId, (room = newRoom(roomId)));
+  if (room.clients.size >= PEERS_PER_ROOM) {
+    if (preferred) c.peer.color = preferred;
+    room.waiting.add(c);
+    c.room = room;
+    return send(c, { t: 'full', ...look(room) });
+  }
   // keep the person's own colour unless someone in the room already has it
   const taken = new Set([...room.clients].map(o => o.peer.color));
-  const wanted = preferred && (PEER_COLORS as readonly string[]).includes(preferred) ? preferred : c.peer.color;
+  const wanted = preferred ?? c.peer.color;
   const start = Math.max(0, PEER_COLORS.indexOf(wanted as (typeof PEER_COLORS)[number]));
   c.peer.color = wanted;
   for (let k = 0; k < PEER_COLORS.length && taken.has(c.peer.color); k++) c.peer.color = PEER_COLORS[(start + 1 + k) % PEER_COLORS.length];
   room.clients.add(c);
   c.room = room;
-  send(c, {
-    t: 'welcome', you: c.peer.id, room: roomId,
-    peers: [...room.clients].filter(o => o !== c).map(o => o.peer),
-    strokes: [...room.strokes.values()].map(s => s.stroke),
-    ...(room.layer.tiles.size ? { layer: room.layer.manifest() } : {}),
-  });
-  broadcast(room, c, { t: 'peer_join', peer: c.peer });
-}
-
-// ── validation: trust nothing from the wire ──
-const isNum = (x: unknown, lo = -Infinity, hi = Infinity): x is number => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
-const isStr = (x: unknown, max: number): x is string => typeof x === 'string' && x.length > 0 && x.length <= max;
-const isColor = (x: unknown) => isStr(x, 64) && /^(#[0-9a-fA-F]{3,8}|rainbow|hsla?\([\d.,%\s]+\))$/.test(x as string);
-const TOOLS = new Set(['pencil', 'marker', 'crayon', 'fountainPen', 'watercolor']);
-const isUV = (m: { u?: unknown; v?: unknown }) => isNum(m.u, -2, 3) && isNum(m.v, -0.5, 1.5);
-
-function validStroke(s: unknown): s is FinishedStroke {
-  const x = s as FinishedStroke;
-  if (!x || !isStr(x.id, 64) || !isStr(x.image, LIMITS.maxMessageBytes)) return false;
-  if (!/^data:image\/(webp|png);base64,/.test(x.image)) return false;
-  if (!isNum(x.gridRows, 1, 64) || !isNum(x.gridCols, 1, 64)) return false;
-  if (!isNum(x.srcWidth, 1, 16384) || !isNum(x.srcHeight, 1, 16384) || !isNum(x.referenceFov, 1, 180)) return false;
-  if (!Array.isArray(x.gridBasic) || x.gridBasic.length !== x.gridRows + 1) return false;
-  for (const row of x.gridBasic) {
-    if (!Array.isArray(row) || row.length !== x.gridCols + 1) return false;
-    for (const p of row) if (!Array.isArray(p) || !isNum(p[0], -2, 3) || !isNum(p[1], -0.5, 1.5)) return false;
-  }
-  if (x.toolType !== undefined && !TOOLS.has(x.toolType)) return false;
-  if (x.strokeGroup !== undefined && !isNum(x.strokeGroup)) return false;
-  return typeof x.isRainbow === 'boolean';
+  send(c, { t: 'welcome', you: c.peer.id, peers: [...room.clients].filter(o => o !== c).map(o => o.peer), ...look(room) });
+  broadcast(room, { t: 'peer_join', peer: c.peer }, c);
 }
 
 function allow(c: Client): boolean {
@@ -253,29 +299,35 @@ function allow(c: Client): boolean {
 }
 
 function handle(c: Client, raw: string) {
+  if (!allow(c)) return;
   let m: ClientMessage;
   try { m = JSON.parse(raw); } catch { return; }
-  if (!m || typeof m !== 'object' || !allow(c)) return;
+  if (!m || typeof m !== 'object') return;
+  const now = Date.now();
   if (m.t === 'join') {
+    // (each one gets everything that's drawn there)
+    c.joins = c.joins.filter(t => now - t < 60_000);
+    if (c.joins.length >= JOINS_PER_MINUTE) return;
+    c.joins.push(now);
     if (typeof m.me === 'string' && /^[\w-]{16,64}$/.test(m.me)) c.artist = createHash('sha256').update(`paintaround:${m.me}`).digest('base64url').slice(0, 16);
-    if (isStr(m.room, 128) && /^[\w.-]+$/.test(m.room)) join(c, m.room, typeof m.color === 'string' ? m.color : undefined);
+    if (isStr(m.room, 128) && canDrawAt(m.room)) join(c, m.room, PEER_COLORS.find(p => p === m.color));
     return;
   }
   const room = c.room;
-  if (!room) return;
+  if (!room?.clients.has(c)) return;
   const from = c.peer.id;
   switch (m.t) {
     case 'cursor':
       if (isUV(m) && isNum(m.radius, 0, 1) && (m.paint === null || isColor(m.paint)))
-        broadcast(room, c, { t: 'cursor', u: m.u, v: m.v, radius: m.radius, paint: m.paint, from });
+        room.live.add({ t: 'cursor', u: short(m.u), v: short(m.v), radius: short(m.radius), paint: m.paint, from });
       return;
     case 'cursor_hide':
     case 'stroke_end':
-      broadcast(room, c, { t: m.t, from });
+      room.live.add({ t: m.t, from });
       return;
     case 'stroke_start':
       if (isUV(m) && isColor(m.color) && isNum(m.lineWidth, 0, 200) && TOOLS.has(m.toolType) && isNum(m.fov, 1, 180))
-        broadcast(room, c, {
+        room.live.add({
           t: 'stroke_start', color: m.color, lineWidth: m.lineWidth, toolType: m.toolType, u: m.u, v: m.v, fov: m.fov, from,
           ...(isNum(m.group) ? { group: m.group } : {}),
           ...(Number.isInteger(m.seed) && isNum(m.seed, 0, 2 ** 32) ? { seed: m.seed } : {}),
@@ -287,62 +339,56 @@ function handle(c: Client, raw: string) {
       if (isUV(m)) {
         const pts = Array.isArray(m.pts) && m.pts.length <= 4 * 128 && m.pts.length % 4 === 0
           && m.pts.every(x => isNum(x, -1e5, 1e5)) ? m.pts : undefined;
-        broadcast(room, c, { t: 'stroke_point', u: m.u, v: m.v, ...(pts ? { pts } : {}), from });
+        room.live.add({ t: 'stroke_point', u: m.u, v: m.v, ...(pts ? { pts } : {}), from });
       }
       return;
     case 'stroke_done': {
-      if (!validStroke(m.stroke)) return;
-      const now = Date.now();
-      c.strokeTimes = c.strokeTimes.filter(t => now - t < 60_000);
-      if (c.strokeTimes.length >= STROKES_PER_MINUTE) return;
-      c.strokeTimes.push(now);
-      const stroke = m.stroke;
-      const bytes = stroke.image.length;
+      const stroke = m.stroke, pixels = strokePixels(stroke);
+      if (!pixels) return;
       const old = room.strokes.get(stroke.id);
-      if (old) { room.bytes -= old.bytes; totalBytes -= old.bytes; }
-      room.strokes.delete(stroke.id); // re-insert = newest (redo)
-      room.strokes.set(stroke.id, { stroke, bytes, added: now, author: from, mod: MODERATION_ON ? 'pending' : 'ok' });
+      if (old && !isTheirs(old, c)) return;
+      c.drew = c.drew.filter(d => now - d.at < 60_000);
+      if (c.drew.length >= STROKES_PER_MINUTE || c.drew.reduce((sum, d) => sum + d.pixels, pixels) > LIMITS.strokePixelsPerMinute) return;
+      c.drew.push({ at: now, pixels });
+      drop(room, stroke.id); // re-insert = newest (redo)
+      put(room, { stroke, bytes: stroke.image.length, pixels, added: now, author: from, artist: c.artist, mod: MODERATION_ON ? 'pending' : 'ok' });
       if (c.artist && room.artists.at(-1) !== c.artist) {
         room.artists = [...room.artists.filter(a => a !== c.artist), c.artist].slice(-MAX_ARTISTS);
       }
       if (MODERATION_ON) scheduleModeration(room, from);
-      room.bytes += bytes;
-      totalBytes += bytes;
       room.touched = now;
-      // drop the oldest strokes beyond the room's memory budget
-      for (const [id, s] of room.strokes) {
-        if (room.strokes.size <= LIMITS.maxStrokesPerRoom && room.bytes <= LIMITS.maxRoomStrokeBytes) break;
-        room.strokes.delete(id);
-        room.bytes -= s.bytes;
-        totalBytes -= s.bytes;
-      }
+      trimRoom(room);
       trimMemory(room);
-      broadcast(room, c, { t: 'stroke_done', stroke, from });
+      broadcast(room, { t: 'stroke_done', stroke, from }, c);
       schedulePreview(room.id, roomDrawings(room));
       return;
     }
     case 'erase': {
       if (!Array.isArray(m.ids)) return;
-      const ids = m.ids.filter(id => isStr(id, 64)).slice(0, 500);
-      for (const id of ids) {
-        const s = room.strokes.get(id);
-        if (s) { room.bytes -= s.bytes; totalBytes -= s.bytes; room.strokes.delete(id); }
-      }
-      if (ids.length) {
-        room.touched = Date.now();
-        broadcast(room, c, { t: 'erase', ids, from });
-        schedulePreview(room.id, roomDrawings(room));
-      }
+      const ids = m.ids.filter(id => isStr(id, 64)).slice(0, 500).filter(id => { const s = room.strokes.get(id); return !s || isTheirs(s, c); });
+      if (!ids.length) return;
+      for (const id of ids) drop(room, id);
+      room.touched = now;
+      broadcast(room, { t: 'erase', ids, from }, c);
+      schedulePreview(room.id, roomDrawings(room));
       return;
     }
   }
 }
+/** Only your own strokes can be erased or drawn again (their ids are no secret). */
+const isTheirs = (s: Drawn, c: Client) => s.author === c.peer.id || (!!s.artist && s.artist === c.artist);
+/** A position to about the pixel: cursors are most of what's sent, and long numbers most of that. */
+const short = (x: number) => Math.round(x * 1e6) / 1e6;
 
 // ── moderation: once a person stops drawing in a place, their new strokes get checked ──
 /** wait this long after a person's last stroke in a place before checking their batch */
 const QUIET_MS = Number(process.env.MODERATION_QUIET_MS ?? 20_000);
 /** but never longer than this after their first unchecked stroke (someone who never pauses) */
 const MAX_WAIT_MS = Number(process.env.MODERATION_MAX_WAIT_MS ?? 60_000);
+/** couldn't be checked: try again after this long */
+const RETRY_MS = Number(process.env.MODERATION_RETRY_MS ?? 30_000);
+/** this many checks without a usable answer about a drawing: in doubt, so it comes down */
+const MAX_UNCLEAR = 3;
 const modTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** when a person's oldest unchecked stroke in a place was drawn */
 const modFirst = new Map<string, number>();
@@ -355,12 +401,12 @@ interface Held { id: string; room: string; stroke: FinishedStroke; at: number; v
 const held = new Map<string, Held>();
 const MAX_HELD = 2000;
 
-function scheduleModeration(room: Room, author: string) {
+function scheduleModeration(room: Room, author: string, after = QUIET_MS) {
   const key = `${room.id}\n${author}`;
   const now = Date.now();
   if (!modFirst.has(key)) modFirst.set(key, now);
   // (not pushed back further once the longest wait is reached, however fast they draw)
-  const wait = Math.max(0, Math.min(QUIET_MS, modFirst.get(key)! + MAX_WAIT_MS - now));
+  const wait = Math.max(0, Math.min(after, modFirst.get(key)! + MAX_WAIT_MS - now));
   clearTimeout(modTimers.get(key));
   modTimers.set(key, setTimeout(() => { modTimers.delete(key); void runModeration(room, author); }, wait));
 }
@@ -387,21 +433,10 @@ async function checkBatch(room: Room, author: string, batch: Drawn[]): Promise<v
       // their own earlier strokes count (half now, half later), unless already flagged; nobody else's do
       const own = [...room.strokes.values()].filter(s => s.author === author && !strokes.has(s.stroke) && !held.has(s.stroke.id)).map(s => s.stroke);
       const outcome = await moderate(room.id, drawing, own);
-      const ids: string[] = [];
-      for (const s of batch) {
-        const id = s.stroke.id;
-        if (!strokes.has(s.stroke) || room.strokes.get(id) !== s) continue; // erased (or redone) while checking
-        if (outcome.action === 'allow') { s.mod = 'ok'; continue; }
-        if (outcome.action === 'hold') { s.mod = LOG_ONLY ? 'ok' : 'hold'; ids.push(id); continue; }
-        held.set(id, { id, room: room.id, stroke: s.stroke, at: Date.now(), verdict: outcome.verdict, removed: !LOG_ONLY, picture: outcome.pictures.inContext });
-        if (held.size > MAX_HELD) held.delete(held.keys().next().value!);
-        ids.push(id);
-        if (LOG_ONLY) { s.mod = 'ok'; continue; }
-        room.strokes.delete(id);
-        room.bytes -= s.bytes;
-        totalBytes -= s.bytes;
-      }
+      const now = batch.filter(s => strokes.has(s.stroke) && room.strokes.get(s.stroke.id) === s); // (not erased or redone while checking)
+      if (outcome.action === 'wait') { putOff(room, author, now, outcome.unclear, outcome.pictures); continue; }
       if (outcome.action === 'allow') {
+        for (const s of now) s.mod = 'ok';
         const good = outcome.verdict?.lifespan;
         if (outcome.pictures && (good === 'months' || good === 'exceptional')) {
           room.great[good] = Date.now();
@@ -409,23 +444,48 @@ async function checkBatch(room: Room, author: string, batch: Drawn[]): Promise<v
         }
         continue;
       }
-      if (!ids.length) continue;
-      const v = outcome.verdict;
-      const did = outcome.action === 'hold' ? (LOG_ONLY ? 'would hold off the map' : 'held off the map') : (LOG_ONLY ? 'would remove' : 'removed');
-      console.log(`[moderation] ${room.id}: ${did} ${ids.length} stroke(s) (${v.category}/${v.confidence})`); // the reason can quote what was written: memory and alert only, never the log
-      void alertFlagged({ place: room.id, did, strokes: ids.length, category: v.category, reason: v.reason, pictures: outcome.pictures });
-      if (outcome.action === 'remove' && !LOG_ONLY) {
-        // gone for everyone else; the author still sees it (no fight with the filter)
-        const msg = JSON.stringify({ t: 'erase', ids, from: 'moderation' } satisfies ServerMessage);
-        for (const c of room.clients) if (c.peer.id !== author && c.ws.readyState === c.ws.OPEN) c.ws.send(msg);
-      }
+      if (outcome.action === 'remove') { takeDown(room, author, now, outcome.verdict, outcome.pictures); continue; }
+      for (const s of now) s.mod = LOG_ONLY ? 'ok' : 'hold';
+      if (now.length) tell(room, LOG_ONLY ? 'would hold off the map' : 'held off the map', now.length, outcome.verdict, outcome.pictures);
     }
-    schedulePreview(room.id, roomDrawings(room));
   } catch (e) {
-    // never leave strokes stuck unchecked: anything unexpected means they stay
-    console.warn(`[moderation] ${room.id}: ${(e as Error).message}; allowing`);
-    for (const s of batch) if (s.mod === 'pending') s.mod = 'ok';
+    console.warn(`[moderation] ${room.id}: ${(e as Error).message}`);
+    putOff(room, author, batch.filter(s => s.mod === 'pending' && room.strokes.get(s.stroke.id) === s), true);
   }
+  schedulePreview(room.id, roomDrawings(room));
+}
+
+/** Take strokes down: gone for everyone else. The author still sees them (no fight with the filter). */
+function takeDown(room: Room, author: string, strokes: Drawn[], verdict: Verdict, pictures?: Pair) {
+  if (!strokes.length) return;
+  for (const s of strokes) {
+    held.set(s.stroke.id, { id: s.stroke.id, room: room.id, stroke: s.stroke, at: Date.now(), verdict, removed: !LOG_ONLY, picture: pictures?.inContext ?? '' });
+    if (held.size > MAX_HELD) held.delete(held.keys().next().value!);
+    if (LOG_ONLY) s.mod = 'ok';
+    else drop(room, s.stroke.id);
+  }
+  tell(room, LOG_ONLY ? 'would remove' : 'removed', strokes.length, verdict, pictures);
+  if (LOG_ONLY) return;
+  room.live.flush();
+  toAll([...room.clients].filter(c => c.peer.id !== author), { t: 'erase', ids: strokes.map(s => s.stroke.id), from: 'moderation' } satisfies ServerMessage);
+}
+
+function tell(room: Room, did: string, strokes: number, v: Verdict, pictures?: Pair) {
+  console.log(`[moderation] ${room.id}: ${did} ${strokes} stroke(s) (${v.category}/${v.confidence})`); // the reason can quote what was written: memory and alert only, never the log
+  if (pictures) void alertFlagged({ place: room.id, did, strokes, category: v.category, reason: v.reason, pictures });
+}
+
+/**
+ * These couldn't be checked: they stay as they are (unchecked strokes aren't on the map, don't get into the
+ * layer, and people who come later don't see them) and get checked again. Not if it's the drawing itself
+ * that can't be judged, time after time: then it comes down.
+ */
+function putOff(room: Room, author: string, strokes: Drawn[], unclear: boolean, pictures?: Pair) {
+  if (LOG_ONLY) { for (const s of strokes) s.mod = 'ok'; return; }
+  if (unclear) for (const s of strokes) s.unclear = (s.unclear ?? 0) + 1;
+  const hopeless = strokes.filter(s => (s.unclear ?? 0) >= MAX_UNCLEAR);
+  takeDown(room, author, hopeless, { decision: 'remove', category: 'other', confidence: 'low', reason: 'could not be judged' }, pictures);
+  if (strokes.length > hopeless.length) scheduleModeration(room, author, RETRY_MS);
 }
 
 /** A shared link's picture waits this long at most for the newest drawings to be checked. */
@@ -458,51 +518,47 @@ function restore(id: string): boolean {
   held.delete(id);
   let room = rooms.get(h.room);
   if (!room) rooms.set(h.room, (room = newRoom(h.room)));
-  const bytes = h.stroke.image.length;
-  room.strokes.set(id, { stroke: h.stroke, bytes, added: Date.now(), author: 'restore', mod: 'ok' });
-  room.bytes += bytes;
-  totalBytes += bytes;
-  const msg = JSON.stringify({ t: 'stroke_done', stroke: h.stroke, from: 'moderation' } satisfies ServerMessage);
-  for (const c of room.clients) if (c.ws.readyState === c.ws.OPEN) c.ws.send(msg);
+  put(room, { stroke: h.stroke, bytes: h.stroke.image.length, pixels: imagePixels(h.stroke.image) ?? 0, added: Date.now(), author: 'restore', mod: 'ok' });
+  broadcast(room, { t: 'stroke_done', stroke: h.stroke, from: 'moderation' });
   schedulePreview(room.id, roomDrawings(room));
   return true;
 }
 
-// ── flattening: strokes older than FLATTEN_AFTER_MS are baked into the room's paint layer ──
+// ── flattening: strokes older than FLATTEN_AFTER_MS are baked into the room's paint layer (sooner in a busy place) ──
+/** The next strokes to go into the layer, oldest first. Only checked ones: the others wait for moderation. */
+function due(room: Room): Drawn[] {
+  const cutoff = Date.now() - (BUSY.find(b => over(room, b))?.after ?? FLATTEN_AFTER_MS);
+  return [...room.strokes.values()].filter(s => s.added <= cutoff && s.mod === 'ok').slice(0, BAKE_AT_ONCE);
+}
 async function flatten(room: Room) {
   if (room.flattening) return;
-  const cutoff = Date.now() - FLATTEN_AFTER_MS;
-  // only checked strokes are baked (pending ones wait for moderation)
-  const due = [...room.strokes.entries()].filter(([, s]) => s.added <= cutoff && s.mod === 'ok');
-  if (!due.length) return;
   room.flattening = true;
   try {
-    const before = room.layer.bytes;
-    const tiles = await room.layer.bake(due.map(([, s]) => s.stroke));
-    // a stroke erased while baking would wrongly stay in the layer: rare; drop it from the list
-    const ids: string[] = [];
-    for (const [id, s] of due) {
-      if (!room.strokes.has(id)) continue;
-      room.strokes.delete(id);
-      room.bytes -= s.bytes;
-      totalBytes -= s.bytes;
-      room.drawn = Math.max(room.drawn, s.added);
-      ids.push(id);
+    for (let next = due(room); next.length; next = due(room)) {
+      const before = room.layer.bytes;
+      const tiles = await room.layer.bake(next.map(s => s.stroke));
+      // (one erased while baking wrongly stays in the layer: rare)
+      const ids: string[] = [];
+      for (const s of next) {
+        if (room.strokes.get(s.stroke.id) !== s) continue;
+        drop(room, s.stroke.id);
+        room.drawn = Math.max(room.drawn, s.added);
+        ids.push(s.stroke.id);
+      }
+      const grew = room.layer.bytes - before;
+      room.bytes += grew;
+      totalBytes += grew;
+      broadcast(room, { t: 'flattened', ids, tiles });
+      schedulePreview(room.id, roomDrawings(room));
+      trimMemory(room);
     }
-    const grew = room.layer.bytes - before;
-    room.bytes += grew;
-    totalBytes += grew;
-    const msg = JSON.stringify({ t: 'flattened', ids, tiles } satisfies ServerMessage);
-    for (const c of room.clients) if (c.ws.readyState === c.ws.OPEN) c.ws.send(msg);
-    schedulePreview(room.id, roomDrawings(room));
-    trimMemory(room);
   } catch (e) {
     console.warn(`[layer] ${room.id}: ${(e as Error).message}`);
   } finally {
     room.flattening = false;
   }
 }
-setInterval(() => { for (const room of rooms.values()) void flatten(room); }, Math.min(30_000, Math.max(2_000, FLATTEN_AFTER_MS / 4)));
+setInterval(() => { for (const room of rooms.values()) void flatten(room); }, Math.min(10_000, Math.max(2_000, FLATTEN_AFTER_MS / 4)));
 
 // HTTP: previews with drawings (the site proxies /api/ here)
 //   GET /api/previews                 -> { [placeId]: version } for places whose preview has drawings
@@ -526,7 +582,7 @@ const http = createServer((req, res) => {
     const pic = url.pathname.match(/^\/internal\/held\/([\w-]{1,64})\.jpg$/);
     if (req.method === 'GET' && pic) {
       const h = held.get(pic[1]);
-      if (h) res.writeHead(200, { 'content-type': 'image/jpeg' }).end(Buffer.from(h.picture, 'base64'));
+      if (h?.picture) res.writeHead(200, { 'content-type': 'image/jpeg' }).end(Buffer.from(h.picture, 'base64'));
       else res.writeHead(404).end();
       return;
     }
@@ -615,26 +671,42 @@ const wss = new WebSocketServer({
   path: '/ws',
   maxPayload: LIMITS.maxMessageBytes,
   perMessageDeflate: false,
-  verifyClient: ({ origin }: { origin?: string }) => !origin || ALLOWED_ORIGINS.has(origin),
+  verifyClient: ({ origin, req }: { origin?: string; req: IncomingMessage }) => (!origin || mayConnect(origin))
+    && clients.size < MAX_CONNECTIONS && (addresses.get(addressOf(req)) ?? 0) < MAX_PER_ADDRESS,
 });
+/** Who's connecting, as the web server in front saw it (it sets this itself; '' without one). */
+const addressOf = (req: IncomingMessage) => String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim();
+/** Connections from each address. */
+const addresses = new Map<string, number>();
 
 let next = 0;
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  const address = addressOf(req);
+  if (address) addresses.set(address, (addresses.get(address) ?? 0) + 1);
   const c: Client = {
-    ws, room: null, alive: true, tokens: LIMITS.messagesPerSecond, lastRefill: Date.now(), strokeTimes: [],
+    ws, room: null, alive: true, behind: 0, tokens: LIMITS.messagesPerSecond, lastRefill: Date.now(), joins: [], drew: [],
     peer: { id: randomUUID().slice(0, 8), color: PEER_COLORS[next++ % PEER_COLORS.length] },
   };
   clients.add(c);
   ws.on('pong', () => { c.alive = true; });
   ws.on('message', (data, isBinary) => { if (!isBinary) handle(c, data.toString()); });
-  ws.on('close', () => { leave(c); clients.delete(c); });
-  ws.on('error', () => { leave(c); clients.delete(c); });
+  ws.on('error', () => {}); // (a close follows)
+  ws.on('close', () => {
+    leave(c);
+    clients.delete(c);
+    const left = (addresses.get(address) ?? 0) - 1;
+    if (left > 0) addresses.set(address, left); else addresses.delete(address);
+  });
 });
 
-// drop dead connections (laptop lid closed, network gone) so their cursors disappear
+// drop dead connections (laptop lid closed, network gone) so their cursors disappear. Not one that's still
+// loading what's drawn here over a slow connection: its answer waits in line behind that
 setInterval(() => {
   for (const c of clients) {
-    if (!c.alive) { c.ws.terminate(); continue; }
+    const behind = c.ws.bufferedAmount, loading = c.behind > 0 && behind < c.behind;
+    c.behind = behind;
+    if (!c.alive && !loading) { c.ws.terminate(); continue; }
+    if (!c.alive) continue;
     c.alive = false;
     c.ws.ping();
   }

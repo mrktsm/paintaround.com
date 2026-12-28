@@ -3,20 +3,22 @@
  * ones that passed moderation, like the previews), and the page that tells chat apps about it.
  * Nothing is stored: the link says where to look, and the picture is made when it's asked for.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import sharp from 'sharp';
 import { placeNames } from '../shared/placePath.ts';
 import { projectRaw, thumbnailViewFor } from '../shared/panoramaProjection.mjs';
 import { formatAt, shareCamera, type LookingAt } from '../shared/shareView.ts';
 import { START_ZOOM } from '../shared/startView.ts';
-import { paintedPanorama, type Drawings } from './previews.ts';
+import { PANO_DIR, paintedPanorama, type Drawings } from './previews.ts';
 
 interface Place { id: string; title: string; location: string; thumbnailView?: { u: number; v: number } }
 const places = new Map<string, Place>(
   (JSON.parse(readFileSync(new URL('../shared/panorama-pool.json', import.meta.url), 'utf8')) as { items: Place[] }).items.map(p => [p.id, p]),
 );
 export const isPlace = (id: string) => places.has(id);
+/** Somewhere that can be drawn on: in the collection, or a photo of its own is here (a new place, the tests'). */
+export const canDrawAt = (id: string) => places.has(id) || (/^[\w.-]{1,128}$/.test(id) && !/-(card|loading|preview)$/.test(id) && existsSync(`${PANO_DIR}${id}.jpg`));
 const names = placeNames([...places.values()]);
 const ids = new Map([...names].map(([id, name]) => [name, id]));
 /** The place at an address (/colosseum), if there is one. */

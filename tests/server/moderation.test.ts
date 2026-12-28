@@ -228,18 +228,61 @@ test('leaving right after drawing doesn\'t skip the check', async t => {
   await until('it is caught', async () => (await held()).length);
 });
 
-test('if Gemini is down, drawings stay and someone is told, without leaking secrets', async t => {
-  const { r, gemini, ntfy, held } = await setup(t);
+test('if Gemini is down, drawings wait: not on the map, not for people who come later, and checked once it is back', async t => {
+  const { r, gemini, ntfy, held } = await setup(t, { FLATTEN_AFTER_MS: '2000', MODERATION_RETRY_MS: '500', MODERATION_PAUSE_MS: '200' });
   gemini.down = true;
   const [a, watcher] = [await r.person(), await r.person()];
-  const red = await dab(0.2, 0.5, RED);
-  a.draw(red);
-  await until('the check gives up', () => r.log.includes('check failed, allowing'), 25_000);
-  assert.ok(watcher.seen.has(red.id));
-  assert.equal((await held()).length, 0);
+  const red = await dab(0.2, 0.5, RED), blue = await dab(0.7, 0.5, BLUE);
+  a.draw(red, blue);
+  await until('the check gives up', () => r.log.includes('check failed'), 25_000);
+  assert.ok(watcher.seen.has(red.id) && watcher.seen.has(blue.id), 'people who were there still see it');
   await until('an alert', () => ntfy.sent.length);
-  assert.match(ntfy.sent[0].title, /not being checked/);
+  assert.match(ntfy.sent[0].title, /waiting to be checked/);
+  const late = await r.person();
+  assert.equal(late.seen.size, 0, 'unchecked drawings are not shown to someone who comes later');
+  assert.deepEqual(late.welcome?.layer, undefined);
+  assert.deepEqual(await (await r.get('/api/previews')).json(), {});
+  gemini.down = false;
+  await until('the bad one goes', () => !watcher.seen.has(red.id), 30_000);
+  assert.deepEqual((await held()).map(h => h.id), [red.id]);
+  await until('the good one shows up for the late one too', () => late.messages.some(m => m.t === 'flattened' && m.ids.includes(blue.id)), 30_000);
   assert.ok(!r.log.includes('test-key') && !r.log.includes('secret-topic'));
+});
+
+test('past the hourly limit drawings wait too', async t => {
+  const { r, gemini } = await setup(t, { MODERATION_MAX_PER_HOUR: '1', FLATTEN_AFTER_MS: '1500', MODERATION_RETRY_MS: '500' });
+  const a = await r.person(), b = await r.person();
+  const first = await dab(0.2, 0.5, BLUE), second = await dab(0.7, 0.5, RED);
+  a.draw(first);
+  await until('one is checked', () => gemini.calls.length === 1);
+  b.draw(second);
+  await wait(2500);
+  assert.equal(gemini.calls.length, 1);
+  const late = await r.person();
+  assert.ok(!late.seen.has(second.id) && !!late.welcome?.layer);
+});
+
+test('a drawing nobody can judge comes down after a few tries', async t => {
+  const { r, gemini, held } = await setup(t, { MODERATION_RETRY_MS: '200' });
+  gemini.blocked = true;
+  const [a, watcher] = [await r.person(), await r.person()], odd = await dab(0.2, 0.5, ORANGE);
+  a.draw(odd);
+  await until('it goes', () => watcher.seen.has(odd.id) && gemini.calls.length >= 3);
+  await until('it is gone', () => !watcher.seen.has(odd.id));
+  assert.deepEqual((await held()).map(h => h.id), [odd.id]);
+});
+
+test('drawings that were waiting for their check get it after a restart', async t => {
+  const SNAPSHOT_DIR = mkdtempSync(join(tmpdir(), 'snapshots-'));
+  const one = await setup(t, { SNAPSHOT_DIR, MODERATION_QUIET_MS: '60000' });
+  const a = await one.r.person(), red = await dab(0.2, 0.5, RED), blue = await dab(0.7, 0.5, BLUE);
+  a.draw(red, blue);
+  await wait(300);
+  await one.r.stop();
+  const two = await setup(t, { SNAPSHOT_DIR });
+  await until('the bad one is caught', async () => (await two.held()).some(h => h.id === red.id));
+  const late = await two.r.person();
+  assert.deepEqual([late.seen.has(red.id), late.seen.has(blue.id)], [false, true]);
 });
 
 test('the log never says what was drawn', async t => {

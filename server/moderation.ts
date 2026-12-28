@@ -19,12 +19,15 @@
  *     "hold" at low confidence (stays up in the place, kept off the map previews).
  *  5. Removal is soft: hidden from everyone else (the author still sees it), kept in memory with
  *     the reason so it can be restored, never baked into the paint layer or shown in previews.
- *  6. Errors, blocked answers, a missing key or the hourly cap all mean: the drawing stays (allowed).
+ *  6. A drawing that can't be checked right now (errors, too many at once, the hourly cap) waits and gets
+ *     checked again: until then it's not on the map, not in the paint layer, and people who come later
+ *     don't see it. One that gets no usable answer time after time comes down. (Without a key nothing
+ *     is checked.)
  *
  * Env: GEMINI_API_KEY (moderation is off without it), MODERATION=off|log|on (default log),
  *      GEMINI_URL (tests point it at a stand-in),
  *      MODERATION_DECISION=both|first|off (default both, see 3; off: Flash-Lite judges alone, as before),
- *      MODERATION_MAX_PER_HOUR (default 2000 checks; beyond it drawings are allowed unchecked),
+ *      MODERATION_MAX_PER_HOUR (default 2000 checks; beyond it drawings wait),
  *      MODERATION_DETAIL=mixed|high (default mixed: full detail on the paint, low on the faded photo;
  *      about as good as high in our tests and a quarter cheaper).
  */
@@ -47,8 +50,10 @@ const MAX_PER_HOUR = Number(process.env.MODERATION_MAX_PER_HOUR ?? 2000);
 /** how much detail Gemini sees (and bills) per picture; the shape is in the paint, the photo is context */
 const PAINT_DETAIL = 'MEDIA_RESOLUTION_HIGH';
 const PHOTO_DETAIL = process.env.MODERATION_DETAIL === 'high' ? 'MEDIA_RESOLUTION_HIGH' : 'MEDIA_RESOLUTION_LOW';
-/** drawings waiting to be checked; beyond this they're allowed unchecked rather than piling up */
+/** drawings waiting to be checked; beyond this they come back later rather than piling up */
 const MAX_WAITING = 300;
+/** after a failed check, the next ones don't even start for this long (each makes its pictures first) */
+const PAUSE_MS = Number(process.env.MODERATION_PAUSE_MS ?? 10_000);
 const MAX_JUDGING = 6;
 
 export interface Verdict {
@@ -435,7 +440,7 @@ async function firstLook(pair: Pair): Promise<{ score: number; category: Verdict
   };
 }
 
-/** Decision 2, and Flash-Lite unless that settled it (or if it doesn't answer). Null = no usable answer (treated as allow). */
+/** Decision 2, and Flash-Lite unless that settled it (or if it doesn't answer). Null = no usable answer. */
 export async function check(pair: Pair): Promise<Verdict | null> {
   if (DECISION === 'off') return judge(pair);
   const early = DECISION === 'first' ? null : judge(pair); // both asked at once: no slower than Flash-Lite alone
@@ -444,12 +449,13 @@ export async function check(pair: Pair): Promise<Verdict | null> {
   if (!first) return early ?? judge(pair);
   const { score, category, lifespan } = first;
   if (score >= LIKELY) return { decision: 'remove', category, confidence: 'high', reason: `${Math.round(score * 100)}% sure`, lifespan, score };
-  const second = score >= CLEAR ? await (early ?? judge(pair)).catch((e: Error) => { console.warn(`[moderation] second look: ${e.message}; going by Decision 2`); return null; }) : null;
+  const second = score >= CLEAR ? await (early ?? judge(pair)).catch((e: Error) => { console.warn(`[moderation] second look: ${e.message}; going by Decision 2`); return undefined; }) : undefined;
+  if (second === null) return null; // (it wouldn't say: often because of what's drawn)
   if (second) return { ...second, lifespan: lifespan ?? second.lifespan, score, second: true };
   return { decision: 'allow', category: 'none', confidence: 'high', reason: '', lifespan, score };
 }
 
-/** Ask Flash-Lite. Null = no usable answer (treated as allow). */
+/** Ask Flash-Lite. Null = no usable answer. */
 export async function judge(pair: Pair): Promise<Verdict | null> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: RULES }] },
@@ -481,8 +487,9 @@ export async function judge(pair: Pair): Promise<Verdict | null> {
   }
 }
 
-/** allow comes with the verdict and pictures when there was a check (for its lifespan rating) */
-export type Outcome = { action: 'allow'; verdict?: Verdict; pictures?: Pair } | { action: 'hold' | 'remove'; verdict: Verdict; pictures: Pair };
+/** allow comes with the verdict and pictures when there was a check (for its lifespan rating); wait: not checked, try again (unclear: it's the drawing that's the problem) */
+export type Outcome = { action: 'allow'; verdict?: Verdict; pictures?: Pair } | { action: 'hold' | 'remove'; verdict: Verdict; pictures: Pair }
+  | { action: 'wait'; unclear: boolean; pictures?: Pair };
 
 /** at most n at once, the rest wait their turn */
 function limiter(n: number) {
@@ -499,29 +506,32 @@ function limiter(n: number) {
 }
 // one render at a time (it uses the same two cores as live drawing); waiting on Gemini costs nothing
 const rendering = limiter(1), judging = limiter(MAX_JUDGING);
-let inFlight = 0;
+let inFlight = 0, pausedUntil = 0;
 
 /**
  * Check one drawing (a person's new strokes in one part of a place): allow, hold (stays up, kept
- * off the map) or remove. Anything going wrong (error, no answer, cap, moderation off) means allow.
+ * off the map), remove, or wait: it couldn't be checked now.
  */
 export async function moderate(placeId: string, batch: FinishedStroke[], own: FinishedStroke[]): Promise<Outcome> {
   if (!MODERATION_ON || !batch.length) return { action: 'allow' };
-  if (inFlight >= MAX_WAITING) { problem('too many drawings waiting to be checked'); return { action: 'allow' }; }
-  if (!underCap()) { problem('hourly limit of checks reached'); return { action: 'allow' }; }
+  if (Date.now() < pausedUntil) return { action: 'wait', unclear: false };
+  if (inFlight >= MAX_WAITING) { problem('too many drawings waiting to be checked'); return { action: 'wait', unclear: false }; }
+  if (!underCap()) { problem('hourly limit of checks reached'); return { action: 'wait', unclear: false }; }
   inFlight++;
   const started = Date.now();
+  let pair: Pair | undefined;
   try {
-    const pair = await rendering(() => renderPair(placeId, batch, own));
-    const v = await judging(() => check(pair));
+    pair = await rendering(() => renderPair(placeId, batch, own));
+    const v = await judging(() => check(pair!));
     // every check leaves a trace, without the drawing or what it says
     console.log(`[moderation] ${placeId}: checked ${batch.length} stroke(s) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${v ? `${v.decision}${v.decision === 'remove' ? ` ${v.category}/${v.confidence}` : ''}${v.lifespan ? `, lifespan ${v.lifespan}` : ''}${v.score === undefined ? '' : ` (${Math.round(v.score * 100)}%${v.second ? ', second look' : ''})`}` : 'no answer'}`);
-    if (!v) return { action: 'allow' };
+    if (!v) return { action: 'wait', unclear: true, pictures: pair };
     if (v.decision !== 'remove') return { action: 'allow', verdict: v, pictures: pair };
     return { action: v.confidence === 'low' ? 'hold' : 'remove', verdict: v, pictures: pair };
   } catch (e) {
-    problem(`check failed, allowing: ${(e as Error).message}`, placeId);
-    return { action: 'allow' };
+    problem(`check failed, trying again later: ${(e as Error).message}`, placeId);
+    if (pair) pausedUntil = Date.now() + PAUSE_MS;
+    return { action: 'wait', unclear: !pair };
   } finally {
     inFlight--;
   }

@@ -82,6 +82,8 @@ interface Room {
   own: Map<string, Drawn>;
   /** the paint that was here first is worth keeping as it is */
   keep: boolean;
+  /** when people who drew here were last in the place (the ones who are there now aren't in it) */
+  left: Map<string, number>;
   flattening: boolean;
   bytes: number;
   /** its separate strokes, unpacked: what they take up for everyone looking at them */
@@ -203,7 +205,7 @@ const SNAPSHOT_EVERY_MS = Number(process.env.SNAPSHOT_EVERY_MS ?? 60_000);
  */
 function newRoom(id: string): Room {
   const clients = new Set<Client>();
-  const room: Room = { id, clients, live: new LiveFeed(clients), waiting: new Set(), strokes: new Map(), paint: new Paint(), drawings: new Drawings(), own: new Map(), keep: false, flattening: false, bytes: 0, pixels: 0, touched: Date.now(), drawn: 0, great: {}, artists: [] };
+  const room: Room = { id, clients, live: new LiveFeed(clients), waiting: new Set(), strokes: new Map(), paint: new Paint(), drawings: new Drawings(), own: new Map(), keep: false, left: new Map(), flattening: false, bytes: 0, pixels: 0, touched: Date.now(), drawn: 0, great: {}, artists: [] };
   const snapshot = saved.get(id);
   saved.delete(id); // used once: a room made again later (it emptied) starts fresh
   const tiles = snapshot?.tiles ?? seedTiles(id);
@@ -294,6 +296,7 @@ function leave(c: Client) {
   c.room = null;
   if (room.waiting.delete(c)) return;
   room.clients.delete(c);
+  if (c.artist && room.artists.includes(c.artist)) room.left.set(c.artist, Date.now());
   room.live.left(c.peer.id);
   // the room (and its drawings) stays when the last person leaves; only empty rooms are dropped
   if (isEmpty(room)) rooms.delete(room.id);
@@ -526,7 +529,10 @@ async function unwelcome(room: Room, by: string, strokes: Drawn[], verdict: Verd
   if (OVER >= 1) return null;
   const paint = new PaintLayer();
   await paint.bake(strokes.map(s => s.stroke));
-  const theirs = [...room.drawings.byId.values()].filter(d => d !== drawing && isGood(d.lifespan) && d.by !== by && !d.with.includes(by));
+  // (painted while its artist was there as well: they're painting together, so it stays as long as any doodle)
+  const from = Math.min(...strokes.map(s => s.added)), here = new Set([...room.clients].map(whoIs));
+  const together = (d: Drawing) => here.has(d.by) || (room.left.get(d.by) ?? 0) >= from;
+  const theirs = [...room.drawings.byId.values()].filter(d => d !== drawing && isGood(d.lifespan) && d.by !== by && !d.with.includes(by) && !together(d));
   const layers = room.keep ? [room.paint.base] : [];
   for (const d of theirs) {
     const fresh = new PaintLayer();

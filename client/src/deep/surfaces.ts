@@ -20,7 +20,7 @@ export type Surfaces = Directions & { dist: Float32Array; original?: Float32Arra
 const WORK = 24 * 2 ** 20;
 /**
  * Enough to draw with, in a fraction of the time: leaves and railings as one surface, and which way
- * things face. A place opens with this; workOutSurfaces takes over when it's done.
+ * things face. A place opens with this; evenSurfaces takes over a moment later, workOutSurfaces when it's done.
  */
 export function roughSurfaces(depth: Float32Array): Surfaces {
   return workMemory(WORK, () => {
@@ -28,6 +28,16 @@ export function roughSurfaces(depth: Float32Array): Surfaces {
     smoothClutter(dist);
     const normals = computeNormals(dist);
     return { dist, normals, ruler: groundRuler(dist, normals), snapped: 0, ms: Math.round(performance.now() - started) };
+  });
+}
+/**
+ * The rough ones with where each surface ends, and evened out for a brush. These need no photo, which can
+ * take seconds more to come. Without them a line down a wall and on over the ground came out smeared.
+ */
+export function evenSurfaces(rough: Surfaces): Surfaces {
+  return workMemory(WORK, () => {
+    const started = performance.now(), steps = depthSteps(rough.dist, clutterMask(rough.dist)), normals = computeNormals(rough.dist, steps);
+    return { ...rough, normals, steps, sheetNormals: sheetNormals(normals, steps), ms: Math.round(performance.now() - started) };
   });
 }
 export function workOutSurfaces(dist: Float32Array, rgb: Uint8Array | null, rules: SurfaceRules): Surfaces {

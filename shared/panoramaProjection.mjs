@@ -14,6 +14,7 @@ const views = {
   'ph-castel_st_angelo_roof': { u: 0.5, v: 0.46, horizontalFov: 85 },
   'ph-piazza_san_marco': { u: 0.52, v: 0.46, horizontalFov: 90 },
   'ph-zhengyang_gate': { u: 0.5, v: 0.47, horizontalFov: 80 },
+  'ph-portland_landing_pad': { u: 0.33, v: 0.43, horizontalFov: 85 },
   'ph-shanghai_bund': { u: 0.72, v: 0.46, horizontalFov: 90 },
 };
 export const thumbnailViewFor = id => ({ u: 0.75, v: 0.5, horizontalFov: 85, ...views[id], width: 800, height: 600, projection: 'rectilinear' });

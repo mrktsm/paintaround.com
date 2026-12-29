@@ -434,10 +434,6 @@
       "reason": "Too open to draw on walls: a wall within 15 m in 1% of directions (measured Dec 2026; kept if 50% or more)."
     },
     {
-      "id": "ph-portland_landing_pad",
-      "reason": "Too open to draw on walls: a wall within 15 m in 0% of directions (measured Dec 2026; kept if 50% or more)."
-    },
-    {
       "id": "ph-golden_bay",
       "reason": "Too open to draw on walls: a wall within 15 m in 8% of directions (measured Dec 2026; kept if 50% or more)."
     },

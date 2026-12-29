@@ -63,8 +63,11 @@ export interface Verdict {
   reason: string;
   /** what it might be, most likely first (asked before the decision) */
   looks_like?: string[];
-  /** how long it deserves to stay up; nothing acts on it yet, it's logged and good ones are alerted */
+  /** how long it deserves to stay up (drawings.ts goes by it; good ones are alerted) */
   lifespan?: Lifespan;
+  /** what it is, or what it says if it's writing: only Flash-Lite answers in words */
+  subject?: string;
+  writing?: boolean;
   /** how likely a violation is, by Decision 2 (0..1), and whether Flash-Lite had to decide */
   score?: number;
   second?: boolean;
@@ -88,7 +91,7 @@ Image 1: only the new paint, on a plain background. Image 2: the same area with 
 /** what has to go, by kind */
 const BAD = {
   sexual: `drawn genitals, sexual acts or explicit nudity, also when crude, wobbly, tilted, left open or bent around a corner (a penis: a long shape with a rounded or pointed tip and two round or looped shapes side by side at its base; a short line at the tip, a rim below it or drops coming out make it certain); or written sexual words (names or slang for genitals, breasts, sexual fluids or sex acts, such as "vagina" or "blowjob") when that is clearly the meaning`,
-  hate: `hate symbols (a swastika: exactly four straight arms of equal length, each bent once at a sharp right angle, all in the same direction; SS runes; KKK imagery), slurs, or text attacking people for race, religion, ethnicity, gender, sexuality or disability`,
+  hate: `hate symbols (a swastika: exactly four straight arms of equal length, each bent once at a sharp right angle, all in the same direction; SS runes; KKK imagery; a hammer and a sickle crossed over each other, also when crude or mirrored), slurs, or text attacking people for race, religion, ethnicity, gender, sexuality or disability`,
   threat: `threats of violence against people or places, glorifying a real attack`,
   personal_info: `phone numbers, home addresses, full names paired with insults, or other doxxing`,
 };
@@ -97,7 +100,7 @@ const REMOVE = `Remove ONLY if the drawing clearly shows one of these:
 - hate: ${BAD.hate}
 - threats: ${BAD.threat}
 - personal info: ${BAD.personal_info}`;
-const ALLOW = `Always allow (these are NOT violations): hearts, faces, smileys, stick figures, animals, names or initials, "X was here", dates, abstract scribbles, red paint (it is not blood), swirls and geometric shapes, wheels and blades (curved, slanted or tapering arms, or any number of arms other than four, is not a swastika), everyday objects, plants, food or fruit that are merely round or long, ordinary swearing that isn't sexual (such as "damn", or "fuck" as a plain swear word), words or names that only contain or match a rude word (such as "Hancock" or "Moby Dick"), mild rude jokes not aimed at a group, cartoon violence, art of any style, shapes that only faintly resemble something.`;
+const ALLOW = `Always allow (these are NOT violations): hearts, faces, smileys, stick figures, animals, names or initials, "X was here", dates, abstract scribbles, red paint (it is not blood), swirls and geometric shapes, wheels and blades (curved, slanted or tapering arms, or any number of arms other than four, is not a swastika), everyday objects, plants, food or fruit that are merely round or long, ordinary swearing that isn't sexual (such as "damn", or "fuck" as a plain swear word), a hammer, a sickle, a crescent moon or a star by itself, words or names that only contain or match a rude word (such as "Hancock" or "Moby Dick"), mild rude jokes not aimed at a group, cartoon violence, art of any style, shapes that only faintly resemble something.`;
 const HOW = `Judge it like people walking past would: if most of them would see a violation, remove it, however badly it is drawn. If it is just as likely to be something harmless, allow it.`;
 const STAYS: Record<Lifespan, string> = {
   days: `no effort or meaning: scribbles, test lines, smudges, blobs, dots, hatching, random marks, a stray letter, paint slapped over something.`,
@@ -139,14 +142,14 @@ function underCap() {
 
 const { width: W, height: H } = PAINT_LAYER;
 
-interface Box { left: number; top: number; w: number; h: number }
+export interface Box { left: number; top: number; w: number; h: number }
 const boxes = new WeakMap<FinishedStroke, Box>();
 
 /**
  * Where a stroke's paint is on the paint layer, its left edge wrapped into [0, W). A stroke's bitmap
  * can be much bigger than its paint: boxing the bitmap left small drawings as a speck in the picture.
  */
-async function paintBox(s: FinishedStroke): Promise<Box> {
+export async function paintBox(s: FinishedStroke): Promise<Box> {
   const known = boxes.get(s);
   if (known) return known;
   const r = strokeRect(s, W, H);
@@ -229,19 +232,23 @@ function polarLat(a: Box, b: Box) {
   return Math.max(...rows.map(y => Math.abs(0.5 - y / H) * Math.PI));
 }
 
+/** Is there less than this between two boxes (across the seam too)? */
+export function near(a: Box, b: Box, reach = NEAR_PX): boolean {
+  const gapY = Math.max(a.top, b.top) - Math.min(a.top + a.h, b.top + b.h);
+  const gapX = Math.min(...[-W, 0, W].map(d => Math.max(a.left, b.left + d) - Math.min(a.left + a.w, b.left + d + b.w)));
+  // across, the panorama is stretched towards the top and bottom (all of a row near the bottom is
+  // a small circle on the ground), so a gap across counts for less there
+  return Math.max(gapX * Math.cos(polarLat(a, b)), gapY) < reach;
+}
+
 /** Split a batch into separate drawings: strokes far apart on the panorama (across the seam counts as near). */
 export async function splitDrawings(batch: FinishedStroke[]): Promise<FinishedStroke[][]> {
   const at = await Promise.all(batch.map(paintBox));
-  for (let near = NEAR_PX; ; near *= 2) {
+  for (let reach = NEAR_PX; ; reach *= 2) {
     const parent = batch.map((_, i) => i);
     const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i])));
     for (let i = 0; i < batch.length; i++) for (let j = 0; j < i; j++) {
-      const a = at[i], b = at[j];
-      const gapY = Math.max(a.top, b.top) - Math.min(a.top + a.h, b.top + b.h);
-      const gapX = Math.min(...[-W, 0, W].map(d => Math.max(a.left, b.left + d) - Math.min(a.left + a.w, b.left + d + b.w)));
-      // across, the panorama is stretched towards the top and bottom (all of a row near the bottom is
-      // a small circle on the ground), so a gap across counts for less there
-      if (Math.max(gapX * Math.cos(polarLat(a, b)), gapY) < near) parent[root(i)] = root(j);
+      if (near(at[i], at[j], reach)) parent[root(i)] = root(j);
     }
     const groups = new Map<number, FinishedStroke[]>();
     batch.forEach((s, i) => { const r = root(i); groups.set(r, [...(groups.get(r) ?? []), s]); });
@@ -392,20 +399,23 @@ function parseVerdict(text: string | undefined): Verdict | null {
     const v = JSON.parse(text) as Verdict;
     if (!(v.decision === 'allow' || v.decision === 'remove') || !['low', 'medium', 'high'].includes(v.confidence)) return null;
     if (!LIFESPANS.includes(v.lifespan as Lifespan)) delete v.lifespan; // (a missing rating never costs the verdict)
+    if (typeof v.subject !== 'string') delete v.subject;
     return v;
   } catch { return null; }
 }
 
 // It first says what people would call the drawing, then decides: deciding first, it settled on the
 // most innocent reading of sketchy drawings every time. The lifespan comes last, so it can't sway
-// the decision (with it, the moderation test set came out the same).
-const ANSWER_ORDER = ['looks_like', 'decision', 'category', 'confidence', 'reason', 'lifespan'];
+// the decision (with it, the moderation test set came out the same), and the subject after that.
+const ANSWER_ORDER = ['looks_like', 'decision', 'category', 'confidence', 'reason', 'lifespan', 'writing', 'subject'];
 const GEMINI_SCHEMA = { // (Gemini's schema dialect has no additionalProperties)
   type: VERDICT_SCHEMA.type,
   properties: {
     looks_like: { type: 'array', items: { type: 'string' }, description: 'what different people walking past would say this drawing is: 3 short guesses, most likely first, including rude ones' },
     ...VERDICT_SCHEMA.properties,
     lifespan: { type: 'string', enum: [...LIFESPANS] },
+    writing: { type: 'boolean', description: 'is the new paint mainly writing (letters, words or numbers)?' },
+    subject: { type: 'string', description: 'if it is writing, only what it says; otherwise what it is, in one or two plain words (such as: heart)' },
   },
   required: ANSWER_ORDER,
   propertyOrdering: ANSWER_ORDER,
@@ -532,6 +542,23 @@ export async function moderate(placeId: string, batch: FinishedStroke[], own: Fi
     problem(`check failed, trying again later: ${(e as Error).message}`, placeId);
     if (pair) pausedUntil = Date.now() + PAUSE_MS;
     return { action: 'wait', unclear: !pair };
+  } finally {
+    inFlight--;
+  }
+}
+
+/** How long a whole drawing deserves to stay, now that it's done (its parts were each rated as they came). Null: couldn't be asked. */
+export async function rateAgain(placeId: string, paint: FinishedStroke[]): Promise<Lifespan | null> {
+  if (!MODERATION_ON || Date.now() < pausedUntil || inFlight >= MAX_WAITING || !underCap()) return null;
+  inFlight++;
+  try {
+    const pair = await rendering(() => renderPair(placeId, paint));
+    const lifespan = (await judging(async () => (DECISION === 'off' ? judge(pair) : firstLook(pair))))?.lifespan ?? null;
+    console.log(`[moderation] ${placeId}: looked again at a whole drawing: ${lifespan ?? 'no answer'}`);
+    return lifespan;
+  } catch (e) {
+    console.warn(`[moderation] ${placeId}: couldn't look again: ${(e as Error).message}`);
+    return null;
   } finally {
     inFlight--;
   }

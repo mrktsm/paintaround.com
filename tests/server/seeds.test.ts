@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { panoDir, relay, PLACE } from './helpers.ts';
+import { dab, panoDir, relay, until, PLACE } from './helpers.ts';
 
 /** A seeds folder with one paint-layer tile for the test place. */
 async function seedsDir(): Promise<{ dir: string; tile: Buffer }> {
@@ -40,4 +40,15 @@ test('places without a seed start empty', async t => {
   t.after(r.stop);
   const a = await r.person('another-place');
   assert.equal(Object.keys((a.welcome?.t === 'welcome' && a.welcome.layer) || {}).length, 0);
+});
+
+test('paint on top of a seed reaches the people who are there', async t => {
+  const { dir } = await seedsDir();
+  const r = await relay({ PANO_DIR: await panoDir(), SEEDS_DIR: dir, FLATTEN_AFTER_MS: '300' });
+  t.after(r.stop);
+  const a = await r.person(), before = a.welcome!.layer!['1_0'];
+  a.draw(await dab(0.15, 0.1, '#ff2020'));
+  const flattened = () => a.messages.flatMap(m => (m.t === 'flattened' ? [m.tiles['1_0']] : []))[0];
+  await until('it is flattened', flattened);
+  assert.ok(flattened() > before, 'browsers only take a tile that is newer than theirs');
 });

@@ -11,7 +11,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { renderPanoramaLoadingPreview, renderPanoramaThumbnail } from '../shared/panoramaProjection.mjs';
 
-const STARTERS = ['ph-colosseum', 'ph-palermo_square', 'ph-piazza_san_marco', 'ph-vatican_road', 'ph-circus_maximus_1', 'ph-belvedere'];
+const STARTERS = ['ph-colosseum', 'ph-vatican_road', 'ph-quattro_canti', 'ph-stone_alley', 'ph-georgentor'];
 const root = new URL('../', import.meta.url);
 const folder = new URL('client/public/panorama-pool/', root);
 const { items } = JSON.parse(await readFile(new URL('shared/panorama-pool.json', root), 'utf8'));

@@ -27,6 +27,11 @@ export class LiveRoom {
   private readonly own = new Set<string>();
   /** Strokes being encoded for the room. */
   private readonly sharing = new Set<Promise<void>>();
+  /** Done once everything shared so far is sent, and everything that arrived so far is on: strokes load and are
+   * encoded side by side, but stay in the order they were painted (a big one took longer, and covered the small
+   * ones painted over it). */
+  private sent: Promise<void> = Promise.resolve();
+  private added: Promise<void> = Promise.resolve();
   private ownChanges = false;
   private lastCursor = 0;
   private cursorShared = false;
@@ -72,6 +77,7 @@ export class LiveRoom {
   private leaveRoom(): void {
     this.off?.();
     this.off = null;
+    this.added = Promise.resolve();
     this.layer.clear();
     // others' strokes in progress and cursors
     this.previews.clear();
@@ -85,7 +91,7 @@ export class LiveRoom {
    */
   share(tex: MarkerTexture): Promise<void> {
     this.ownChanges = true;
-    const p = this.send(tex).catch((e) => console.warn("[realtime] could not share a stroke:", e));
+    const p = this.send(tex);
     this.sharing.add(p);
     void p.then(() => this.sharing.delete(p));
     return p;
@@ -134,7 +140,7 @@ export class LiveRoom {
         return;
       case "flattened":
         // swap the separate strokes for the updated layer once its tiles are on screen
-        if (this.room) void this.layer.apply(this.room, msg.tiles).then(() => this.dropFlattened(msg.ids));
+        if (this.room) void this.layer.apply(this.room, msg.tiles).then(() => this.added).then(() => this.dropFlattened(msg.ids));
         return;
       case "peer_join":
         this.peers.colors.set(msg.peer.id, msg.peer.color);
@@ -179,7 +185,7 @@ export class LiveRoom {
         return;
       }
       case "erase":
-        if (this.strokes.removeShared(msg.ids)) this.scene.redraw();
+        void this.added.then(() => { if (this.strokes.removeShared(msg.ids)) this.scene.redraw(); });
         return;
     }
   }
@@ -192,12 +198,24 @@ export class LiveRoom {
     // what isn't separate any more is in the layer by now, or was erased while we were away
     const gone = shared.map((t) => t.liveId!).filter((id) => !here.has(id));
     this.history.forget(gone.filter((id) => own.has(id) && !realtime.isUnsent(id)));
-    if (this.strokes.removeShared(gone.filter((id) => !own.has(id)))) this.scene.redraw();
+    this.strokes.removeShared(gone.filter((id) => !own.has(id)));
+    this.strokes.inOrder(strokes.map((s) => s.id));
+    this.scene.redraw();
   }
 
-  /** Add someone else's finished stroke (or replace it, e.g. after their redo). */
-  private async add(s: FinishedStroke): Promise<void> {
-    const room = this.room;
+  /** Add someone else's finished stroke (or replace it, e.g. after their redo), on top of those before it. */
+  private add(s: FinishedStroke): Promise<void> {
+    const room = this.room, loading = this.load(s);
+    return (this.added = this.added.then(async () => {
+      const tex = await loading;
+      if (!tex || this.room !== room) return; // moved to another panorama meanwhile
+      this.strokes.removeShared([s.id]);
+      this.strokes.add(tex);
+      this.scene.redraw();
+    }));
+  }
+
+  private async load(s: FinishedStroke): Promise<MarkerTexture | null> {
     try {
       const blob = await (await fetch(s.image)).blob();
       const bitmap = await createImageBitmap(blob);
@@ -206,9 +224,7 @@ export class LiveRoom {
       canvas.height = bitmap.height;
       canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
       bitmap.close?.();
-      if (this.room !== room) return; // moved to another panorama meanwhile
-      this.strokes.removeShared([s.id]);
-      const tex: MarkerTexture = {
+      return {
         canvas,
         gridBasic: s.gridBasic,
         gridRows: s.gridRows,
@@ -221,10 +237,9 @@ export class LiveRoom {
         opacity: 1,
         isRainbow: s.isRainbow,
       };
-      this.strokes.add(tex);
-      this.scene.redraw();
     } catch (err) {
       console.error("[realtime] could not add a shared stroke:", err);
+      return null;
     }
   }
 
@@ -234,43 +249,47 @@ export class LiveRoom {
     if (this.strokes.removeShared(ids)) this.scene.redraw();
   }
 
-  private async send(tex: MarkerTexture): Promise<void> {
-    if (!tex.canvas) return;
-    const room = realtime.current;
-    tex.liveId ??= crypto.randomUUID();
-    this.own.add(tex.liveId);
-    const canvas = tex.canvas;
+  private send(tex: MarkerTexture): Promise<void> {
+    if (!tex.canvas) return Promise.resolve();
+    const room = realtime.current, id = (tex.liveId ??= crypto.randomUUID());
+    this.own.add(id);
+    const encoding = this.encode(tex.canvas).catch((e) => void console.warn("[realtime] could not share a stroke:", e));
+    return (this.sent = this.sent.then(async () => {
+      const image = await encoding;
+      // undone while encoding: don't resurrect it for everyone else; or in another place by now
+      if (!image || this.history.isUndone(tex) || realtime.current !== room) return;
+      realtime.send({
+        t: "stroke_done",
+        stroke: {
+          id,
+          image,
+          gridBasic: tex.gridBasic,
+          gridRows: tex.gridRows,
+          gridCols: tex.gridCols,
+          srcWidth: tex.srcWidth,
+          srcHeight: tex.srcHeight,
+          referenceFov: tex.referenceFov,
+          isRainbow: !!tex.isRainbow,
+          toolType: tex.toolType,
+          strokeGroup: tex.strokeGroup,
+        },
+      });
+    }));
+  }
+
+  private async encode(canvas: HTMLCanvasElement): Promise<string | null> {
     // lossless, so others see the same edges as the drawer; a big stroke that wouldn't fit in a
     // message (base64 grows it by a third) goes lossy as before
     const webp = (q: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", q));
     let blob = await webp(1);
     if (blob && blob.size > LIMITS.maxMessageBytes * 0.6) blob = await webp(0.9);
     const finalBlob = blob?.type === "image/webp" ? blob : await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!finalBlob) return;
-    const image = await new Promise<string>((resolve, reject) => {
+    if (!finalBlob) return null;
+    return new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(finalBlob);
-    });
-    // undone while encoding: don't resurrect it for everyone else
-    if (this.history.isUndone(tex)) return;
-    if (realtime.current !== room) return; // in another place by now
-    realtime.send({
-      t: "stroke_done",
-      stroke: {
-        id: tex.liveId,
-        image,
-        gridBasic: tex.gridBasic,
-        gridRows: tex.gridRows,
-        gridCols: tex.gridCols,
-        srcWidth: tex.srcWidth,
-        srcHeight: tex.srcHeight,
-        referenceFov: tex.referenceFov,
-        isRainbow: !!tex.isRainbow,
-        toolType: tex.toolType,
-        strokeGroup: tex.strokeGroup,
-      },
     });
   }
 }

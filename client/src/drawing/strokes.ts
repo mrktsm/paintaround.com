@@ -14,6 +14,7 @@ export interface MarkerTexture {
   cachedProjection?: ([number, number] | null)[][];
   isLocal?: boolean;
   opacity?: number;
+  isLayer?: boolean; // A tile of the paint layer, not a stroke
   liveId?: string; // id shared with the live room (finished strokes, undo, eraser)
   needsProjection?: boolean;
   isProjecting?: boolean;
@@ -88,6 +89,13 @@ export class Strokes {
     if (i > -1) this.list[i] = tex;
     else this.list.unshift(tex);
     if (old) this.forget(old);
+  }
+
+  /** Into the drawing server's order. What it doesn't have yet is newest; the paint layer is under everything. */
+  inOrder(ids: string[]): void {
+    const at = new Map(ids.map((id, i) => [id, i]));
+    const place = (t: MarkerTexture) => (t.isLayer ? -1 : at.get(t.liveId ?? "") ?? ids.length);
+    this.list.sort((a, b) => place(a) - place(b));
   }
 
   /** A stroke's pixels changed, or it's gone: the GPU's copy is out of date. */

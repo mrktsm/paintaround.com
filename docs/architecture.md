@@ -39,8 +39,10 @@ panorama the same way.
 Finished strokes (`Strokes`) are only such bitmaps, so showing them is cheap: `StrokeRenderer` lets the
 GPU project their grids in the same frame as the photo.
 
-**Lighting.** A place's lighting map says how bright, and what colour, the light is everywhere. Paint is
-multiplied by it, so shadows fall across it.
+**Lighting.** A place's light map (`surface-….f16`) says how bright, and what colour, everything is lit. The
+wall's own pattern is still in it, and showing through it made paint look like ink. `opaque-clay2.png` takes that
+out again: it's the light on the place as if it were made of white clay. Paint is multiplied by the two, so shadows
+fall across it and bricks don't show through it (`deep/paintSurface.ts`).
 
 ## Drawing together
 
@@ -48,19 +50,23 @@ Each place is a room on the server (`server/realtime.ts`). `LiveRoom` is its oth
 
 - While you draw on a surface, the brush's random seed and samples are sent. Others rebuild the same
   sheet and run the same brush (`Replays`). Flat strokes are shown as simple lines (`PeerPreviews`).
+- What everyone is doing right now goes out together, 10 to 20 times a second (`server/live.ts`). In a crowd only 30
+  people are shown moving; everybody's finished strokes always arrive.
 - When you let go, the finished bitmap is sent and replaces that. It's what's kept.
-- After a few minutes the server flattens strokes into the room's *paint layer*, a tiled image
-  (`server/layer.ts`, `PaintLayer`). A busy place then loads a few tiles instead of hundreds of strokes.
+- After a few minutes, or sooner in a busy place, the server flattens strokes into the room's *paint layer*, a tiled
+  image (`server/layer.ts`, `PaintLayer`). A busy place then loads a few tiles instead of hundreds of strokes.
   Those strokes can't be undone any more.
+- 200 people can draw in one place. Whoever comes after that sees what's there and gets in when someone leaves. What
+  you finish meanwhile, or while your connection is gone, is sent once you're in.
 
 Drawings live in the server's memory and are saved to disk so restarts don't wipe them
-(`server/snapshots.ts`): every minute, each changed place's paint-layer tiles and its checked fresh
+(`server/snapshots.ts`): every minute, each changed place's paint-layer tiles and its fresh
 strokes go to `snapshots/<place>/` (written to a temporary folder, then swapped in), and once more when
 the server stops; they're loaded back at startup. A place can also start with a *seed drawing*,
 paint-layer tiles kept in the repo (`server/seeds/<place>/<x>_<y>.webp`, see `server/seeds.ts`), like the
 demo scene by the Colosseum. Once people draw on a seeded place its snapshot takes over (with the seed
 baked in); to bring a newer seed in, delete that place's snapshot. When memory runs short, the oldest
-strokes of the least recently used rooms go.
+strokes of the least recently used rooms go, never a paint layer.
 
 `server/previews.ts` draws each place's paint into the photos shown on the map.
 
@@ -78,7 +84,9 @@ is a limit per minute.
 `server/moderation.ts`. About 20 seconds after someone stops drawing, what they drew is rendered as two
 pictures, the paint alone and on a faded photo, and a vision model decides: allow, hold (it stays but
 isn't shown on the map) or remove. Only that person's paint is in the pictures: with other
-people's in them, harmless drawings next to bad ones got flagged. Errors mean allow. Removed drawings can be put back for 24 hours, from the server itself:
+people's in them, harmless drawings next to bad ones got flagged. A drawing that can't be checked right now waits
+and is checked again later; until then it isn't on the map, and people who come later don't see it. Removed drawings
+can be put back for 24 hours, from the server itself:
 
 ```sh
 curl localhost:8787/internal/held
@@ -89,8 +97,8 @@ curl -X POST localhost:8787/internal/restore/<id>
 
 `scripts/deploy.sh` copies the site to a server where Caddy serves it and passes `/ws`, `/api` and the
 places' addresses to the drawing server ([docs/Caddyfile](Caddyfile)). `.github/workflows/deploy.yml` does that for pushes to `main`, once the variables
-listed at its top are set. The drawing server restarts only if its code changed, since that clears the
-drawings.
+listed at its top are set. The drawing server restarts only if its code changed, since that briefly disconnects
+everyone.
 
 `main` is protected: a commit gets there only once its checks have passed. Push it to a branch first, or
 open a pull request.

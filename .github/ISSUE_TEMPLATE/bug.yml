@@ -1,0 +1,24 @@
+name: Report a bug
+description: Something doesn't work or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got. Screenshots help a lot.
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: Which place?
+      description: Its address, if it happened in one.
+      placeholder: https://paintaround.com/colosseum
+  - type: input
+    id: device
+    attributes:
+      label: Browser and device
+      placeholder: Safari on an iPhone 15
+    validations:
+      required: true

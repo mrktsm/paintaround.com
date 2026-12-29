@@ -97,6 +97,7 @@ const HEADINGS: Record<string, number> = {
   'ph-phone_shop': 154,
   'ph-piazza_bologni': 5,
   'ph-pillars': 56,
+  'ph-portland_landing_pad': 91,
   'ph-pretville_cinema': 172,
   'ph-quadrangle_cloudy': 110,
   'ph-quadrangle_sunny': 130,

@@ -4745,6 +4745,55 @@
       },
       "sampledAt": "2026-12-05T12:32:49.771Z",
       "review": "candidate: dimensions checked; visual stitching and surface quality require review"
+    },
+    {
+      "id": "ph-portland_landing_pad",
+      "title": "Portland Landing Pad",
+      "location": "Near Portland, United States",
+      "appeal": "Unclipped, free 16K HDRI of an urban helipad at midday - soft sun through thin clouds, medium-contrast natural light, cool neutral mood with clear city reflections.",
+      "category": "Streets & squares",
+      "country": "United States",
+      "provider": "Poly Haven",
+      "sourceUrl": "https://polyhaven.com/a/portland_landing_pad",
+      "downloadUrl": "https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/portland_landing_pad.jpg",
+      "expectedMd5": "37b01e565f8eb7c981c4436eeb228457",
+      "author": "Philip Modin",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "licenseEvidence": "https://polyhaven.com/license",
+      "latitude": 45.51423,
+      "longitude": -122.67608,
+      "capturedAt": 1534409820000,
+      "availableHdrResolution": [
+        16384,
+        8192
+      ],
+      "hdrDownloadUrl": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/4k/portland_landing_pad_4k.exr",
+      "originalWidth": 8192,
+      "originalHeight": 4096,
+      "width": 4096,
+      "height": 2048,
+      "projection": "equirectangular",
+      "coverage": "360x180",
+      "imageUrl": "/panorama-pool/ph-portland_landing_pad.jpg",
+      "previewUrl": "/panorama-pool/ph-portland_landing_pad-preview.jpg",
+      "sha256": "6a23aeb5f7e83e46755bde45d5bc974dc1775089ddb1adcbedb2a4b8946cad48",
+      "modifications": "Resized and JPEG compressed; original color rendering preserved.",
+      "processing": {
+        "depth": "pending",
+        "lighting": "pending"
+      },
+      "sampledAt": "2026-11-16T00:48:29.002Z",
+      "review": "candidate: dimensions checked; visual stitching and surface quality require review",
+      "thumbnailUrl": "/panorama-pool/ph-portland_landing_pad-card.jpg",
+      "thumbnailView": {
+        "u": 0.33,
+        "v": 0.43,
+        "horizontalFov": 85,
+        "width": 800,
+        "height": 600,
+        "projection": "rectilinear"
+      }
     }
   ]
 }

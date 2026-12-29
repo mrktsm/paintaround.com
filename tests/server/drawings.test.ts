@@ -140,6 +140,26 @@ test('without limits set, nobody is held to any', async t => {
   assert.ok(all.every(s => ben.seen.has(s.id)));
 });
 
+test('painting on a good drawing while its artist is there is painting together: it stays, as long as any doodle', async t => {
+  const { r, gemini } = await setup(t, { PEOPLE_LIMITS: 'over=0.03', DAY_MS: '3000', FADE_EVERY_MS: '300', FLATTEN_AFTER_MS: '300' });
+  const [anna, watcher] = [await r.person(PLACE, undefined, ANNA), await r.person()];
+  const mural = await dab(0.2, 0.45, GREEN, 400);
+  anna.draw(mural);
+  await until('it is flattened', () => flat(watcher, mural.id));
+  gemini.lifespan = 'days';
+  const ben = await r.person(PLACE, undefined, BEN);
+  const doodle = await dab(0.22, 0.47, BLUE, 120), at = [mid(0.22, 120, 4096), mid(0.47, 120, 2048)] as const;
+  ben.draw(doodle);
+  await until('it is there', () => watcher.seen.has(doodle.id));
+  anna.leave(); // (before it's checked)
+  await until('it is flattened', () => flat(watcher, doodle.id));
+  assert.ok((await colourAt(r, watcher, ...at))![2] > 200);
+  await until('it goes like any doodle', async () => (await colourAt(r, watcher, ...at))![1] > 200);
+  const alone = await dab(0.24, 0.47, BLUE, 120);
+  ben.draw(alone);
+  await until('without the artist there, one goes at once', () => watcher.messages.some(m => m.t === 'erase' && m.ids.includes(alone.id)));
+});
+
 test('a doodle over someone\'s good drawing goes; next to it, by whoever made it, or a good one stays', async t => {
   const { r, gemini } = await setup(t, { PEOPLE_LIMITS: 'over=0.03' });
   const [anna, ben, cleo, watcher] = [await r.person(PLACE, undefined, ANNA), await r.person(PLACE, undefined, BEN), await r.person(PLACE, undefined, CLEO), await r.person()];
@@ -150,12 +170,15 @@ test('a doodle over someone\'s good drawing goes; next to it, by whoever made it
   anna.draw(mural);
   await until('checked', () => checked(r) === 2);
   gemini.lifespan = 'weeks';
+  anna.leave();
+  await wait(200);
   const over = await dab(0.23, 0.5, BLUE, 80), beside = await dab(0.32, 0.5, BLUE, 80), annas = await dab(0.22, 0.5, BLUE, 80), cleos = await dab(0.25, 0.52, BLUE, 80);
   ben.draw(over);
   await until('the doodle over it goes', () => ben.seen.size > 0 && watcher.messages.some(m => m.t === 'erase' && m.ids.includes(over.id)));
   ben.draw(beside);
-  anna.draw(annas);
   cleo.draw(cleos);
+  await until('checked', () => checked(r) === 5);
+  (await r.person(PLACE, undefined, ANNA)).draw(annas);
   await until('checked', () => checked(r) === 6);
   gemini.lifespan = 'months';
   const good = await dab(0.21, 0.47, BLUE, 80);

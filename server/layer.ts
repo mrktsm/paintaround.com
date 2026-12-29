@@ -50,6 +50,32 @@ async function strokePieces(s: FinishedStroke, W: number, H: number, cell: numbe
   return out;
 }
 
+interface Overlay { input: Buffer; left: number; top: number }
+/** A stroke cut into the layer's tiles: tile key -> its pieces there. */
+export type CutStroke = Map<string, Overlay[]>;
+
+const blank = () => sharp({ create: { width: T, height: T, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
+/** A tile with nothing on it (what was there is gone, someone still asks for it). */
+export const EMPTY_TILE: Buffer = await blank().webp({ lossless: true }).toBuffer();
+
+async function cutStroke(s: FinishedStroke): Promise<CutStroke> {
+  const out: CutStroke = new Map();
+  // (one that can't be read is left out: it would keep all the others from ever getting in)
+  for (const p of await strokePieces(s, LW, LH, T).catch(() => [])) {
+    const [tx, ty] = p.key.split('_').map(Number);
+    if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) continue;
+    out.set(p.key, [...(out.get(p.key) ?? []), { input: p.input, left: p.left, top: p.top }]);
+  }
+  return out;
+}
+
+/** (one after the other: unpacked, they can be big) */
+export async function cutStrokes(strokes: FinishedStroke[]): Promise<CutStroke[]> {
+  const out: CutStroke[] = [];
+  for (const s of strokes) out.push(await cutStroke(s));
+  return out;
+}
+
 export class PaintLayer {
   tiles = new Map<string, Tile>();
   bytes = 0;
@@ -60,32 +86,31 @@ export class PaintLayer {
 
   /** Paint these strokes (oldest first) into the layer. Returns the tiles that changed. */
   async bake(strokes: FinishedStroke[]): Promise<LayerTiles> {
-    const perTile = new Map<string, { input: Buffer; left: number; top: number }[]>();
-    for (const s of strokes) {
-      // (one that can't be read is left out: it would keep all the others from ever getting in)
-      for (const p of await strokePieces(s, LW, LH, T).catch(() => [])) {
-        const [tx, ty] = p.key.split('_').map(Number);
-        if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) continue;
-        const list = perTile.get(p.key) ?? [];
-        list.push({ input: p.input, left: p.left, top: p.top });
-        perTile.set(p.key, list);
-      }
-    }
+    return this.paint(await cutStrokes(strokes));
+  }
+
+  /** The same with strokes already cut into tiles (cutStroke). */
+  async paint(strokes: CutStroke[]): Promise<LayerTiles> {
+    const perTile = new Map<string, Overlay[]>();
+    for (const s of strokes) for (const [key, input] of s) perTile.set(key, [...(perTile.get(key) ?? []), ...input]);
     const changed: LayerTiles = {};
-    const version = Date.now();
     for (const [key, overlays] of perTile) {
       const old = this.tiles.get(key);
-      const base = old
-        ? sharp(old.buf)
-        : sharp({ create: { width: T, height: T, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
       // composite in two steps: sharp applies all overlays of one call onto the base
-      const buf = await sharp(await base.composite(overlays).png().toBuffer()).webp({ lossless: true }).toBuffer();
-      if (old) this.bytes -= old.buf.length;
-      this.tiles.set(key, { buf, version });
-      this.bytes += buf.length;
-      changed[key] = version;
+      const buf = await sharp(await (old ? sharp(old.buf) : blank()).composite(overlays).png().toBuffer()).webp({ lossless: true }).toBuffer();
+      changed[key] = this.set(key, buf);
     }
     return changed;
+  }
+
+  /** Put a tile in (null: nothing is left there). Returns its version, always higher than the one before: browsers go by that. */
+  set(key: string, buf: Buffer | null): number {
+    const old = this.tiles.get(key), version = Math.max(Date.now(), (old?.version ?? 0) + 1);
+    if (old) this.bytes -= old.buf.length;
+    if (buf) this.tiles.set(key, { buf, version });
+    else this.tiles.delete(key);
+    this.bytes += buf?.length ?? 0;
+    return version;
   }
 
   /** The tiles as overlays for a W x H panorama (previews). */

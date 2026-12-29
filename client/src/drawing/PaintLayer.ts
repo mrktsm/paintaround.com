@@ -40,7 +40,7 @@ export class PaintLayer {
         }
         const tex: MarkerTexture = {
           canvas, gridBasic, gridRows: N, gridCols: N,
-          srcWidth: canvas.width, srcHeight: canvas.height, referenceFov: 90, opacity: 1,
+          srcWidth: canvas.width, srcHeight: canvas.height, referenceFov: 90, opacity: 1, isLayer: true,
         };
         const old = this.tiles.get(key);
         if (old && old.version > version) return; // a newer one landed first

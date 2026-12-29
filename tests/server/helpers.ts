@@ -106,7 +106,7 @@ export async function relay(env: Record<string, string> = {}) {
   for (let attempt = 1; ; attempt++) {
     const port = await listen(() => {});
     port.close();
-    free = port;
+    free = env.PORT ? { port: Number(env.PORT) } : port;
     proc = spawn(process.execPath, ['server/realtime.ts'], { cwd: ROOT, env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', PORT: String(free.port), ALLOWED_ORIGINS: ORIGIN, FLATTEN_AFTER_MS: '600000', SEEDS_DIR: NO_SEEDS, SNAPSHOT_DIR: mkdtempSync(join(tmpdir(), 'snapshots-')), ...env } });
     const log = { log: '' };
     out = log;
@@ -124,6 +124,7 @@ export async function relay(env: Record<string, string> = {}) {
   }
   const base = `http://127.0.0.1:${free.port}`;
   return {
+    port: free.port,
     get log() { return out.log; },
     get: (path: string, init?: RequestInit) => fetch(base + path, init),
     stop: async () => { proc.kill('SIGTERM'); await until('the relay stops', () => proc.exitCode !== null || proc.signalCode !== null); },

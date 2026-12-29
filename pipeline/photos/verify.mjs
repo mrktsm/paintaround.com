@@ -11,7 +11,7 @@ for (const item of pool.items) {
   ids.add(item.id); hashes.add(item.sha256);
   if (!item.author || !item.sourceUrl || !item.licenseUrl || !item.licenseEvidence) throw new Error(`Missing provenance: ${item.id}`);
   if (item.license !== 'CC0-1.0' && !/^CC (BY|BY-SA) /.test(item.license)) throw new Error(`Unsupported license: ${item.id}`);
-  const bytes = await readFile(new URL(`pipeline/photos/cache/${item.id}-original.jpg`, root));
+  const bytes = await readFile(new URL(`pipeline/photos/cache/${item.id}-${createHash('sha256').update(item.downloadUrl).digest('hex').slice(0, 8)}-original.jpg`, root));
   if (createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw new Error(`Original checksum: ${item.id}`);
   const original = await sharp(bytes, { limitInputPixels: 300000000 }).metadata();
   if (original.width !== item.originalWidth || original.height !== item.originalHeight || original.width !== 2*original.height || original.width < 6000) throw new Error(`Original dimensions: ${item.id}`);

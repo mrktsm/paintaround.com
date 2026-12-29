@@ -1,10 +1,11 @@
 /** Download the explicit queue produced from official catalogs; do not crawl websites.
  * Usage: node pipeline/photos/add.mjs [--expanded] [--limit=200] [--id=ph-colosseum]
+ * --id also finds candidates in candidates.json without --expanded.
  */
 import { access, mkdir, readFile, rename, statfs, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { renderPanoramaThumbnail } from '../../shared/panoramaProjection.mjs';
+import { renderPanoramaLoadingPreview, renderPanoramaThumbnail } from '../../shared/panoramaProjection.mjs';
 
 const headers = { 'User-Agent': 'panorama-sampler/1.0' };
 const root = new URL('../../', import.meta.url);
@@ -32,7 +33,7 @@ candidates.push(
   { id: 'commons-marche-butte', provider: 'Wikimedia Commons', file: 'Au Marché de la Butte, Paris April 2007.jpg', title: 'Au Marché de la Butte', location: 'Paris, France', appeal: 'Shopfronts and a Paris street corner.', lat: 48.885561, lng: 2.3385 },
   { id: 'commons-brompton', provider: 'Wikimedia Commons', file: 'Brompton Oratory 360x180, London, UK - Diliff.jpg', title: 'Brompton Oratory', location: 'London, United Kingdom', appeal: 'Detailed columns, arches and an ornate interior.', authorCredit: 'DAVID ILIFF', lat: 51.497123, lng: -0.169618 },
 );
-if (process.argv.includes('--expanded')) {
+if (process.argv.includes('--expanded') || process.argv.some(arg => arg.startsWith('--id='))) {
   const queue = JSON.parse(await readFile(new URL('pipeline/photos/candidates.json', root), 'utf8'));
   const ids = new Set(candidates.map(item => item.id));
   for (const candidate of queue.candidates) {
@@ -68,6 +69,13 @@ async function cachedJSON(name, url) {
   await writeFile(path, JSON.stringify(data, null, 2));
   return data;
 }
+/** A contributed photo's license: CC0, or CC BY / CC BY-SA with its version. */
+function licenseUrl(license) {
+  if (license === 'CC0') return 'https://creativecommons.org/publicdomain/zero/1.0/';
+  const [, kind, version] = license.match(/^CC (BY|BY-SA) (\d\.\d)$/) ?? [];
+  if (!kind) throw new Error(`Unreviewed license: ${license}`);
+  return `https://creativecommons.org/licenses/${kind.toLowerCase()}/${version}/`;
+}
 const plain = value => (value || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim();
 await Promise.all([mkdir(new URL('inputs/', cache), { recursive: true }), mkdir(output, { recursive: true })]);
 let previous = { version: 1, items: [] };
@@ -100,6 +108,16 @@ async function sample(candidate) {
         availableHdrResolution: info.max_resolution,
         hdrDownloadUrl: files.hdri?.['4k']?.exr?.url ?? null,
       };
+    } else if (candidate.provider === 'Contributed') {
+      const missing = ['url', 'sourceUrl', 'author', 'license', 'title', 'location'].filter(key => !candidate[key]);
+      if (missing.length) throw new Error(`Missing ${missing.join(', ')}`);
+      source = {
+        sourceUrl: candidate.sourceUrl, downloadUrl: candidate.url,
+        author: candidate.author, license: candidate.license, licenseUrl: licenseUrl(candidate.license),
+        licenseEvidence: candidate.sourceUrl,
+        latitude: candidate.lat ?? null, longitude: candidate.lng ?? null,
+        capturedAt: null, availableHdrResolution: null, hdrDownloadUrl: null,
+      };
     } else {
       const query = new URLSearchParams({ action: 'query', format: 'json', prop: 'imageinfo', iiprop: 'url|size|extmetadata', titles: `File:${candidate.file}` });
       const data = candidate.commonsInfo ? null : await cachedJSON(candidate.id, `https://commons.wikimedia.org/w/api.php?${query}`);
@@ -117,7 +135,8 @@ async function sample(candidate) {
         capturedAt: null, availableHdrResolution: null, hdrDownloadUrl: null,
       };
     }
-    const originalPath = new URL(`${candidate.id}-original.jpg`, cache);
+    // (named after its address too: with another link it's another photo)
+    const originalPath = new URL(`${candidate.id}-${createHash('sha256').update(source.downloadUrl).digest('hex').slice(0, 8)}-original.jpg`, cache);
     let bytes;
     try { bytes = await readFile(originalPath); } catch {
       const space = await statfs(root.pathname);
@@ -134,6 +153,7 @@ async function sample(candidate) {
     await sharp(bytes).resize({ width: 2048 }).jpeg({ quality: 95 }).toFile(new URL(`inputs/${candidate.id}.jpg`, cache).pathname);
     await sharp(bytes).resize({ width: 800 }).jpeg({ quality: 80 }).toFile(new URL(`${candidate.id}-preview.jpg`, output).pathname);
     const thumbnailView = await renderPanoramaThumbnail(new URL(`${candidate.id}.jpg`,output).pathname,new URL(`${candidate.id}-card.jpg`,output).pathname,candidate.id);
+    await renderPanoramaLoadingPreview(new URL(`${candidate.id}.jpg`,output).pathname,new URL(`${candidate.id}-loading.jpg`,output).pathname,candidate.id,thumbnailView);
     const old = items.get(candidate.id);
     const entry = {
       id: candidate.id, title: candidate.title, location: candidate.location, appeal: candidate.appeal,

@@ -1,0 +1,56 @@
+name: Suggest a place
+description: A 360° photo people should be able to draw on
+title: "Place: "
+labels: [place]
+body:
+  - type: input
+    id: photo
+    attributes:
+      label: The photo
+      description: A link to the full-size file or its page. For your own photo, a link to wherever you keep it works (Google Drive, Dropbox, Wikimedia Commons), or drop a .zip into the last box.
+      placeholder: https://
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where is it?
+      description: Coordinates are best (right-click the spot in any map app). Otherwise the street or landmark, city and country.
+      placeholder: 38.7118, -9.1300 (Alfama, Lisbon, Portugal)
+    validations:
+      required: true
+  - type: input
+    id: author
+    attributes:
+      label: Who took it?
+      description: The name to credit.
+    validations:
+      required: true
+  - type: dropdown
+    id: license
+    attributes:
+      label: License
+      description: "For your own photo, pick one: CC0 lets anyone use it without credit, with CC BY they have to name you."
+      options:
+        - CC0
+        - CC BY 4.0
+        - CC BY-SA 4.0
+        - An older CC BY or CC BY-SA version (say which below)
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I took this photo, or its license allows anyone to use and change it
+          required: true
+        - label: It covers 360° × 180° and is at least 6000 px wide
+          required: true
+        - label: Nobody in it can be recognised, and there are no readable number plates
+          required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: What's good to draw on there, the story behind it, or the photo itself as a .zip.

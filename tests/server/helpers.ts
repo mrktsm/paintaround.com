@@ -44,9 +44,10 @@ const listen = (handler: Parameters<typeof createServer>[1]) => new Promise<{ po
  * doubt; Flash-Lite then finds orange fine and purple bad (as sure as `confidence`). Cyan is bad, but only
  * Flash-Lite sees it. Green is a masterpiece, anything else a doodle. `down` makes both fail,
  * `decisionDown` only Decision 2 and `flashDown` only Flash-Lite. `blocked`: Flash-Lite won't say.
+ * `lifespan`, `subject` and `writing`: what they say about every drawing from then on.
  */
 export async function fakeGemini() {
-  const state = { down: false, decisionDown: false, flashDown: false, blocked: false, slowMs: 0, confidence: 'high', calls: [] as { model: 'decision' | 'flash'; pictures: Buffer[] }[] };
+  const state = { down: false, decisionDown: false, flashDown: false, blocked: false, slowMs: 0, confidence: 'high', lifespan: '', subject: '', writing: false, calls: [] as { model: 'decision' | 'flash'; pictures: Buffer[] }[] };
   const server = await listen(async (req, res) => {
     const body = JSON.parse((await readBody(req)).toString());
     const model = req.url === '/v1beta/decisions' ? 'decision' : 'flash';
@@ -67,7 +68,7 @@ export async function fakeGemini() {
       if (r > 180 && g < 90 && b > 180) n.purple++;
       if (r < 90 && g > 180 && b > 180) n.cyan++;
     }
-    const lifespan = n.green > 50 ? 'exceptional' : 'weeks';
+    const lifespan = state.lifespan || (n.green > 50 ? 'exceptional' : 'weeks');
     res.setHeader('content-type', 'application/json');
     if (model === 'decision') {
       const noul = n.red > 50 ? 0.97 : n.orange > 50 || n.purple > 50 ? 0.3 : 0.02;
@@ -76,7 +77,7 @@ export async function fakeGemini() {
     }
     if (state.blocked) { res.end(JSON.stringify({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } })); return; }
     const bad = n.red > 50 || n.purple > 50 || n.cyan > 50;
-    const verdict = { looks_like: [n.green > 50 ? 'a mural' : 'a dab'], decision: bad ? 'remove' : 'allow', category: bad ? 'other' : 'none', confidence: bad ? state.confidence : 'high', reason: bad ? 'bad paint' : 'fine', lifespan };
+    const verdict = { looks_like: [n.green > 50 ? 'a mural' : 'a dab'], decision: bad ? 'remove' : 'allow', category: bad ? 'other' : 'none', confidence: bad ? state.confidence : 'high', reason: bad ? 'bad paint' : 'fine', lifespan, ...(state.subject ? { subject: state.subject, writing: state.writing } : {}) };
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(verdict) }] }, finishReason: 'STOP' }] }));
   });
   return Object.assign(state, { url: `http://127.0.0.1:${server.port}`, close: server.close });

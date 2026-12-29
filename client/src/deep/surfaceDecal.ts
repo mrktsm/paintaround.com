@@ -61,21 +61,22 @@ const cache = new Map<string, Loading>();
  * A place's surfaces, worked out off the page's thread (a second or so for the proper ones here,
  * several on a phone). In a worker of its own each time: what it used is only given back when it ends.
  */
-function surfacesOf(work: SurfaceWork): Promise<FoundSurfaces> {
+function surfacesOf(work: SurfaceWork, first?: (found: FoundSurfaces) => void): Promise<FoundSurfaces> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./surfacesWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<FoundSurfaces>) => { worker.terminate(); resolve(e.data); };
+    worker.onmessage = (e: MessageEvent<FoundSurfaces>) => { if (e.data.more) return first?.(e.data); worker.terminate(); resolve(e.data); };
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'the worker failed')); };
     worker.postMessage(work); // (copied, not handed over: the page has the depth still if the worker can't start)
   });
 }
 
-/** A place's 3D data: `soon` to open with, `full` with its surfaces worked out properly (as `soon` if that fails). */
-type Loading = { soon: Promise<DeepData | null>; full: Promise<DeepData | null> };
+/** A place's 3D data: `soon` to open with, `even` a moment later, `full` with its surfaces worked out properly
+ * (as the one before if that fails). */
+type Loading = { soon: Promise<DeepData | null>; even: Promise<DeepData | null>; full: Promise<DeepData | null> };
 
 /**
  * Load depth + surface maps for a panorama (null if none precomputed). Cached per id. Ready to draw
- * with about as soon as it's read; `better` gets the same place with its surfaces worked out properly.
+ * with about as soon as it's read; `better` gets the same place with better surfaces, up to twice.
  */
 export function loadDeepData(imageId: string, better?: (data: DeepData) => void): Promise<DeepData | null> {
   let place = cache.get(imageId);
@@ -87,8 +88,13 @@ export function loadDeepData(imageId: string, better?: (data: DeepData) => void)
       forgetPaintSurface(old);
     }
   }
-  const { soon, full } = place;
-  if (better) void Promise.all([soon, full]).then(([rough, data]) => { if (data && data !== rough) better(data); });
+  const { soon, even, full } = place;
+  if (better) {
+    let done = false;
+    const use = (data: DeepData | null, rough: DeepData | null) => { if (data && data !== rough) better(data); };
+    void Promise.all([soon, even]).then(([rough, data]) => { if (!done) use(data, rough); });
+    void Promise.all([soon, even, full]).then(([rough, evened, data]) => { done = true; if (data !== evened) use(data, rough); });
+  }
   return soon;
 }
 
@@ -101,12 +107,21 @@ function load(imageId: string): Loading {
   const photo = PANORAMA_BY_ID.get(imageId)?.imageUrl;
   const depth = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
   const read = Promise.all([depth, loadPaintSurface(imageId, photo)]);
-  const quick = depth.then((dist) => dist && surfacesOf({ dist }).catch(() => roughSurfaces(dist)));
+  // the rough surfaces, and evened out a moment later (null: not, or it failed)
+  let evened: Promise<FoundSurfaces | null> = Promise.resolve(null);
+  const quick = depth.then((dist) => dist && new Promise<FoundSurfaces>((resolve) => {
+    let got = false;
+    const first = (rough: FoundSurfaces) => { got = true; resolve(rough); }, failed = () => { if (!got) resolve(roughSurfaces(dist)); return null; };
+    if (SMOOTH_SHEET) evened = surfacesOf({ dist, even: true }, first).catch(failed);
+    else surfacesOf({ dist }).then(first, failed);
+  }));
 
   const soon = Promise.all([read, quick]).then(([[, surface], rough]): DeepData | null =>
     rough && surface && { dist: rough.dist, surface, normals: rough.normals, metres: metresPerUnit(rough.dist), ruler: rough.ruler });
+  const even = soon.then(async (rough) => { const s = rough && await evened; return s ? { ...rough, normals: s.normals, sheetNormals: s.sheetNormals, steps: s.steps } : rough; });
   const properly = async (): Promise<DeepData | null> => {
-    const rough = await soon, [dist, surface] = await read;
+    // (a phone does one after the other: each needs a lot of memory for a moment)
+    const rough = await (SMALL_DEVICE ? even : soon), [dist, surface] = await read;
     if (!rough || !dist || !surface) return null;
     const left = () => cache.get(imageId) !== loading;
     if (left()) return rough;
@@ -121,9 +136,9 @@ function load(imageId: string): Loading {
     const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: found.photo };
     return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: found.photo };
   };
-  const loading: Loading = { soon, full: soon };
-  loading.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return soon; });
-  void loading.full.then(() => { loading.soon = loading.full; }); // (the rough ones aren't needed again)
+  const loading: Loading = { soon, even, full: even };
+  loading.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return even; });
+  void loading.full.then(() => { loading.soon = loading.even = loading.full; }); // (the rough ones aren't needed again)
   return loading;
 }
 

@@ -1,21 +1,29 @@
 /**
  * Works out a place's surfaces (deep/surfaces) off the main thread: a second of number crunching,
- * several on a phone. The rough ones from the depth alone; the proper ones with the photo and the rules.
+ * several on a phone. The rough ones from the depth alone, and those evened out right after; the proper
+ * ones with the photo and the rules.
  */
 import { unpack } from '../pool/unpack';
-import { roughSurfaces, workOutSurfaces, type SurfaceRules, type Surfaces } from './surfaces';
+import { evenSurfaces, roughSurfaces, workOutSurfaces, type SurfaceRules, type Surfaces } from './surfaces';
 
-/** `proper`: with the photo at this url, at its own size (`width` 0) or resized; `snap`: depth edges snapped to it. */
-export type SurfaceWork = { dist: Float32Array; proper?: { photo: string | null; width: number; snap: boolean; rules: SurfaceRules } };
+/** `even`: the rough ones evened out, in a second message. `proper`: with the photo at this url, at its own size (`width` 0) or resized; `snap`: depth edges snapped to it. */
+export type SurfaceWork = { dist: Float32Array; even?: boolean; proper?: { photo: string | null; width: number; snap: boolean; rules: SurfaceRules } };
 export interface Photo { w: number; h: number; rgb: Uint8Array }
-/** The surfaces, and the photo's pixels they were worked out with. */
-export type FoundSurfaces = Surfaces & { photo?: Photo };
+/** The surfaces, and the photo's pixels they were worked out with. `more`: there's another message to come. */
+export type FoundSurfaces = Surfaces & { photo?: Photo; more?: boolean };
 
 const W = 2048, H = 1024;
 // (the worker's own scope; the webworker lib can't be referenced without retyping the whole client)
 const scope = self as unknown as { postMessage(message: FoundSurfaces, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<SurfaceWork>) => void) | null };
 
-scope.onmessage = async ({ data: { dist, proper } }) => {
+scope.onmessage = async ({ data: { dist, even, proper } }) => {
+  if (even) {
+    const rough = roughSurfaces(dist);
+    scope.postMessage({ ...rough, more: true }); // (copied: it's needed here still)
+    const s = evenSurfaces(rough);
+    scope.postMessage(s, [s.dist, s.normals, s.sheetNormals!, s.steps!].map((a) => a.buffer));
+    return;
+  }
   const photo = (proper?.photo && await photoPixels(proper.photo, proper.width)) || undefined;
   const s: FoundSurfaces = proper ? { ...workOutSurfaces(dist, photo && proper.snap ? halve(photo) : null, proper.rules), photo } : roughSurfaces(dist);
   const all = [s.dist, s.original, s.normals, s.sheetNormals, s.steps, s.detailed?.normals, s.detailed?.sheetNormals, s.detailed?.steps, s.busy, s.photo?.rgb];

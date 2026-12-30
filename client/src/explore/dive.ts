@@ -161,6 +161,13 @@ export function placeArrived(): void { leaving = undefined; setMapKept(false); }
 /** the place you're leaving right now (the map may only be made now, if you came by a link: it opens there) */
 export const leavingPlace = (): string | undefined => leaving;
 let leaving: string | undefined;
+/** Resolves once the map has been drawn: opened by a link, a place has none under it yet. */
+let mapDrawn: () => void = () => {};
+const drawn = new Promise<void>(r => { mapDrawn = r; });
+export const onceMapDrawn = (): Promise<void> => drawn;
+export const mapIsDrawn = (): void => mapDrawn();
+/** Have the map there, under the place, for when you leave it (it's made then, if you came by a link). */
+export function getMapReady(id: string): void { leaving = id; setMapKept(true); }
 let backFrom: { id: string; at: LookingAt } | null = null;
 /** the place opening from a dive: where it landed looking, and that last frame (shown until the photo's up) */
 export function takeHandover(id: string | undefined): { at: LookingAt; landed: Promise<void> } | null {
@@ -171,13 +178,14 @@ export function takeHandover(id: string | undefined): { at: LookingAt; landed: P
 /** leaving a place you dived into: the map comes back under it (drawn at where you're looking) and
  * starts rising at once, while the place's controls are still on show (they go a moment later) */
 export function leavePlace(id: string, at: LookingAt | null): void {
-  if (at) backFrom = { id, at };
-  leaving = id;
-  setMapKept(true);
-  riseListeners.forEach(l => l(id));
+  lookedAt(id, at);
+  getMapReady(id);
+  riseListeners.forEach(l => l());
 }
-const riseListeners = new Set<(id: string) => void>();
-export function onLeavePlace(listener: (id: string) => void): () => void { riseListeners.add(listener); return () => riseListeners.delete(listener); }
+/** where you were looking in a place as you left it (null: its photo wasn't up yet) */
+export function lookedAt(id: string, at: LookingAt | null): void { backFrom = at && { id, at }; }
+const riseListeners = new Set<() => void>();
+export function onLeavePlace(listener: () => void): () => void { riseListeners.add(listener); return () => riseListeners.delete(listener); }
 function takeBackFrom(id: string): LookingAt | null {
   const b = backFrom?.id === id ? backFrom.at : null;
   backFrom = null;
@@ -640,6 +648,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
 
   let path: (Path & { top: number }) | null = null;
   let landed: Pose | null = null;
+  /** where the way down has got to; and you're on the way out again (before it was all the way down, maybe) */
+  let falling: Pose | null = null, rising = false;
   // the viewer's direction for a pose and back: u across the photo from its heading, v from the tilt
   const toAt = (p: Pose, zoom: number): LookingAt => ({ u: ((((p.bearing - heading + 180) / 360) % 1) + 1) % 1, v: Math.min(1, Math.max(0, 0.5 - (p.pitch - 90) / 180)), zoom });
   const fromAt = (at: LookingAt, near: number): Pose => ({ lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: unwrap(heading + at.u * 360 - 180, near), pitch: 90 - (at.v - 0.5) * 180 });
@@ -668,7 +678,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         onPlace?.();
       };
       const ok = await run(p0, 0, 1, DIVE_MS + flight.flightMs, (at, left) => {
-        if (p0.at(at).alt < STREET_M) tell();
+        falling = p0.at(at);
+        if (falling.alt < STREET_M) tell();
         if (left < PLACE_MS) open();
       }, flight.fly ? glide : ease);
       if (!ok) return false;
@@ -678,6 +689,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       await Promise.race([photo.full, new Promise(r => setTimeout(r, 4000))]);
       await Promise.race([painted, new Promise(r => setTimeout(r, 1000))]); // (its paint too, if it's coming)
       open();
+      if (rising) return true; // (left already: no need for the place's viewer)
       landedNow();
       // the place has its own full photo now. The 3D keeps a half-size one for rising out (a phone counts
       // every big texture against the page; two full photos at once, with the map kept under the place, got
@@ -688,11 +700,12 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       return true;
     },
     async rise(onMap) {
+      rising = true;
       const at = takeBackFrom(place.id);
       // up to above the place, still looking at it (not back to wherever the dive started, Dec 2026)
       const was = path?.at(0);
       const top = { lng: CENTER[0], lat: CENTER[1], alt: Math.min(was?.alt ?? HANDOVER_M, HANDOVER_M), bearing: was?.bearing ?? 0, pitch: 0 };
-      const here = at ? fromAt(at, landed?.bearing ?? 0) : landed ?? { lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: 0, pitch: 90 };
+      const here = at ? fromAt(at, landed?.bearing ?? 0) : landed ?? falling ?? { lng: CENTER[0], lat: CENTER[1], alt: EYE, bearing: 0, pitch: 90 };
       landFov = at ? viewerFov(at.zoom) : viewerFov(START_ZOOM);
       // the same heading out of the street (no turning back to how you landed), tilting down to the
       // map; once it's the map again it turns back to how the map faced before the dive (north, usually)
@@ -701,13 +714,16 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       state.ends = 1;
       holdOverlays = true;
       hurry = hurryFor(up.top);
-      place3(fromHere.at(1));
+      // from as high as you are: left while still landing, it turns around there
+      let start = 1;
+      if (here.alt > EYE * 1.01) for (let lo = 0, k = 0; k < 24; k++) { const s = (lo + start) / 2; if (fromHere.at(s).alt < here.alt) start = s; else lo = s; }
+      place3(fromHere.at(start));
       map.redraw(); // that first frame before the map shows, not the one it was hidden with
       let map0 = false;
       const tell = () => { if (!map0) { map0 = true; onMap?.(); } };
       // off promptly (it's what you asked for), settling as it reaches the map: with the dive's slow
       // start it barely moved for most of a second
-      await run(fromHere, 1, 0, RISE_MS, (at, left) => {
+      await run(fromHere, start, 0, RISE_MS, (at, left) => {
         if (fromHere.at(at).alt > STREET_M) tell();
         if (left < LABELS_MS) holdOverlays = false;
       }, riseEase);

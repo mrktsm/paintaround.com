@@ -1,4 +1,5 @@
 import type { Viewer } from "mapillary-js";
+import type { LookingAt } from "../../../shared/shareView";
 import type { ToolType } from "../deep/decalTools";
 import { reliefSoon, SMALL_DEVICE, type LightMap, type Relief } from "../deep/paintSurface";
 import { loadDeepData, readyToPaint, type DeepData } from "../deep/surfaceDecal";
@@ -29,6 +30,7 @@ export class DrawingOverlay {
   /** The same place with its surfaces worked out properly, waiting for the stroke being drawn to end. */
   private better: DeepData | null = null;
   private penDown = false;
+  private onShow = false;
   /** The place's 3D data is in and worked out (or it has none): strokes can be painted. Until then they're kept. */
   private ready = false;
   private readonly early = new EarlyStrokes();
@@ -141,6 +143,12 @@ export class DrawingOverlay {
   /** The point of the panorama (basic coordinates) under a spot on the screen, as last rendered. */
   toPanorama(x: number, y: number): [number, number] | null {
     return this.scene.toPanorama(x, y);
+  }
+
+  /** Where you're looking (null: it isn't on show yet). */
+  lookingAt(): LookingAt | null {
+    const at = this.onShow && this.toPanorama(this.canvas.width / 2, this.canvas.height / 2);
+    return at ? { u: at[0], v: at[1], zoom: -Math.log2(Math.tan((this.fov * Math.PI) / 360)) } : null;
   }
 
   setViewer(viewer: Viewer): void {
@@ -437,6 +445,7 @@ export class DrawingOverlay {
 
   /** Show the drawings (all at once: fading them in or out broke the feeling of being there). */
   show(): void {
+    this.onShow = true;
     for (const c of this.layers) c.style.opacity = "1";
     this.scene.redraw();
   }

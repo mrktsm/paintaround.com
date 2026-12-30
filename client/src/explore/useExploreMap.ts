@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
 import { dressMap, MAP_STYLE } from './mapStyles';
 import { rightDragPan } from './rightDragPan';
+import { mapIsDrawn } from './dive';
 import { diveStage } from './diveStage';
 import { PhotoPins } from './PhotoPins';
 import { middleOf, placesIn, startView } from './places';
@@ -113,6 +114,7 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       if (!m.getLayer('spots-heatmap')) m.addLayer(spotsHeatmapLayer(), m.getStyle().layers?.find(l => l.type === 'symbol')?.id);
       diveStage(m); // (ready before anyone dives)
     });
+    m.once('load', mapIsDrawn);
     new PhotoPins(m, (place) => latest.current.onOpen(place));
     const unRightPan = rightDragPan(m);
 

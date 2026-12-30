@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFaviconPlace } from '../pool/favicon';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import 'mapillary-js/dist/mapillary.css';
@@ -14,7 +14,7 @@ import { share, shareLink } from './share';
 import Toolbar from './Toolbar';
 import type { Tool } from './tools';
 import { useLoadingPicture } from './useLoadingPicture';
-import { canDive, leavePlace, placeArrived, takeHandover } from '../explore/dive';
+import { canDive, getMapReady, leavePlace, lookedAt, onceMapDrawn, placeArrived, takeHandover } from '../explore/dive';
 import { useBrushSizes } from './useBrushSizes';
 import { usePanorama } from './usePanorama';
 import { usePointer } from './usePointer';
@@ -23,6 +23,8 @@ import { useTutorial } from './useTutorial';
 
 /** leaving a place you dived into: the page turns into the map this far into the rise, ms */
 const LEAVE_MS = 650;
+/** ... and it waits this long at most for a map that's only being made now (you came by a link), ms */
+const MAP_WAIT_MS = 1500;
 
 /** A place: its photo, everyone's drawings on it, and the tools to draw with. */
 function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | null; landed?: Promise<void> }) {
@@ -36,7 +38,10 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
   const { viewer, overlay, isLoaded, failed } = usePanorama(container, panorama, at, readHistory, landed);
   // dived in: the dive shows through (still landing) until the photo is up over it
   const loadingPicture = useLoadingPicture(panorama, at, !!landed);
-  useEffect(() => { if (landed && (isLoaded || failed)) placeArrived(); }, [landed, isLoaded, failed]);
+  /** On the way out. */
+  const gone = useRef(false);
+  // (not if you've left by then: that hid the map as it rose, and the page went dark)
+  useEffect(() => { if (landed && (isLoaded || failed) && !gone.current) placeArrived(); }, [landed, isLoaded, failed]);
   const tutorial = useTutorial();
   const pointer = usePointer({
     container, viewer, overlay, tool,
@@ -48,7 +53,11 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
   });
 
   const [leaving, setLeaving] = useState(false);
+  // left with the browser's back: the map rises from where you were looking all the same
+  useLayoutEffect(() => () => { if (!gone.current) lookedAt(panorama.id, overlay.current?.lookingAt() ?? null); }, [panorama.id, overlay]);
   const close = async () => {
+    if (gone.current) return;
+    gone.current = true;
     if (overlay.current) {
       pointer.endStroke();
       showOwnDrawing(panorama, overlay.current);
@@ -56,11 +65,10 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
     }
     // experiment: the map rises out of the place from where you're looking, at once, the controls
     // still on show for a moment as it lifts off (the way they came in as it landed)
-    const v = viewer.current;
-    if (v && canDive(panorama.id)) {
-      const look = await Promise.race([Promise.all([v.getCenter(), v.getZoom()]), new Promise<null>(r => setTimeout(r, 150, null))]);
-      leavePlace(panorama.id, look && { u: look[0][0], v: look[0][1], zoom: look[1] });
+    if (canDive(panorama.id)) {
+      leavePlace(panorama.id, overlay.current?.lookingAt() ?? null);
       // the map is drawn under it first, then the photo steps aside for it
+      if (!landed) await Promise.race([onceMapDrawn(), new Promise(r => setTimeout(r, MAP_WAIT_MS))]);
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       setLeaving(true);
       await new Promise(r => setTimeout(r, LEAVE_MS));
@@ -101,6 +109,7 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
           canShare={isLoaded}
           onShare={async () => !!viewer.current && share(await shareLink(viewer.current, panorama.id))}
           onDone={close}
+          onNearDone={() => { if (!landed && canDive(panorama.id)) getMapReady(panorama.id); }}
         />
         <Toolbar tool={tool} colors={colors} onTool={setTool} onColor={setColor} />
       </div>

@@ -8,7 +8,9 @@ A place with 3D data has a folder `client/public/deep-layers/<id>/` with
   RGB). Its file name is in `client/src/data/paint-materials.json`.
 - `opaque-clay2.png` and `-tint.png`: what takes that pattern out again, so paint is lit but nothing shows through it.
   `opaque.png` is an older one, used where these are missing.
-- `material.png`, `albedo.jpg`: what each surface is (stone, metal, leaves, …) and its own colour.
+- `material.png`, `albedo.jpg`: what each surface is (stone, metal, leaves, …) and its own colour. Only the scripts
+  here use these.
+- `distance.f32.pack`, `light.pack`: what the site downloads, made from the files above (2 MB instead of 24).
 
 Without the folder, strokes in that place are flat. Everything else works.
 
@@ -25,8 +27,8 @@ python build_layers.py PHOTOS LIGHT OUT REPOS            # depth, sky, and every
 
 Then copy `OUT` to `client/public/deep-layers` and run `node pipeline/3d/add-to-catalog.mjs OUT`.
 
-Last, `node scripts/pack-layers.ts client/public/deep-layers` puts a `.pack` beside each depth and light file: the same
-numbers in a third of the download. The site uses those where they're there, else the files themselves.
+Last, `node scripts/pack-layers.ts client/public/deep-layers` makes the two `.pack` files. Run it again whenever a
+place's files change. Where they're missing the site uses the files themselves, which takes longer to load.
 
 What the site uses goes further. Each script's first lines say what it does, why, and how to run it:
 

@@ -123,6 +123,61 @@ test('leaving a place goes back to the same map, not a new empty one', async ({ 
   expect(far(await middle(p), before)).toBeLessThan(0.3); // above the place, in the same city
 });
 
+/** Dive into the Colosseum (its 3D data is here: a place without has no dive). */
+async function diveIn(p: Page): Promise<void> {
+  p.setDefaultTimeout(10_000);
+  await p.evaluate(() => localStorage.setItem('tutorialSeen', '1'));
+  await p.click('.ex-city__btn');
+  await p.locator('.ex-cmenu__row', { hasText: 'Europe' }).hover();
+  await p.locator('.ex-cmenu__row--city', { hasText: 'Rome' }).click();
+  await p.waitForTimeout(3500); // (the map flies there)
+  await p.locator('.ex-card', { hasText: 'Colosseum' }).first().click();
+  await expect(p).toHaveURL(/\/colosseum$/, { timeout: 20_000 }); // (landed)
+}
+
+test('leaving a place just before its photo is up: the map is in view all the way out', async ({ browser }) => {
+  const p = await explore(browser);
+  // the photo's last part comes the moment you press the X
+  await p.evaluate(() => {
+    const w = window as unknown as { __hidden: number; __held?: () => void };
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (String(url).includes('photoWorker')) this.addEventListener('message', e => {
+          if (e.data || !e.isTrusted) return;
+          e.stopImmediatePropagation();
+          w.__held = () => this.dispatchEvent(new MessageEvent('message', { data: e.data }));
+        });
+      }
+    };
+    document.addEventListener('click', e => {
+      if (!(e.target as Element).closest('.view-close')) return;
+      const map = document.querySelector('.ex')!, look = () => { if (!map.checkVisibility()) w.__hidden++; requestAnimationFrame(look); };
+      w.__hidden = 0;
+      setTimeout(() => { w.__held?.(); requestAnimationFrame(look); }, 50);
+    }, true);
+  });
+  await diveIn(p);
+  await p.waitForFunction(() => '__held' in window);
+  await p.waitForTimeout(500);
+  await expect(p.locator('.viewer-container.loaded')).toHaveCount(0);
+  await p.locator('.view-close').click();
+  await expect(p.locator('.ex-pin.is-shown').first()).toBeVisible({ timeout: 6000 });
+  await expect(p.locator('.ex--diving')).toHaveCount(0, { timeout: 6000 });
+  expect(await p.evaluate(() => (window as unknown as { __hidden: number }).__hidden)).toBe(0);
+});
+
+test('the browser\'s back button leaves a place as its X does, up out of it', async ({ browser }) => {
+  const p = await explore(browser);
+  await diveIn(p);
+  await expect(p.locator('.viewer-container.loaded')).toBeVisible({ timeout: 20_000 });
+  const zoom = () => p.evaluate(() => window.__map.getZoom()), landed = await zoom();
+  await p.goBack();
+  await expect(p.locator('.ex-pin.is-shown').first()).toBeVisible({ timeout: 6000 });
+  await expect(p.locator('.ex--diving')).toHaveCount(0, { timeout: 6000 });
+  expect(await zoom()).toBeLessThan(landed - 1);
+});
+
 test('on a phone: leaving a place you dived into rises out of it, on the same map', async ({ browser }) => {
   const p = await explore(browser, '/', PHONE);
   await p.addInitScript(() => localStorage.setItem('tutorialSeen', '1'));

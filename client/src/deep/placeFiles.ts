@@ -25,14 +25,15 @@ export async function bytes(url: string, priority: RequestPriority = 'auto'): Pr
   } catch { return null; }
 }
 
-/** Send for a place's files, behind whatever else is loading. */
+/** Send for a place's files, behind whatever else is loading. The depth first: there's a second of work on it
+ * once it's here, which the light can come during. */
 export function sendForPlaceFiles(imageId: string): void {
   if (!canUnpack || sentFor.has(imageId)) return;
   sentFor.add(imageId);
-  for (const file of [packedName('distance.f32'), LIGHT_PACK]) {
-    const url = inFolder(imageId, file);
-    if (!coming.has(url)) coming.set(url, bytes(url, 'low'));
-  }
+  const depth = inFolder(imageId, packedName('distance.f32')), light = inFolder(imageId, LIGHT_PACK);
+  const first = coming.get(depth) ?? bytes(depth, 'low');
+  coming.set(depth, first);
+  if (!coming.has(light)) coming.set(light, first.then(() => bytes(light, 'low')));
   while (coming.size > KEEP) coming.delete(coming.keys().next().value!);
 }
 

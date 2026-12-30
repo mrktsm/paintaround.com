@@ -184,7 +184,7 @@ export class DrawingOverlay {
     }).then((data) => {
       if (this.imageId !== imageId) return;
       this.deep ??= data;
-      void readyToPaint(imageId).then(() => { if (this.imageId === imageId) { this.ready = true; performance.mark('ready to paint'); } });
+      void readyToPaint(imageId).then(() => { if (this.imageId === imageId) this.ready = true; });
       if (data) this.putUpMaps(data.surface);
       console.info(`[deep] ${imageId}: ${data ? "3D surface painting ON (depth + shading loaded)" : "no deep data for this panorama — strokes stay flat"}`);
     });

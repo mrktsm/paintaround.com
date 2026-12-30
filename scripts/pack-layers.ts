@@ -68,13 +68,13 @@ async function lightPackOf(place: string, dir: string): Promise<Uint8Array> {
   for (let p = 0; p < light.length; p += 211) off.push(Math.abs((coarse(((p % w) + 0.5) / w, (Math.floor(p / w) + 0.5) / h) * Math.exp((0.5 - again[p] / 255) * 4)) / light[p] - 1));
   off.sort((a, b) => a - b);
   const most = off[Math.floor(off.length * 0.99)];
-  if (!(most < CLOSE)) throw new Error(`${dir}: ${LIGHT_PACK} is ${(most * 100).toFixed(1)}% off`);
+  if (!(most < CLOSE)) throw new Error(`It's ${(most * 100).toFixed(1)}% off`);
   return file;
 }
 
 function depthPackOf(dir: string): Uint8Array {
   const file = read(join(dir, 'distance.f32')), packed = gzip(pack(file));
-  if (!Buffer.from(unpack(gunzipSync(packed))).equals(Buffer.from(rounded(file)))) throw new Error(`${dir}: the depth isn't the same after unpacking`);
+  if (!Buffer.from(unpack(gunzipSync(packed))).equals(Buffer.from(rounded(file)))) throw new Error('It is not the same after unpacking');
   return packed;
 }
 
@@ -84,12 +84,13 @@ let files = 0, size = 0;
 for (const place of readdirSync(dir)) {
   const at = join(dir, place);
   if ((only && place !== only) || !existsSync(join(at, 'distance.f32'))) continue;
-  const made: [string, string[], () => Uint8Array | Promise<Uint8Array>][] = [[packedName('distance.f32'), ['distance.f32'], () => depthPackOf(at)]];
+  const made: [string, string[], () => Promise<Uint8Array>][] = [[packedName('distance.f32'), ['distance.f32'], async () => depthPackOf(at)]];
   if (['opaque-clay2.png', 'opaque.png'].some((f) => existsSync(join(at, f)))) made.push([LIGHT_PACK, readdirSync(at).filter((f) => /^(surface.*\.f(16|32)|opaque(-clay2(-tint)?)?\.png)$/.test(f)), () => lightPackOf(place, at)]);
   for (const [name, from, make] of made) {
     const to = join(at, name);
     if (existsSync(to) && from.every((f) => statSync(join(at, f)).mtimeMs <= statSync(to).mtimeMs)) continue;
-    const file = await make();
+    const file = await make().catch((e: Error) => { console.error(`${place}/${name}: not made. ${e.message}`); process.exitCode = 1; return null; });
+    if (!file) continue; // (the site uses the originals there)
     writeFileSync(`${to}.new`, file);
     renameSync(`${to}.new`, to);
     console.log(`${place}/${name}: ${(file.length / 1e6).toFixed(2)} MB`);

@@ -94,7 +94,8 @@ export function loadDeepData(imageId: string, better?: (data: DeepData) => void)
 /** You're on the way to a place: get it ready to draw in, all but what can wait until you're there. (A phone
  * only sends for its files: working on them takes memory the way down needs.) */
 export function getPlaceReady(imageId: string): void {
-  if (SMALL_DEVICE) sendForPlaceFiles(imageId); else loading(imageId);
+  if (!SMALL_DEVICE) loading(imageId);
+  else if (!cache.has(imageId)) sendForPlaceFiles(imageId);
 }
 
 function loading(imageId: string): Loading {

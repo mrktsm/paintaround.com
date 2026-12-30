@@ -32,7 +32,7 @@ export function joinLight(base: Float32Array, pattern: Uint8Array, tint: Uint8Ar
   return out;
 }
 
-/** Its parts again: `base` as joinLight has it once `gunzip`ped (openBase), and the two pictures. */
+/** Its parts again: `base` still gzipped (then baseMap), and the two pictures. */
 export function splitLight(file: ArrayBuffer): { base: Uint8Array; low: number; high: number; pattern: Uint8Array; tint: Uint8Array } {
   const head = new DataView(file), at = [0, 1, 2].map((k) => head.getUint32(k * 4, true));
   if (HEAD + at[0] + at[1] + at[2] !== file.byteLength) throw new Error('not a light.pack');

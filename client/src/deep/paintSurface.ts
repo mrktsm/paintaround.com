@@ -248,7 +248,7 @@ export function paintMeetsSurface(groove: number, grain: number, reflection: num
 
 /**
  * Experiment (?split=1, remembered; ?split=0 to stop): the light on the surface as photo / the
- * surface's own colour (its albedo.jpg, from research/deep-brush/batch_materials.py), the way Deep
+ * surface's own colour (its albedo.jpg, from pipeline/3d/batch_materials.py), the way Deep
  * Brush splits a picture into physical layers. Paint the wall's own colour and you get the photo
  * back exactly; any other colour gets the same light, shadow and texture. The older map is the
  * lighting model's light x a detail layer, which mixes some of the wall's own pattern into the light.

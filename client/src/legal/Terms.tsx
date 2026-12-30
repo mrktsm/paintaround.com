@@ -3,7 +3,7 @@ import { SOURCE_CODE } from '../sourceCode';
 
 export default function Terms() {
   return (
-    <LegalPage title="Terms of Service" updated="November 24, 2026">
+    <LegalPage title="Terms of Service" updated="December 30, 2026">
       <p>These Terms of Service (the "Terms") govern your use of paintaround.com (the "Service"), where you explore 360° photos of real places and draw on them live, together with whoever else is looking at the same place.</p>
 
       <Section n={1} heading="Agreement">
@@ -34,7 +34,7 @@ export default function Terms() {
       </Section>
 
       <Section n={6} heading="Photos, maps, code and other content">
-        <p>The 360° photos, map imagery and other content belong to their owners and are credited in the app with their licenses. Some photos are licensed under Creative Commons Attribution-ShareAlike (CC BY-SA): a drawing made on such a photo is an adaptation of it and is shared under the same license. The satellite map is provided by Esri and its partners. The pencil's paper texture is by David Revoy and is in the public domain (CC0).</p>
+        <p>The 360° photos, map imagery and other content belong to their owners and are credited in the app with their licenses. Some photos are licensed under Creative Commons Attribution-ShareAlike (CC BY-SA): a drawing made on such a photo is an adaptation of it and is shared under the same license. The satellite map is provided by Esri and its partners.</p>
         <p>The code of the Service is open source, under the MIT license: you can find it <a href={SOURCE_CODE} target="_blank" rel="noreferrer">on GitHub</a>.</p>
       </Section>
 

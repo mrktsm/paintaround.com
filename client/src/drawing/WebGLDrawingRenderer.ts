@@ -25,20 +25,6 @@ export interface Circle {
     alpha: number;
 }
 
-export interface TexturedQuad {
-    texture: WebGLTexture;
-    srcX: number;
-    srcY: number;
-    srcW: number;
-    srcH: number;
-    dstX0: number;
-    dstY0: number;
-    dstX1: number;
-    dstY1: number;
-    dstX2: number;
-    dstY2: number;
-}
-
 const LINE_VERTEX_SHADER = `#version 300 es
 precision highp float;
 
@@ -1515,36 +1501,4 @@ export class WebGLDrawingRenderer {
         this.disposed = true;
         this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
-}
-
-export function parseColor(color: string): { r: number; g: number; b: number } {
-    if (color.startsWith('#')) {
-        const hex = color.slice(1);
-        if (hex.length === 3) {
-            return {
-                r: parseInt(hex[0] + hex[0], 16) / 255,
-                g: parseInt(hex[1] + hex[1], 16) / 255,
-                b: parseInt(hex[2] + hex[2], 16) / 255,
-            };
-        } else if (hex.length === 6) {
-            return {
-                r: parseInt(hex.slice(0, 2), 16) / 255,
-                g: parseInt(hex.slice(2, 4), 16) / 255,
-                b: parseInt(hex.slice(4, 6), 16) / 255,
-            };
-        }
-    }
-
-    if (color.startsWith('rgb')) {
-        const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        if (match) {
-            return {
-                r: parseInt(match[1]) / 255,
-                g: parseInt(match[2]) / 255,
-                b: parseInt(match[3]) / 255,
-            };
-        }
-    }
-
-    return { r: 0, g: 0, b: 0 };
 }

@@ -67,7 +67,6 @@ client/     the website
 server/     the live drawing server
 shared/     what both use
 pipeline/   adding places: choosing photos, making 3D data
-research/   the scripts behind the 3D data, and what was tried
 scripts/    getting the photos, deploying
 tests/
 ```
@@ -87,8 +86,5 @@ Know a place that should be on the map, or took a 360° photo yourself?
 
 ## License
 
-The code is under the [MIT license](LICENSE). These are not covered by it:
-
-- The photos, which come from [Poly Haven](https://polyhaven.com) (CC0), Wikimedia Commons and contributors. Each
-  one's author and license are in `shared/panorama-pool.json`.
-- The textures in `client/public/textures`, by David Revoy (CC0).
+The code is under the [MIT license](LICENSE). The photos aren't: they come from [Poly Haven](https://polyhaven.com)
+(CC0), Wikimedia Commons and contributors, and each one's author and license are in `shared/panorama-pool.json`.

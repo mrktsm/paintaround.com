@@ -2,8 +2,8 @@ import LegalPage, { Section } from './LegalPage';
 
 export default function PrivacyPolicy() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 5, 2026">
-      <p>This Privacy Policy explains what information paintaround.com (the "Service") handles when you use it. In short: there are no accounts, and drawings are kept only temporarily. New drawings may be checked automatically for harmful content.</p>
+    <LegalPage title="Privacy Policy" updated="December 30, 2026">
+      <p>This Privacy Policy explains what information paintaround.com (the "Service") handles when you use it. In short: there are no accounts, and what you draw is public. New drawings may be checked automatically for harmful content.</p>
 
       <Section n={1} heading="No accounts">
         <p>You never sign up. We don't ask for your name, email address, phone number or password, and we don't use sign-in services.</p>
@@ -11,8 +11,8 @@ export default function PrivacyPolicy() {
 
       <Section n={2} heading="What we handle">
         <ul>
-          <li><strong>A random device ID.</strong> Your device creates it and keeps it. It picks your cursor colour and stays on your device. It isn't linked to who you are.</li>
-          <li><strong>Your drawings and cursor.</strong> While you're in a place, your cursor position, brush and drawings are sent to our server and passed on live to the other people viewing that place, along with a cursor colour. Finished drawings stay on the place for people who come later and appear in its preview pictures. They aren't linked to you.</li>
+          <li><strong>A random device ID.</strong> Your browser makes it up and keeps it. It picks your cursor colour, and it's sent to our server when you open a place. The server keeps only a scrambled version of it, to know which drawings came from the same browser. It says nothing about who you are.</li>
+          <li><strong>Your drawings and cursor.</strong> While you're in a place, your cursor position, brush and drawings are sent to our server and passed on live to the other people viewing that place, along with a cursor colour. Finished drawings stay on the place for people who come later and appear in its preview pictures. They aren't linked to your name or anything else about you, only to the scrambled device ID.</li>
           <li><strong>Pictures of new drawings, for moderation.</strong> To keep hateful, sexual, threatening or other harmful drawings off the Service, a picture of your new drawing and the part of the place around it may be checked automatically by an AI model. Anything you draw or write there, including personal information, is part of that picture, so please don't draw anything private.</li>
           <li><strong>Which place you're viewing</strong>, so we can connect you with others viewing the same place.</li>
           <li><strong>Your IP address</strong>, which our server receives whenever your device connects, as with any website.</li>
@@ -20,7 +20,7 @@ export default function PrivacyPolicy() {
       </Section>
 
       <Section n={3} heading="How long we keep it">
-        <p>Drawings are kept only in our server's memory, never written to disk, and are cleared whenever the server restarts (or earlier if space runs short). If a drawing is flagged, our server also keeps it, with the reason and a picture, in memory for up to 24 hours. The companies that help with moderation may keep the pictures they receive for a limited time (see below). We don't keep access logs of IP addresses. Your device ID stays on your device.</p>
+        <p>Drawings are saved on our server, so they're still there after it restarts. They stay until they're erased, are taken down or make room for others. We may keep a drawing that's no longer up for up to two weeks, so a mistake can be undone. The scrambled device ID is kept with a place's drawings and, for up to a day, with notes on what was drawn, to prevent abuse. The companies that help with moderation may keep the pictures they receive for a limited time (see below). We don't keep access logs of IP addresses.</p>
       </Section>
 
       <Section n={4} heading="Who sees it">
@@ -35,16 +35,15 @@ export default function PrivacyPolicy() {
       </Section>
 
       <Section n={5} heading="Storage on your device">
-        <p>The Service uses your browser's local storage, not cookies, to remember things on your device: your device ID, the colour you picked for each tool, places you've recently opened, and whether you've seen the tips. This stays on your device.</p>
+        <p>The Service uses your browser's local storage, not cookies, to remember things on your device: your device ID, the colour you picked for each tool, places you've recently opened, and whether you've seen the tips. This stays on your device, except the device ID, which is sent to our server as described above.</p>
       </Section>
 
       <Section n={6} heading="Usage statistics">
         <p>To learn whether and how the Service is used, we count page views and a few actions with <strong>PostHog</strong>, an analytics service: which place was opened, that a stroke was drawn and with which tool, and that the dive into a place was used. PostHog keeps a random visitor ID in your browser's local storage (no cookies) and sees your IP address, from which it estimates your country. If your browser sends "Do Not Track", none of this is collected.</p>
-        <p>When enabled, PostHog session replay can reconstruct what happened inside the Paintaround tab, including page changes, clicks and taps. Form inputs, including place search, are masked. If canvas recording is enabled, the recording can also include artwork visible on the drawing canvas. This helps us see where the site is hard to use.</p>
       </Section>
 
       <Section n={7} heading="Your choices">
-        <p>You can clear this site's data in your browser settings at any time. That removes your device ID and everything else stored on your device.</p>
+        <p>You can clear this site's data in your browser settings at any time. That removes your device ID and everything else stored on your device. Drawings you've already made stay up; to have one removed, write to us.</p>
       </Section>
 
       <Section n={8} heading="Children">

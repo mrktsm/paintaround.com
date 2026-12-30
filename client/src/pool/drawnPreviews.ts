@@ -73,8 +73,3 @@ export function drawnPreviewUrl(id: string, kind: 'card' | 'loading'): string | 
   if (own && (!v || v < own.at || Date.now() - own.at < LOCAL_FIRST_MS)) return own[kind];
   return v ? `/api/previews/${encodeURIComponent(id)}/${kind}?v=${v}` : null;
 }
-
-/** A counter that changes whenever drawn previews change (for re-rendering React lists). */
-let revision = 0;
-onDrawnPreviewsChange(() => { revision++; });
-export const drawnPreviewsRevision = () => revision;

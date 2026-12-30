@@ -60,7 +60,7 @@ export async function workOutRelief(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<
   return relief;
 }
 
-/** The place's opaque.png (research/deep-brush/bake_opaque_light.py): the surface map's pattern as
+/** The place's opaque.png (pipeline/3d/bake_photo_light.py): the surface map's pattern as
  * Relief.detail, worked out from the scene's shape, with the light's colour. */
 async function readOpaque(name: string, read: (name: string, width?: number) => Promise<Material | null>, small: boolean): Promise<Relief['detail'] | null> {
   const versioned = name.startsWith('opaque-');

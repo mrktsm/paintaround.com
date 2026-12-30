@@ -18,7 +18,7 @@ rsync -az --delete --exclude panorama-pool -e "ssh -i $KEY" dist/ "$HOST:$DEST.n
 # takes a fraction of a second. Updating a source later writes a new file, so the live site's copy
 # stays as deployed until the next deploy.
 # batch-20261205: sharp MoGe-2 depth, two-of-three sky, the photo's own light for opaque paint, surface
-# colour and materials, for the 109 places (research/deep-brush/finalize.py); batch-20261120 before it.
+# colour and materials, for the 109 places (pipeline/3d/finalize.py); batch-20261120 before it.
 LAYERS="${DEPLOY_LAYERS:-/home/ubuntu/streetview-processing/batch-20261205/layers}"
 ssh -i "$KEY" "$HOST" "set -e; [ -d $LAYERS ] && rsync -a --link-dest=$LAYERS --exclude meta.json $LAYERS/ $DEST.new/deep-layers/ && echo \"layers: \$(ls $LAYERS | wc -l) panoramas\" || echo 'no batch layers on server'"
 # The panorama photos (client/public/panorama-pool, ~500 MB) aren't in git, so builds made elsewhere

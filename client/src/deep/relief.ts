@@ -5,7 +5,7 @@
  */
 
 /**
- * What the surface is (research/deep-brush/batch_materials.py, its order), and how paint behaves on it:
+ * What the surface is (pipeline/3d/batch_materials.py, its order), and how paint behaves on it:
  *   porous  how much its grooves and grain show in the paint (stone 1; glass and metal are smooth: crisp)
  *   stick   how much paint stays at all (people walking by don't get painted)
  *   patchy  leaves: paint lands on the leaves, not the gaps between them
@@ -48,7 +48,7 @@ export interface Relief {
      * 128 = 1, +-128 = +-0.5): opaque paint takes this colour instead of the surface map's, which carries
      * the objects' own colour. (As the GPU takes them.) Else one byte, the pattern. */
     tinted?: boolean };
-  /** Air between the camera and each point (haze.png, 0..255 = 0..1; research/deep-brush/bake_haze.py):
+  /** Air between the camera and each point (haze.png, 0..255 = 0..1):
    * paint fades towards `color` (linear RGB, the photo's sky at the horizon) the farther it is. */
   haze?: { w: number; h: number; data: Uint8Array; color: [number, number, number] };
 }

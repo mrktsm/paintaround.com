@@ -22,8 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.vercel
-gift-codes.txt
 .env
 
 # Photos and 3D data (npm run photos; pipeline/)

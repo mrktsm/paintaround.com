@@ -46,7 +46,7 @@ export async function workOutRelief(job: ReliefJob, on: 'gpu' | 'cpu'): Promise<
       .then((b) => inTurn(() => unpack(b, { width: job.small ? 2048 : 0 })));
     // the surface's own colour, where the place has it: grooves from light and shade, not paint marks
     const albedo = fetch(file('albedo.jpg')).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? inTurn(() => unpack(b)) : null)).catch(() => null);
-    const light = opaque ? null : await readLight(file(job.light));
+    const light = opaque ? null : await readLight(file(job.light), true);
     const [bmp, m, alb] = await Promise.all([photo, mat, albedo]);
     try { relief = await computeReliefGpu(bmp, bmp.width, bmp.height, m, light && { w: SURFACE_W, h: SURFACE_H, rgb: unpacked(light) }, alb); } finally { bmp.close(); alb?.close(); }
   } else {

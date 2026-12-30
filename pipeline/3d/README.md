@@ -25,6 +25,9 @@ python build_layers.py PHOTOS LIGHT OUT REPOS            # depth, sky, and every
 
 Then copy `OUT` to `client/public/deep-layers` and run `node pipeline/3d/add-to-catalog.mjs OUT`.
 
+Last, `node scripts/pack-layers.ts client/public/deep-layers` puts a `.pack` beside each depth and light file: the same
+numbers in a third of the download. The site uses those where they're there, else the files themselves.
+
 What the site uses goes further. These scripts are in [`research/deep-brush`](../../research/deep-brush); each one's
 first lines say what it does, why, and how to run it:
 

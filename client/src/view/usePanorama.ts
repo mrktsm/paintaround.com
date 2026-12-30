@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { TransitionMode, Viewer } from 'mapillary-js';
-import { loadDeepData } from '../deep/surfaceDecal';
 import { DrawingOverlay } from '../drawing/DrawingOverlay';
 import { PanoramaDataProvider } from '../pool/PanoramaDataProvider';
 import type { LookingAt } from '../../../shared/shareView';
@@ -26,8 +25,6 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
   const overlay = useRef<DrawingOverlay | null>(null);
   /** The photo is up. */
   const [isLoaded, setIsLoaded] = useState(false);
-  /** The place is ready to draw on (a bit later). */
-  const [isReady, setIsReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -70,30 +67,18 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
       // the drawings download alongside the photo (joined once the photo was in, they arrived about
       // 1.5 s after it)
       o.subscribeToRealtime(imageId);
-      /** The photo is in: the 3D data (20 MB) downloads after it, not alongside (sharing the line,
-       * the 2 MB photo took 2 s instead of 0.6 at 30 Mbit/s). */
-      let photoIn: () => void = () => {};
-      const photo = new Promise<void>(resolve => { photoIn = resolve; });
       v.on('load', () => { rendered = true; reveal(); });
       v.on('image', (event) => {
         if (disposed || !event?.image?.id) return;
         const id = String(event.image.id);
+        // (this also gets the 3D data, 5 to 7 MB: after the photo, not alongside. Sharing the line, a 2 MB
+        // photo took 2 s instead of 0.6 at 30 Mbit/s. Strokes begun before it's in wait for it.)
         o.setImageId(id);
         if (id !== imageId) o.subscribeToRealtime(id);
       });
       o.onHistoryChange = () => onHistoryChange(o);
-      o.onReady = () => {
-        // Finished drawings are already lit pictures placed on the panorama: they're shown with the
-        // place (show() above). Only drawing new strokes needs the place's 3D data (~20 MB, normals
-        // computed after), so that waits for it.
-        void photo.then(() => loadDeepData(imageId)).then(() => {
-          if (disposed) return;
-          setIsReady(true);
-        });
-      };
       o.setViewer(v);
       void v.moveTo(imageId).then(() => {
-        photoIn();
         if (disposed) return;
         // same camera the loading picture was rendered with
         v.setCenter(at ? [at.u, at.v] : [panorama.thumbnailView?.u ?? 0.75, panorama.thumbnailView?.v ?? 0.5]);
@@ -132,5 +117,5 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
     return () => { gone = true; cleanup?.(); };
   }, [container, panorama, at, onHistoryChange, notBefore]);
 
-  return { viewer, overlay, isLoaded, isReady, failed };
+  return { viewer, overlay, isLoaded, failed };
 }

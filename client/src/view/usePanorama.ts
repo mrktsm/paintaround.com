@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { TransitionMode, Viewer } from 'mapillary-js';
+import { getPlaceReady } from '../deep/surfaceDecal';
 import { DrawingOverlay } from '../drawing/DrawingOverlay';
 import { PanoramaDataProvider } from '../pool/PanoramaDataProvider';
 import type { LookingAt } from '../../../shared/shareView';
@@ -59,7 +60,10 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
         component: COMPONENTS,
         transitionMode: TransitionMode.Instantaneous,
       });
-      const photoUp = uploadInStrips(v, getPanoramaImageBuffer(panorama.imageUrl), panorama.width);
+      const photo = getPanoramaImageBuffer(panorama.imageUrl);
+      const photoUp = uploadInStrips(v, photo, panorama.width);
+      // what it takes to draw here, right behind the photo (alongside, it held the photo up)
+      void photo.then(() => { if (!disposed) getPlaceReady(imageId); }, () => {});
       redrawOnRestore(v);
       const o = new DrawingOverlay(el);
       viewer.current = v;
@@ -71,8 +75,6 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
       v.on('image', (event) => {
         if (disposed || !event?.image?.id) return;
         const id = String(event.image.id);
-        // (this also gets the 3D data, 5 to 7 MB: after the photo, not alongside. Sharing the line, a 2 MB
-        // photo took 2 s instead of 0.6 at 30 Mbit/s. Strokes begun before it's in wait for it.)
         o.setImageId(id);
         if (id !== imageId) o.subscribeToRealtime(id);
       });

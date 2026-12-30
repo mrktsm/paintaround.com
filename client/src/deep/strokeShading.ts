@@ -15,7 +15,7 @@
  *    exactly like any other stroke.
  */
 
-import { hazeAt, patternAt, sampleSurface, paintReflectance, tintLight, type LightMap, type Relief } from './paintSurface';
+import { patternAt, sampleSurface, paintReflectance, tintLight, type LightMap, type PaintLight } from './paintSurface';
 
 // sRGB <-> linear lookups for 8-bit values
 // paint colour -> the light it reflects (linear; black paint isn't a perfect black, see paintReflectance)
@@ -32,8 +32,8 @@ const toSrgb8 = (c: number) => TO_SRGB[c >= 1 ? SRGB_LUT_SIZE : c <= 0 ? 0 : (c 
  * Shade the rectangle (x, y, w, h) of a 2D context in place.
  * gridBasic is (rows+1) x (cols+1) basic coords spanning that rectangle corner to corner;
  * entries may be null where the projection failed (those cells are left unshaded).
- * relief: the place's relief, when known: the paint is lit like an opaque stroke (the surface's own
- * pattern divided out, the air's haze added, as the deep shader does), not like see-through ink.
+ * light: the place's paint light, when known: the surface's own pattern divided out, as
+ * the deep shader does (else it's lit like see-through ink).
  */
 export function shadeRegion(
   ctx: CanvasRenderingContext2D,
@@ -43,7 +43,7 @@ export function shadeRegion(
   h: number,
   gridBasic: ([number, number] | null)[][],
   surface: LightMap,
-  relief: Relief | null = null,
+  light: PaintLight | null = null,
   visible?: (u: number, v: number) => boolean | number,
 ): void {
   x = Math.floor(x);
@@ -83,15 +83,11 @@ export function shadeRegion(
         if (cover < 1) d[q + 3] = Math.round(d[q + 3] * cover);
       }
       sampleSurface(surface, u, v, s);
-      if (relief) tintLight(relief, u, v, s, 1);
+      if (light) tintLight(light, u, v, s);
       let lr = TO_LIN[d[q]] * s[0], lg = TO_LIN[d[q + 1]] * s[1], lb = TO_LIN[d[q + 2]] * s[2];
-      if (relief) {
-        const hide = 1 / patternAt(relief, u, v); // every tool is opaque (ToolRelief.texture 0)
+      if (light) {
+        const hide = 1 / patternAt(light, u, v);
         lr *= hide; lg *= hide; lb *= hide;
-        if (relief.haze) {
-          const h = hazeAt(relief, u, v), c = relief.haze.color;
-          lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
-        }
       }
       d[q] = toSrgb8(lr);
       d[q + 1] = toSrgb8(lg);

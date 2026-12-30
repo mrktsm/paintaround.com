@@ -1,11 +1,11 @@
 /**
- * A place's maps on the GPU, for painting live strokes (WebGLDrawingRenderer.drawDeepStroke): its light,
- * its relief, the opaque paint's light, its haze. 80 MB in all: put up at once, the first line in a place
- * waited a quarter of a second for them. So they go up a slice at a time beforehand (`ahead`), and a line
+ * A place's maps on the GPU, for painting live strokes (WebGLDrawingRenderer.drawDeepStroke): its light
+ * (deep/paintLight). 80 MB as it was, put up at once, the first line in a place waited a quarter of a second. So they go up a slice at a time beforehand (`ahead`), and a line
  * started sooner than that puts up what's left.
  */
 import { clearOnGpu } from '../pool/photoStrips';
-import { SURFACE_H, SURFACE_W, type LightMap, type Relief } from '../deep/paintSurface';
+import { SURFACE_H, SURFACE_W, type LightMap } from '../deep/paintSurface';
+import type { Sheet as Picture } from '../deep/paintLight';
 
 interface Sheet { key: object; w: number; h: number; data: Uint8Array | Uint16Array | Float32Array; channels: 1 | 3 | 4 }
 interface Made { tex: WebGLTexture; rows: number }
@@ -68,10 +68,8 @@ export class PlaceTextures {
 }
 
 export const lightSheet = (light: LightMap): Sheet => ({ key: light, w: SURFACE_W, h: SURFACE_H, data: light, channels: 3 });
-export const reliefSheet = (r: Relief): Sheet => ({ key: r, w: r.w, h: r.h, data: r.data, channels: 4 });
-export const detailSheet = (d: NonNullable<Relief['detail']>): Sheet => ({ key: d, w: d.w, h: d.h, data: d.data, channels: d.tinted ? 4 : 1 });
-export const hazeSheet = (z: NonNullable<Relief['haze']>): Sheet => ({ key: z, w: z.w, h: z.h, data: z.data, channels: 1 });
-/** Without one: no grooves; all of the pattern shows; no air. */
-export const FLAT_RELIEF: Sheet = { key: {}, w: 1, h: 1, data: new Uint8Array([0, 128, 0, 255]), channels: 4 };
-export const FLAT_DETAIL: Sheet = { key: {}, w: 1, h: 1, data: new Uint8Array([128]), channels: 1 };
-export const NO_HAZE: Sheet = { key: {}, w: 1, h: 1, data: new Uint8Array([0]), channels: 1 };
+export const patternSheet = (p: Picture): Sheet => ({ key: p, ...p, channels: 1 });
+export const tintSheet = (t: Picture): Sheet => ({ key: t, ...t, channels: 4 });
+/** Without one: nothing to take out; no colour. */
+export const NO_PATTERN: Sheet = { key: {}, w: 1, h: 1, data: new Uint8Array([128]), channels: 1 };
+export const NO_TINT: Sheet = { key: {}, w: 1, h: 1, data: new Uint8Array([128, 128, 128, 255]), channels: 4 };

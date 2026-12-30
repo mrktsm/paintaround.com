@@ -1,7 +1,7 @@
 import type { Viewer } from "mapillary-js";
 import type { LookingAt } from "../../../shared/shareView";
 import type { ToolType } from "../deep/decalTools";
-import { reliefSoon, SMALL_DEVICE, type LightMap, type Relief } from "../deep/paintSurface";
+import { paintLightFor, SMALL_DEVICE, type LightMap } from "../deep/paintSurface";
 import { loadDeepData, readyToPaint, type DeepData } from "../deep/surfaceDecal";
 import type { PreviewView } from "../pool/localPreview";
 import { followCamera, screenProjection, type PhotoTransform, type RenderCamera, type Subscription } from "../viewer/mapillaryInternals";
@@ -181,23 +181,22 @@ export class DrawingOverlay {
       if (this.imageId !== imageId) return;
       this.better = data;
       if (!this.penDown) this.takeBetter();
-      void reliefSoon(imageId).then((relief) => { if (relief && this.imageId === imageId) this.putUpMaps(data.surface, relief); });
     }).then((data) => {
       if (this.imageId !== imageId) return;
       this.deep ??= data;
-      void readyToPaint(imageId).then(() => { if (this.imageId === imageId) this.ready = true; });
-      if (data) this.putUpMaps(data.surface, null);
+      void readyToPaint(imageId).then(() => { if (this.imageId === imageId) { this.ready = true; performance.mark('ready to paint'); } });
+      if (data) this.putUpMaps(data.surface);
       console.info(`[deep] ${imageId}: ${data ? "3D surface painting ON (depth + shading loaded)" : "no deep data for this panorama — strokes stay flat"}`);
     });
     this.scene.redraw();
   }
 
   /** The place's maps onto the GPU, a few ms a frame, before a line needs them (a phone waits until one
-   * does: many who look around a place never draw, and it's 80 MB). */
-  private putUpMaps(light: LightMap, relief: Relief | null): void {
+   * does: many who look around a place never draw, and it's 20 MB). */
+  private putUpMaps(surface: LightMap): void {
     if (SMALL_DEVICE || !this.gpu) return;
     const image = this.imageId, gpu = this.gpu;
-    const step = () => { if (!this.disposed && this.imageId === image && !gpu.prepare(light, relief, 3)) requestAnimationFrame(step); };
+    const step = () => { if (!this.disposed && this.imageId === image && !gpu.prepare(surface, paintLightFor(surface), 3)) requestAnimationFrame(step); };
     requestAnimationFrame(step);
   }
 

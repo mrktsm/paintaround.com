@@ -11,11 +11,11 @@
 import maplibregl, { MercatorCoordinate } from 'maplibre-gl';
 import { START_ZOOM } from '../../../shared/startView';
 import { PAINT_LAYER } from '../../../shared/realtime';
-import { sendForPlaceFiles } from '../deep/placeFiles';
 import { getPanoramaImageBuffer } from '../pool/panoramaImages';
 import { drawingsVersion, ownPaint } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
 import { DEPTH_VARIANT } from '../deep/depthVariant';
+import { getPlaceReady } from '../deep/surfaceDecal';
 import { track } from '../telemetry';
 import { DivePhoto, type PaintTile } from './divePhoto';
 import { diveStage } from './diveStage';
@@ -335,8 +335,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   void Promise.all([getPanoramaImageBuffer(place.imageUrl), later]).then(([b]) => ask({ kind: 'photo', which: 'full', photo: new Blob([b]) }), () => {});
   const painted = loadPaint(place.id).then(p => { if (p.length) { photo.setPaint(p); map.triggerRepaint(); } }, () => {});
   // once the dive has all it needs (on a slow line it started seconds later, sharing it): what it takes to
-  // draw there. Sent for on landing, there was nothing to draw with for seconds after
-  void Promise.all([getPanoramaImageBuffer(place.imageUrl), shellIn, painted]).then(() => sendForPlaceFiles(place.id), () => {});
+  // draw there, so paint is ready when you are. Only seen to on landing, it took seconds more
+  void Promise.all([getPanoramaImageBuffer(place.imageUrl), shellIn, painted]).then(() => getPlaceReady(place.id), () => {});
 
   const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null, alt: Infinity };
 

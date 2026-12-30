@@ -33,8 +33,8 @@ const face = new URLSearchParams(location.search).get('face');
 if (face === 'start' || face === 'map') { try { localStorage.setItem(FACE_KEY, face); } catch { /* private mode */ } }
 const FACE_START = (() => { try { return localStorage.getItem(FACE_KEY) === 'start'; } catch { return false; } })();
 
-/** compass bearing of each photo's middle, degrees. Seven Palermo places lined up by eye; the rest from
- * research/deep-brush/dive-headings/final.py (Dec 2026): the streets' direction in the satellite picture
+/** compass bearing of each photo's middle, degrees. Seven Palermo places lined up by eye; the rest
+ * worked out (Dec 2026) from the streets' direction in the satellite picture
  * against the photo's ground seen from above (to a half turn), the side picked by the sun where the
  * photo's light shows it (its time and place give the sun's bearing), else by the ground's match;
  * indoors only the walls' direction matters (the building hides the room). */

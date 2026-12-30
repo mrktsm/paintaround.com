@@ -98,9 +98,6 @@ export const pull = (id: string, now = Date.now()): number => liveliness(id, now
 /** When a place was last drawn in, or 0. */
 export const lastDrawn = (id: string): number => drawnAt.get(id) ?? 0;
 
-/** Places that have been drawn in, the freshest first. */
-export const drawnPlaces = (): string[] => [...drawnAt].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-
 /** Re-renders when the activity changes; returns a number that changes with it (for memo deps). */
 export function useActivity(): number {
   return useSyncExternalStore(

@@ -5,7 +5,7 @@
  * depth (distance.f32, 2048 x 1024, 8 MB), plus the distance straight down (its scale). About 0.5 MB.
  *
  *   node scripts/dive-depth.mjs <deep-layers dir> [variant]   writes <place>/dive.f32 for every place in it
- *   (variant 'straight': from distance-straight.f32 into dive-straight.f32; research/deep-brush/straighten_depth.py)
+ *   (variant 'x': from distance-x.f32 into dive-x.f32)
  *
  * Layout (float32, little-endian): [distance straight down, then rows top to bottom of 513 values].
  * Without it, a dive falls back to the full depth (and starts later on a slow connection).

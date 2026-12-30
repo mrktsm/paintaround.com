@@ -106,48 +106,6 @@ export class WCPoly {
   }
 }
 
-/**
- * Build a closed polygon outlining a stroke path with given width.
- * Returns vertices tracing the left side forward, then right side backward.
- */
-export function strokeToPolygon(points: Vec2[], width: number): Vec2[] {
-  if (points.length < 2) return [];
-
-  const left: Vec2[] = [];
-  const right: Vec2[] = [];
-  const halfW = width / 2;
-
-  for (let i = 0; i < points.length; i++) {
-    let dx: number, dy: number;
-
-    if (i === 0) {
-      dx = points[1].x - points[0].x;
-      dy = points[1].y - points[0].y;
-    } else if (i === points.length - 1) {
-      dx = points[i].x - points[i - 1].x;
-      dy = points[i].y - points[i - 1].y;
-    } else {
-      dx = points[i + 1].x - points[i - 1].x;
-      dy = points[i + 1].y - points[i - 1].y;
-    }
-
-    const mag = Math.sqrt(dx * dx + dy * dy);
-    if (mag === 0) {
-      left.push(points[i]);
-      right.push(points[i]);
-      continue;
-    }
-
-    const nx = -dy / mag * halfW;
-    const ny = dx / mag * halfW;
-
-    left.push({ x: points[i].x + nx, y: points[i].y + ny });
-    right.push({ x: points[i].x - nx, y: points[i].y - ny });
-  }
-
-  return [...left, ...right.reverse()];
-}
-
 /** Smooth noise, -1..1: the same for everyone with the same seed. */
 const hash = (seed: number, i: number, k: number): number => {
   let h = seed ^ Math.imul(i, 374761393) ^ Math.imul(k, 668265263);

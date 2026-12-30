@@ -21,7 +21,7 @@ And the ground around cars and posts keeps its contact shadow (contact_shadows):
   python bake_opaque_light.py --refine DEEP_LAYERS_DIR id [id ...]   (only those last steps, on an
       opaque.png already baked; the one it replaces is kept as opaque-shape.png)
 
-Uses trial_models.py's outputs when a place has them in DEEP_LAYERS_DIR/<id>/trial/
+Uses these when a place has them in DEEP_LAYERS_DIR/<id>/trial/
 (normals-marigold_normals.png, shading-rgbx.png).
   With Marigold normals there, they replace the normals worked out from distance.f32: much sharper
   (fountain tiers, steps, pilasters), same licence as the lighting model (OpenRAIL++).

@@ -1,7 +1,7 @@
 """
-Experiment: the light for opaque paint is the photo's own light (opaque-photo.png; ?light=photo).
+The light for opaque paint is the photo's own light (finalize.py runs this for opaque.png).
 
-The light models (bake_opaque_light.py, bake_sim_light.py) work the light out from rough 3D: their
+The older bake_opaque_light.py works the light out from rough 3D: its
 shadows come out soft and in slightly the wrong places, and paint shaded by them reads as a texture
 on top of the colour rather than paint in the scene (Piazza Bologni, Dec 2026). The photo's own
 brightness has the real shadows, edges and patches of sun.

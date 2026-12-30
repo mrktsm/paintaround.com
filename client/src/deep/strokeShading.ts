@@ -15,13 +15,7 @@
  *    exactly like any other stroke.
  */
 
-import { hazeAt, loadPaintSurface, patternAt, sampleSurface, paintReflectance, tintLight, type LightMap, type Relief } from './paintSurface';
-import { PANORAMA_BY_ID } from '../pool/catalog';
-
-/** Load the surface multiplier for a panorama, or null if none has been precomputed. Cached. */
-export function loadShading(imageId: string): Promise<LightMap | null> {
-  return loadPaintSurface(imageId, PANORAMA_BY_ID.get(imageId)?.imageUrl);
-}
+import { hazeAt, patternAt, sampleSurface, paintReflectance, tintLight, type LightMap, type Relief } from './paintSurface';
 
 // sRGB <-> linear lookups for 8-bit values
 // paint colour -> the light it reflects (linear; black paint isn't a perfect black, see paintReflectance)

@@ -13,7 +13,14 @@ export async function cut(whole: ImageBitmap, flipped: boolean, each: (strip: St
   const { width, height } = whole;
   for (let y = 0; y < height; y += ROWS) {
     const rows = Math.min(ROWS, height - y);
-    const bitmap = await createImageBitmap(whole, 0, y, width, rows, flipped ? { imageOrientation: 'flipY' } : undefined);
+    let bitmap = await createImageBitmap(whole, 0, y, width, rows);
+    if (flipped) {
+      // (in a step of its own: asked for both at once, Safari turns the whole photo over first and then cuts,
+      // so every strip came from the wrong end of it)
+      const cutOut = bitmap;
+      bitmap = await createImageBitmap(cutOut, { imageOrientation: 'flipY' });
+      cutOut.close();
+    }
     each({ bitmap, y: flipped ? height - y - rows : y, width, height });
   }
 }

@@ -1,9 +1,8 @@
-import materialData from '../data/paint-materials.json';
+import { materials } from './placeFiles';
 import { halfTable, readLight, SURFACE_H, SURFACE_W, unpacked, type LightMap } from './lightMap';
 
 export { SURFACE_H, SURFACE_W, type LightMap } from './lightMap';
 
-const materials: Record<string, { surface: string }> = materialData;
 const cache = new Map<string, Promise<LightMap | null>>();
 const PIXELS = SURFACE_W * SURFACE_H;
 

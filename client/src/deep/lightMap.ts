@@ -1,3 +1,5 @@
+import { readPlaceFile } from './placeFiles';
+
 /**
  * A place's light for paint: linear RGB, SURFACE_W x SURFACE_H x 3. Half floats, as the batch-built
  * files have them (unpacked, it was the biggest thing a place kept in memory), or the older exports' floats.
@@ -30,12 +32,12 @@ export function unpacked(map: LightMap): Float32Array {
 }
 
 /** Files may be grey float32 (one value per pixel, the older exports), RGB float32,
- * or RGB float16 (the batch-built materials, half the download); grey ones become RGB. */
-export async function readLight(url: string): Promise<LightMap | null> {
+ * or RGB float16 (the batch-built materials, half the download); grey ones become RGB.
+ * `here`: unpacked on this thread (see readPlaceFile). */
+export async function readLight(url: string, here = false): Promise<LightMap | null> {
   try {
-    const response = await fetch(url);
-    if (!response.ok) return null;
-    const buffer = await response.arrayBuffer();
+    const buffer = await readPlaceFile(url, here);
+    if (!buffer) return null;
     if (buffer.byteLength === PIXELS * 6) {
       const half = new Uint16Array(buffer);
       // not finite, or below 0: not a light map (looking at every value held the page up for 25 ms)

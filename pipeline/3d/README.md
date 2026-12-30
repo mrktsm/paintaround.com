@@ -28,12 +28,11 @@ Then copy `OUT` to `client/public/deep-layers` and run `node pipeline/3d/add-to-
 Last, `node scripts/pack-layers.ts client/public/deep-layers` puts a `.pack` beside each depth and light file: the same
 numbers in a third of the download. The site uses those where they're there, else the files themselves.
 
-What the site uses goes further. These scripts are in [`research/deep-brush`](../../research/deep-brush); each one's
-first lines say what it does, why, and how to run it:
+What the site uses goes further. Each script's first lines say what it does, why, and how to run it:
 
 1. `sharp_depth.py`: much sharper depth, from [MoGe-2](https://github.com/microsoft/MoGe) on 82 narrow views.
 2. `batch_materials.py`: what each surface is, and its colour.
-3. `finalize.py`: puts these together with the base above.
+3. `finalize.py`: puts these together with the base above, and makes `opaque.png` (`bake_photo_light.py`).
 4. The clay picture: [Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit-2511) repaints the photo as if
    everything were matte white clay, which keeps the light and drops every pattern (`opaque-clay.png`).
 5. `bake_clay_strength.py`: makes the clay's light as strong as the photo's (`opaque-clay2.png`).

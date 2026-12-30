@@ -248,38 +248,6 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   padding-left: 6px;
 }
 
-.tool-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: none;
-  background: transparent;
-  border-radius: 12px;
-  cursor: pointer;
-  color: #3c3c43;
-  transition: all 0.2s ease;
-  outline: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-@media (hover: hover) {
-  .tool-btn:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-}
-
-.tool-btn.active {
-  background: rgba(0, 0, 0, 0.15);
-  color: #1c1c1e;
-}
-
-.tool-btn svg {
-  width: 22px;
-  height: 22px;
-}
-
 /* Pencil & Marker Container */
 .pen-container {
   display: flex;
@@ -526,97 +494,6 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   display: none;
 }
 
-.arrow-group {
-  display: flex;
-  gap: 8px;
-  /* Pull arrows closer */
-  margin-bottom: 24px;
-}
-
-/* Eraser and Navigation Buttons */
-.nav-btn {
-  width: 28px;
-  height: 28px;
-  color: #8e8e93;
-  background: rgba(0, 0, 0, 0.06) !important;
-  border-radius: 50%;
-  transition: opacity 0.2s ease;
-}
-
-.nav-btn.disabled {
-  pointer-events: none;
-}
-
-.nav-btn.disabled svg {
-  opacity: 0.25;
-}
-
-.eraser-btn {
-  width: 40px;
-  height: 40px;
-  color: #3c3c43;
-  background: rgba(0, 0, 0, 0.06) !important;
-  border-radius: 50%;
-}
-
-@media (hover: hover) {
-
-  .nav-btn:hover,
-  .eraser-btn:hover {
-    color: #3c3c43;
-    background: rgba(0, 0, 0, 0.1) !important;
-  }
-}
-
-.eraser-btn.active {
-  background: rgba(0, 0, 0, 0.15) !important;
-  color: #1c1c1e;
-}
-
-.nav-btn svg {
-  width: 17px;
-  height: 17px;
-}
-
-.eraser-btn svg {
-  width: 20px;
-  height: 20px;
-}
-
-.nav-btn+.nav-btn {
-  margin-left: 0;
-}
-
-/* Close Button */
-.close-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-  border: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #3c3c43;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-@media (hover: hover) {
-  .close-btn:hover {
-    background: rgba(255, 255, 255, 0.95);
-    transform: scale(1.05);
-  }
-}
-
-.close-btn svg {
-  width: 14px;
-  height: 14px;
-}
-
 /* Loading Overlay & Spinner */
 .loading-overlay {
   position: fixed;
@@ -654,26 +531,6 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
   /* each spoke dims to a floor (never vanishes) and the lit spoke steps around, like iOS */
   animation: spinner-fade 0.8s steps(8, end) infinite;
   animation-delay: calc(var(--i) * 0.1s - 0.8s);
-}
-
-/* Sidebar */
-.sidebar-panel {
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-
-.sidebar-panel::-webkit-scrollbar {
-  display: none;
-}
-
-.sidebar-row {
-  transition: background 0.15s ease;
-}
-
-@media (hover: hover) {
-  .sidebar-row:hover {
-    background: rgba(0, 0, 0, 0.05) !important;
-  }
 }
 
 @keyframes spinner-fade {
@@ -755,8 +612,6 @@ html.short-screen .loading-overlay { position: absolute; bottom: auto; height: v
 @media (hover: hover) {
   .app--dark .pen-btn:not(.active):hover .pen-tip { filter: drop-shadow(1px 0 0.8px rgba(0, 0, 0, 0.45)) drop-shadow(4px 0 8px rgba(0, 0, 0, 0.33)); }
 }
-.app--dark .tool-btn { color: rgba(235, 235, 245, 0.8); }
-.app--dark .tool-btn.active { background: rgba(255, 255, 255, 0.15); color: #fff; }
 
 /* Undo/redo as round buttons (PencilKit dark palette style): grey fill disc, white glyph;
    when unavailable the disc stays and only the glyph dims. */

@@ -11,6 +11,7 @@
 import maplibregl, { MercatorCoordinate } from 'maplibre-gl';
 import { START_ZOOM } from '../../../shared/startView';
 import { PAINT_LAYER } from '../../../shared/realtime';
+import { sendForPlaceFiles } from '../deep/placeFiles';
 import { getPanoramaImageBuffer } from '../pool/panoramaImages';
 import { drawingsVersion, ownPaint } from '../pool/drawnPreviews';
 import type { LookingAt } from '../../../shared/shareView';
@@ -301,6 +302,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   let shell: Shell | null = null, failed = false, readyAt = 0;
   /** the photo on the 3D: the small one first, the full one once it's in */
   const photo = new DivePhoto();
+  let gotShell: () => void = () => {};
+  const shellIn = new Promise<void>(r => { gotShell = r; });
   let photoGround = [128, 128, 128];
   let satGround: number[] | null = null;
   // (a worker of its own: what it used is given back when it ends)
@@ -312,7 +315,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     if (data.kind === 'failed') { give(data.what, data.why); return; }
     if (data.kind === 'ground') { photoGround = data.colour; return; }
     if (data.kind === 'strip') photo.add(data);
-    else { shell = data.shell; readyAt = performance.now(); }
+    else { shell = data.shell; readyAt = performance.now(); gotShell(); }
     map.triggerRepaint();
   };
   worker.onerror = (e) => give('worker', e.message);
@@ -323,6 +326,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const later = new Promise(r => setTimeout(r, FULL_AFTER_MS));
   void Promise.all([getPanoramaImageBuffer(place.imageUrl), later]).then(([b]) => ask({ kind: 'photo', which: 'full', photo: new Blob([b]) }), () => {});
   const painted = loadPaint(place.id).then(p => { if (p.length) { photo.setPaint(p); map.triggerRepaint(); } }, () => {});
+  // once the dive has all it needs (on a slow line it started seconds later, sharing it): what it takes to
+  // draw there. Sent for on landing, there was nothing to draw with for seconds after
+  void Promise.all([getPanoramaImageBuffer(place.imageUrl), shellIn, painted]).then(() => sendForPlaceFiles(place.id), () => {});
 
   const state = { opacity: 0, skyOpacity: 0, fade: 35, curtains: 0, offspot: 0, round: 0, match: 1, satMix: 1, ends: 1, fov: 0, own: null as Pose | null, alt: Infinity };
 

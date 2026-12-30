@@ -33,7 +33,7 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
   const [sizes, resize] = useBrushSizes();
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const readHistory = useCallback((o: DrawingOverlay) => setHistory({ canUndo: o.canUndo(), canRedo: o.canRedo() }), []);
-  const { viewer, overlay, isLoaded, isReady, failed } = usePanorama(container, panorama, at, readHistory, landed);
+  const { viewer, overlay, isLoaded, failed } = usePanorama(container, panorama, at, readHistory, landed);
   // dived in: the dive shows through (still landing) until the photo is up over it
   const loadingPicture = useLoadingPicture(panorama, at, !!landed);
   useEffect(() => { if (landed && (isLoaded || failed)) placeArrived(); }, [landed, isLoaded, failed]);
@@ -43,7 +43,7 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
     color: colors[tool === 'eraser' ? 'pencil' : tool],
     size: sizes[tool],
     onResize: steps => resize(tool, steps),
-    canDraw: isLoaded && isReady && tutorial.state !== 'shown',
+    canDraw: isLoaded && tutorial.state !== 'shown',
     onLookAround: tutorial.dismiss,
   });
 
@@ -94,8 +94,8 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
       )}
       {/* looking around works as soon as the photo is up, before the drawings are */}
       {tutorial.state !== 'gone' && isLoaded && <Tutorial fading={tutorial.state === 'fading'} />}
-      {/* there right away, usable once the place can be drawn on */}
-      <div className="app__controls" style={{ pointerEvents: !isLoaded || !isReady || tutorial.state !== 'gone' ? 'none' : 'auto' }}>
+      {/* there right away, usable once the photo is up */}
+      <div className="app__controls" style={{ pointerEvents: !isLoaded || tutorial.state !== 'gone' ? 'none' : 'auto' }}>
         <UndoRedo {...history} onUndo={() => overlay.current?.undo()} onRedo={() => overlay.current?.redo()} />
         <ViewActions
           canShare={isLoaded}

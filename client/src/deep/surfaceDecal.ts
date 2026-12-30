@@ -22,6 +22,7 @@ import { PANORAMA_BY_ID } from '../pool/catalog';
 import { DEPTH_VARIANT } from './depthVariant';
 import { logReal, metresPerUnit, roughSurfaces, type Ruler } from './surfaces';
 import type { FoundSurfaces, SurfaceWork } from './surfacesWorker';
+import { readPlaceFile, sendForPlaceFiles } from './placeFiles';
 
 const W = 2048;
 const H = 1024;
@@ -71,8 +72,10 @@ function surfacesOf(work: SurfaceWork, first?: (found: FoundSurfaces) => void): 
 }
 
 /** A place's 3D data: `soon` to open with, `even` a moment later, `full` with its surfaces worked out properly
- * (as the one before if that fails). */
-type Loading = { soon: Promise<DeepData | null>; even: Promise<DeepData | null>; full: Promise<DeepData | null> };
+ * (as the one before if that fails). `relief`: how its paint is raised is worked out, or can't be. */
+type Loading = { soon: Promise<DeepData | null>; even: Promise<DeepData | null>; full: Promise<DeepData | null>; relief: Promise<unknown> };
+/** A stroke that has to wait for the 3D data waits for its relief too, but no longer than this after the rest is in. */
+const WAIT_FOR_RELIEF_MS = 2500;
 
 /**
  * Load depth + surface maps for a panorama (null if none precomputed). Cached per id. Ready to draw
@@ -98,12 +101,17 @@ export function loadDeepData(imageId: string, better?: (data: DeepData) => void)
   return soon;
 }
 
+/** A place's strokes would come out as well as they're going to right after it opens: even surfaces, raised paint. */
+export async function readyToPaint(imageId: string): Promise<void> {
+  const place = cache.get(imageId);
+  if (await place?.even) await Promise.race([place!.relief, new Promise((r) => setTimeout(r, WAIT_FOR_RELIEF_MS))]);
+}
+
 function load(imageId: string): Loading {
+  sendForPlaceFiles(imageId);
   const get = (name: string) =>
-    fetch(`/deep-layers/${imageId}/${name}.f32`)
-      .then((r) => (r.ok ? r.arrayBuffer() : null))
-      .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null))
-      .catch(() => null);
+    readPlaceFile(`/deep-layers/${imageId}/${name}.f32`)
+      .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null));
   const photo = PANORAMA_BY_ID.get(imageId)?.imageUrl;
   const depth = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
   const read = Promise.all([depth, loadPaintSurface(imageId, photo)]);
@@ -119,6 +127,8 @@ function load(imageId: string): Loading {
   const soon = Promise.all([read, quick]).then(([[, surface], rough]): DeepData | null =>
     rough && surface && { dist: rough.dist, surface, normals: rough.normals, metres: metresPerUnit(rough.dist), ruler: rough.ruler });
   const even = soon.then(async (rough) => { const s = rough && await evened; return s ? { ...rough, normals: s.normals, sheetNormals: s.sheetNormals, steps: s.steps } : rough; });
+  let reliefKnown: (relief: unknown) => void = () => {};
+  const relief = new Promise((r) => { reliefKnown = r; });
   const properly = async (): Promise<DeepData | null> => {
     // (a phone does one after the other: each needs a lot of memory for a moment)
     const rough = await (SMALL_DEVICE ? even : soon), [dist, surface] = await read;
@@ -128,6 +138,7 @@ function load(imageId: string): Loading {
     // paint sitting in the wall: its relief, from the photo, worked out once. A phone does it first and
     // the surfaces after: each needs a lot of memory for a moment, and what one used isn't back at once
     const relief = photo ? loadRelief(imageId, photo, surface)?.catch(() => null) : null;
+    reliefKnown(relief);
     if (SMALL_DEVICE) await Promise.race([relief, new Promise((done) => setTimeout(done, 5000))]);
     if (left()) return rough;
     const proper = { photo: photo ? new URL(photo, location.href).href : null, width: SMALL_DEVICE ? W : 0, snap: SNAP, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } };
@@ -136,9 +147,9 @@ function load(imageId: string): Loading {
     const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: found.photo };
     return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: found.photo };
   };
-  const loading: Loading = { soon, even, full: even };
+  const loading: Loading = { soon, even, full: even, relief };
   loading.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return even; });
-  void loading.full.then(() => { loading.soon = loading.even = loading.full; }); // (the rough ones aren't needed again)
+  void loading.full.then(() => { reliefKnown(null); loading.soon = loading.even = loading.full; }); // (the rough ones aren't needed again)
   return loading;
 }
 

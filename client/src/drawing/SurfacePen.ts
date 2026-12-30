@@ -59,7 +59,8 @@ export class SurfacePen {
   }
 
   /** Start a stroke at this screen point. False: there's no surface to draw on here. */
-  start(x: number, y: number, params: Params, group: number): boolean {
+  /** `ms`: when the pointer was there. */
+  start(x: number, y: number, params: Params, group: number, ms = performance.now()): boolean {
     this.params = params;
     this.group = group;
     const b = this.scene.toPanorama(x, y);
@@ -70,16 +71,16 @@ export class SurfacePen {
     this.path = [];
     this.pos = [x, y];
     this.smooth = new OneEuro();
-    this.smooth.filter(x, y, performance.now());
+    this.smooth.filter(x, y, ms);
     this.raw = null;
     this.chainTimes = [];
     this.begin(st);
     return true;
   }
 
-  point(x: number, y: number): void {
+  point(x: number, y: number, ms = performance.now()): void {
     this.raw = [x, y];
-    this.path.push(this.smooth.filter(x, y, performance.now()));
+    this.path.push(this.smooth.filter(x, y, ms));
   }
 
   /** Pieces of the stroke in progress that are done. */

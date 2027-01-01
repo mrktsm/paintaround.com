@@ -1,7 +1,7 @@
 /** The map underneath: Esri satellite, or CARTO's drawn map with ?map=standard. */
 import type { Map } from 'maplibre-gl';
 import { EOX_PREVIEW_STYLE } from './eoxPreviewStyle';
-import { ESRI_PREVIEW_STYLE, loadEsriHybridStyle } from './esriPreviewStyle';
+import { ESRI_PREVIEW_STYLE, FINE_LAYER, loadEsriHybridStyle } from './esriPreviewStyle';
 
 // ?map=maptiler / ?map=stadia select configured alternatives; EOX stays a local preview
 const MAPTILER_KEY = import.meta.env.VITE_MAPTILER_KEY as string | undefined;
@@ -36,6 +36,14 @@ export function dressMap(m: Map, signal: AbortSignal): void {
     });
   }
   m.on('style.load', () => (IS_SATELLITE ? applySatellitePalette(m) : applyCartoPalette(m)));
+}
+
+/** The satellite picture at its sharpest, on a sharp screen: the last thing to load, once the map stands still.
+ * (Not on phones: four times the tiles is a lot of their memory, next to a place.) */
+export function sharpen(m: Map): void {
+  if (MAP_SOURCE !== 'esri' || window.devicePixelRatio < 1.5 || window.matchMedia('(pointer: coarse)').matches || m.getLayer(FINE_LAYER.id)) return;
+  const layers = m.getLayersOrder();
+  m.addLayer(FINE_LAYER, layers[layers.indexOf('esri-imagery') + 1]);
 }
 
 /** Calm light palette for CARTO "Voyager" (white streets, soft greys, bright water, green parks). */

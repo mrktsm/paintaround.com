@@ -18,6 +18,7 @@ export default function CityMenu({
   options,
   current,
   onPick,
+  onAim,
   onClose,
 }: {
   anchor: HTMLElement;
@@ -25,6 +26,8 @@ export default function CityMenu({
   options: CityOption[];
   current: string;
   onPick: (city: string) => void;
+  /** You're pointing at this one. */
+  onAim: (city: string) => void;
   onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -85,7 +88,7 @@ export default function CityMenu({
       {open && (
         <div ref={sub} className="ex-cmenu ex-cmenu--sub" role="menu" aria-label={open} style={{ top: subTop }}>
           {cities.map(o => (
-            <button key={o.city} className={`ex-cmenu__row ex-cmenu__row--city ${o.city === current ? 'is-current' : ''}`} role="menuitem" onClick={() => onPick(o.city)}>
+            <button key={o.city} className={`ex-cmenu__row ex-cmenu__row--city ${o.city === current ? 'is-current' : ''}`} role="menuitem" onPointerEnter={() => onAim(o.city)} onFocus={() => onAim(o.city)} onClick={() => onPick(o.city)}>
               <span className="ex-cmenu__name">{o.name}</span>
               {o.sub && <span className="ex-cmenu__sub">{o.sub}</span>}
             </button>

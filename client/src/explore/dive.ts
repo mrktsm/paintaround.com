@@ -19,8 +19,12 @@ import { getPlaceReady } from '../deep/surfaceDecal';
 import { track } from '../telemetry';
 import { DivePhoto, type PaintTile } from './divePhoto';
 import { diveStage } from './diveStage';
+import { groundAround, HANDOVER_M, looksAlong, mix, pathInto, smoothstep, STREET_M, TILT_M, unwrap, type Path, type Pose } from './divePath';
 import { EYE, type Shell } from './diveShell';
 import type { DiveJob, DiveResult } from './diveWorker';
+import { showExtras } from './mapExtras';
+import { flightOver, loadAhead } from './satellite';
+import { tilesAlong } from './tilePlan';
 
 const KEY = 'paintaround-dive';
 const flag = new URLSearchParams(location.search).get('dive');
@@ -194,23 +198,12 @@ function takeBackFrom(id: string): LookingAt | null {
 
 // ── the dive's measures ──
 
-/** metres up where tilting up to eye level starts */
-const TILT_M = 12;
-const DIVE_MS = 2800;
 /** the full photo is unpacked this long into it: the small one does until it's down in the street, ms */
 const FULL_AFTER_MS = 700;
 /** tilted this far up (half way, 45 degrees), the camera is under a room's roof: from any higher up the view would reach out over its walls */
 const UNDER_ROOF_TILT = 0.5;
 /** metres up where the satellite's colour is measured, just before the 3D starts to show */
 const MEASURE_M = 290;
-/** a dive to a place far off for how high you are climbs first: this share of the move, travelling
- * this share of the way across while it does, taking up to this much longer */
-/** metres up where the flight hands over to the descent into the place */
-const HANDOVER_M = 1500;
-/** the longest a flight across the map takes, ms (then the descent) */
-const FLIGHT_MAX_MS = 5500;
-/** how much of the way down the place takes to come to the middle of the screen */
-const CENTRE_SHARE = 0.4;
 /** the place (its controls) opens this long before landing, ms */
 const PLACE_MS = 750; // (the easing barely moves in its last third of a second: it has to be while it visibly lands)
 const RISE_MS = 2300;
@@ -222,6 +215,8 @@ const MAP_PITCH = 84;
 const COVERED_M = 4;
 /** how long slow frames may hold a move up, in all, ms (see run) */
 const SLACK_MS = 250;
+/** diving, they go this long into it, as it gets going, ms */
+const EXTRAS_MS = 350;
 /** rising, the map's roads and labels come back this long before it's there: it barely moves by then, and
  * they take a slow frame or two */
 const LABELS_MS = 600;
@@ -240,26 +235,9 @@ function mul(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
   }
   return o;
 }
-interface Pose { lng: number; lat: number; alt: number; bearing: number; pitch: number }
-interface Path { at(s: number): Pose }
 
-const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** quick to start, slow to settle */
 const riseEase = (t: number) => 1 - (1 - t) ** 2.4;
-const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-/** the dive's pace: speeding up over the first GLIDE_END, steady, slowing over the last (the flight's
- * own path keeps the ground's pace steady; an ease-in-out on top ran its middle at three times that) */
-const GLIDE_END = 0.18;
-const glide = (t: number) => {
-  const a = GLIDE_END, v = 1 / (1 - a);
-  if (t < a) return (v / (2 * a)) * t * t;
-  if (t > 1 - a) return 1 - (v / (2 * a)) * (1 - t) ** 2;
-  return v * (t - a / 2);
-};
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-/** this angle, turned by whole turns to be nearest `near` (so it never spins the long way) */
-const unwrap = (a: number, near: number) => a + Math.round((near - a) / 360) * 360;
-
 /** The place's paint layer (older strokes, flattened by the server into tiles over the whole photo):
  * the tiles it has, where they go. None if it has no drawings. */
 async function loadPaint(id: string): Promise<PaintTile[]> {
@@ -281,8 +259,31 @@ async function loadPaint(id: string): Promise<PaintTile[]> {
   return [...tiles.filter(t => t !== null), ...mine];
 }
 
-/** below this it's the 3D street, not the map any more, metres */
-const STREET_M = 220;
+/** where the map's camera is */
+function poseOf(map: maplibregl.Map): Pose {
+  const { transform } = map as unknown as { transform: { getCameraLngLat(): maplibregl.LngLat; getCameraAltitude(): number } };
+  const c = transform.getCameraLngLat();
+  return { lng: c.lng, lat: c.lat, alt: transform.getCameraAltitude(), bearing: map.getBearing(), pitch: map.getPitch() };
+}
+/** the way from here into a place */
+function wayInto(map: maplibregl.Map, place: DivePlace, hurry?: () => number): ReturnType<typeof pathInto> {
+  const start = poseOf(map), at: [number, number] = [place.lng, place.lat];
+  const pt = map.project(at), { clientWidth, clientHeight } = map.getCanvas();
+  const onScreen = pt.x >= 0 && pt.y >= 0 && pt.x <= clientWidth && pt.y <= clientHeight;
+  const startView = HEADINGS[place.id] + (place.thumbnailView?.u ?? 0.5) * 360 - 180;
+  return pathInto(at, start, { onScreen, bearing: FACE_START ? startView : undefined, hurry });
+}
+/** load the satellite picture for (this part of) a path before the camera gets there */
+function loadAlong(map: maplibregl.Map, path: Path, from: number, to: number, ms: number, easing: (t: number) => number, guess = false): void {
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  loadAhead(tilesAlong(looksAlong(path, from, to, ms, easing, map.getVerticalFieldOfView()), { w, h }), guess);
+}
+/** you're pointing at a place: the map you'd fall through on the way there starts loading */
+export function aimAt(map: maplibregl.Map, place: DivePlace): void {
+  if (!canDive(place.id) || map.getPitch() > 1) return;
+  const way = wayInto(map, place);
+  loadAlong(map, way, 0, 1, way.ms, way.easing, true);
+}
 
 export interface Dive {
   readonly id: string;
@@ -462,17 +463,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
 
   // ── the camera ──
 
-  const transform = (map as unknown as { transform: { getCameraLngLat(): maplibregl.LngLat; getCameraAltitude(): number } }).transform;
-  const currentPose = (): Pose => {
-    const c = transform.getCameraLngLat();
-    return { lng: c.lng, lat: c.lat, alt: transform.getCameraAltitude(), bearing: map.getBearing(), pitch: map.getPitch() };
-  };
-  const mPerLng = 111_320 * Math.cos(CENTER[1] * Math.PI / 180);
-  const offset = (bearing: number, m: number): [number, number] => {
-    const b = bearing * Math.PI / 180;
-    return [CENTER[0] + (m * Math.sin(b)) / mPerLng, CENTER[1] + (m * Math.cos(b)) / 111_320];
-  };
-  const distanceTo = (p: Pose) => Math.hypot((p.lng - CENTER[0]) * mPerLng, (p.lat - CENTER[1]) * 111_320);
+  const ground = groundAround(CENTER);
 
   // how the map was, put back afterwards
   const before = { fov: map.getVerticalFieldOfView(), maxPitch: map.getMaxPitch(), maxZoom: map.getMaxZoom() };
@@ -480,19 +471,8 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   const wasOn = handlers.map(hd => hd.isEnabled());
   for (const hd of handlers) hd.disable();
   map.setMaxPitch(85); map.setMaxZoom(24);
-  // the map's own lines and labels (roads drawn over the satellite) step aside once low enough for
-  // the 3D to take over: they float over it as bands across the street
-  // (as if out of their zoom range: switching their visibility had the map load all its tiles again)
-  const overlays = map.getLayersOrder().map(id => map.getLayer(id)!).filter(l => l.type !== 'raster' && l.type !== 'background' && l.type !== 'custom').map(layer => ({ layer, minzoom: layer.minzoom }));
-  let overlaysShown = true;
-  /** they wait (rising) */
-  let holdOverlays = false;
-  const showOverlays = (on: boolean) => {
-    if (on === overlaysShown) return;
-    overlaysShown = on;
-    for (const { layer, minzoom } of overlays) layer.minzoom = on ? minzoom : 99;
-    map.triggerRepaint();
-  };
+  /** the map's roads and names are on it: until it's off, and again just before it's back */
+  let extras = true;
 
   /** the field of view goes from the map's to the place's as the camera tilts up to eye level */
   let landFov = viewerFov(START_ZOOM);
@@ -510,7 +490,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     }
     // close to the ground the shell reaches all the way out (the map behind it no longer lines up)
     state.fade = mix(35, 1200, 1 - smoothstep(3, 12, p.alt));
-    const away = Math.hypot(distanceTo(p), p.alt - EYE);
+    const away = Math.hypot(ground.distance(p), p.alt - EYE);
     // normalised to the map's colours most of the way down, the photo's own only as you land
     const t = Math.min(1, Math.max(0, Math.log(p.alt / EYE) / Math.log(150 / EYE)));
     state.match = Math.sqrt(t * t * t * (t * (t * 6 - 15) + 10));
@@ -523,7 +503,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     state.curtains = smoothstep(0.55, 0.9, state.round);
     state.opacity = (1 - smoothstep(120, 260, p.alt)) * state.ends;
     state.skyOpacity = 1 - smoothstep(4, 30, p.alt);
-    showOverlays(p.alt > 400 && !holdOverlays);
+    showExtras(map, extras);
   };
 
   /**
@@ -540,88 +520,9 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     const left = (Math.log(TILT_M / EYE) * (1 - UNDER_ROOF_TILT)) / whole; // of the way, when it's tilted that far
     return Math.min(3, Math.max(1, Math.log(under) / Math.log(left)));
   };
-  /** down onto the spot in a straight line at a steady rate (height as a ratio), tilting up to eye
-   * level only from TILT_M down. Facing `streetBearing` in the street; any turn from the start's
-   * bearing to it happens while it's still the map (above STREET_M), never in the 3D */
-  /** how high a dive from `alt` metres up and `d` metres away climbs first (no climb when it's near) */
-  /**
-   * The flight to a place, then down into it. Far off for how high you are, it flies van Wijk & Nuij's
-   * path ("Smooth and efficient zooming and panning", 2003; what map flyTo does): the camera goes as high
-   * as it must for the ground to never rush past faster than a steady pace on screen, crosses up there
-   * and comes down near the place (Dec 2026: it skimmed the map a few hundred metres up, faster than the
-   * map could load). It hands over HANDOVER_M above the place, a little back along the way it came, to
-   * the descent: one straight line to the spot, so what you clicked stays put on screen and grows.
-   * Returns the path and how long its flight part should take (ms).
-   */
-  /** Is the place on screen right now? */
-  const seen = () => {
-    const pt = map.project(CENTER), c = map.getCanvas();
-    return pt.x >= 0 && pt.y >= 0 && pt.x <= c.clientWidth && pt.y <= c.clientHeight;
-  };
-  const swoopFrom = (start: Pose, streetBearing = start.bearing): Path & { flightMs: number; fly: boolean; top: number } => {
-    const d0 = distanceTo(start);
-    const toward = unwrap(streetBearing, start.bearing);
-    const from = d0 > 5 ? Math.atan2((start.lng - CENTER[0]) * mPerLng, (start.lat - CENTER[1]) * 111_320) * 180 / Math.PI : 0;
-    const alt0 = Math.max(start.alt, EYE * 2), lnB = Math.log(EYE);
-    // the place on screen already: straight down the line of sight to it from where you are, so it
-    // stays put and grows (a flight first panned and zoomed out, then came back in: Dec 2026)
-    const onScreen = d0 < 5 || seen(); // (rising starts above the place: d0 0)
-    // else the flight ends right above it, as high as you were if that's lower
-    const top = onScreen ? alt0 : Math.min(alt0, HANDOVER_M), dTop = onScreen ? d0 : 0;
-    const u1 = d0 - dTop; // ground to cross before that
-    const fly = !onScreen && (u1 > top * 0.1 || alt0 > top * 1.01);
-    // van Wijk & Nuij in (u, w): u across the ground, w the width on view (here: the height)
-    const R = 1.42, w0 = alt0, w1 = top;
-    let S = 0, at: (s: number) => [number, number];
-    if (!fly) at = () => [0, w0];
-    else if (u1 < 1) {
-      const k = w1 < w0 ? -1 : 1;
-      S = Math.abs(Math.log(w1 / w0)) / R;
-      at = (s) => [0, w0 * Math.exp(k * R * s)];
-    } else {
-      const b = (wi: number, sgn: number) => (w1 * w1 - w0 * w0 + sgn * R ** 4 * u1 * u1) / (2 * wi * R * R * u1);
-      const r = (bi: number) => -Math.asinh(bi); // ln(-b + sqrt(b² + 1)), without cancelling out
-      const r0 = r(b(w0, 1)), r1 = r(b(w1, -1));
-      S = (r1 - r0) / R;
-      at = (s) => {
-        const u = (w0 / (R * R)) * Math.cosh(r0) * Math.tanh(R * s + r0) - (w0 / (R * R)) * Math.sinh(r0);
-        return [u, (w0 * Math.cosh(r0)) / Math.cosh(R * s + r0)];
-      };
-    }
-    // a steady pace: ~1.3 widths of view a second, but not so long a flight drags
-    // (from high up, straight down takes a little longer)
-    const flightMs = fly ? Math.min(FLIGHT_MAX_MS, Math.max(900, (S / 1.3) * 1000)) : onScreen ? 500 * Math.max(0, Math.log10(alt0 / HANDOVER_M)) : 0;
-    const share = fly ? flightMs / (flightMs + DIVE_MS) : 0;
-    const sStreet = share + (1 - share) * Math.max(0, Math.log(top / STREET_M) / Math.log(top / EYE)); // where it stops being the map
-    return {
-      flightMs,
-      fly,
-      top,
-      at(s) {
-        let alt: number, away: number, steady = Infinity;
-        if (s < share) {
-          const [u, w] = at((s / share) * S);
-          alt = w; away = d0 - u;
-        } else {
-          const q = share < 1 ? (s - share) / (1 - share) : 1;
-          alt = Math.exp(mix(Math.log(top), lnB, 1 - (1 - q) ** hurry));
-          steady = Math.exp(mix(Math.log(top), lnB, q));
-          // the place comes to the middle of the screen over the first part of the way down, then it's
-          // straight down into it (along the line of sight it stayed off to the side until the last
-          // metres, and on a narrow phone screen off it: Dec 2026)
-          away = alt * (dTop / top) * (1 - smoothstep(0, CENTRE_SHARE, q));
-        }
-        const [lng, lat] = offset(from, away);
-        const tq = Math.min(1, Math.max(0, Math.log(TILT_M / steady) / Math.log(TILT_M / EYE)));
-        const turn = sStreet > 0 ? smoothstep(0, sStreet, s) : 1;
-        return { lng, lat, alt, bearing: mix(start.bearing, toward, turn), pitch: 90 * tq * tq * (3 - 2 * tq) };
-      },
-    };
-  };
-
   let anim = 0;
   /** false: stopped (the 3D couldn't be had) */
-  const run = (path: Path & { top: number }, from: number, to: number, ms: number, onStep?: (at: number, left: number) => void, easing = ease) => new Promise<boolean>(resolve => {
+  const run = (path: Path, from: number, to: number, ms: number, easing: (t: number) => number, onStep?: (at: number, left: number) => void) => new Promise<boolean>(resolve => {
     cancelAnimationFrame(anim);
     let t = 0, last = performance.now(), slack = SLACK_MS;
     const step = (now: number) => {
@@ -646,7 +547,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
     anim = requestAnimationFrame(step);
   });
 
-  let path: (Path & { top: number }) | null = null;
+  let path: Path | null = null;
   let landed: Pose | null = null;
   /** where the way down has got to; and you're on the way out again (before it was all the way down, maybe) */
   let falling: Pose | null = null, rising = false;
@@ -658,12 +559,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
   return {
     id: place.id,
     async dive(onStreet, onPlace) {
-      const start = currentPose();
-      const startView = heading + (place.thumbnailView?.u ?? 0.5) * 360 - 180;
-      const flight = swoopFrom(start, FACE_START ? startView : start.bearing);
+      const flight = wayInto(map, place, () => hurry);
       path = flight;
+      loadAlong(map, flight, 0, 1, flight.ms, flight.easing);
       landFov = viewerFov(START_ZOOM);
-      // from higher up it takes a little longer
       let street = false;
       const tell = () => { if (!street) { street = true; onStreet?.(); } };
       const p0 = path;
@@ -677,11 +576,13 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
         setMapKept(true);
         onPlace?.();
       };
-      const ok = await run(p0, 0, 1, DIVE_MS + flight.flightMs, (at, left) => {
+      const ok = await run(p0, 0, 1, flight.ms, flight.easing, (at, left) => {
         falling = p0.at(at);
+        if (flight.ms - left > EXTRAS_MS) extras = false;
         if (falling.alt < STREET_M) tell();
         if (left < PLACE_MS) open();
-      }, flight.fly ? glide : ease);
+      });
+      flightOver();
       if (!ok) return false;
       tell();
       landed = path.at(1);
@@ -709,10 +610,10 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       landFov = at ? viewerFov(at.zoom) : viewerFov(START_ZOOM);
       // the same heading out of the street (no turning back to how you landed), tilting down to the
       // map; once it's the map again it turns back to how the map faced before the dive (north, usually)
-      const up = swoopFrom({ lng: top.lng, lat: top.lat, alt: top.alt, bearing: top.bearing, pitch: 0 }, here.bearing);
-      const fromHere = { top: up.top, at: (s: number) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
+      const up = pathInto(CENTER, { ...top }, { onScreen: true, bearing: here.bearing, hurry: () => hurry });
+      const fromHere: Path = { top: up.top, at: (s: number) => { const q = up.at(s), k = smoothstep(0.75, 1, s); return { ...q, pitch: mix(q.pitch, here.pitch, k) }; } };
       state.ends = 1;
-      holdOverlays = true;
+      extras = false;
       hurry = hurryFor(up.top);
       // from as high as you are: left while still landing, it turns around there
       let start = 1;
@@ -723,18 +624,21 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const tell = () => { if (!map0) { map0 = true; onMap?.(); } };
       // off promptly (it's what you asked for), settling as it reaches the map: with the dive's slow
       // start it barely moved for most of a second
-      await run(fromHere, start, 0, RISE_MS, (at, left) => {
+      loadAlong(map, fromHere, start, 0, RISE_MS, riseEase);
+      await run(fromHere, start, 0, RISE_MS, riseEase, (at, left) => {
         if (fromHere.at(at).alt > STREET_M) tell();
-        if (left < LABELS_MS) holdOverlays = false;
-      }, riseEase);
+        if (left < LABELS_MS) extras = true;
+      });
+      flightOver();
       tell();
     },
     remove() {
       cancelAnimationFrame(anim);
+      flightOver();
       worker.terminate();
       setMapKept(false); // (left before the place's photo was up)
       stage.show(null);
-      showOverlays(true);
+      showExtras(map, true);
       map.setVerticalFieldOfView(before.fov);
       map.setMaxPitch(before.maxPitch);
       if (map.getPitch() > before.maxPitch) map.jumpTo({ pitch: 0 });

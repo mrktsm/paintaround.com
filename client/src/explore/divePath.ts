@@ -4,8 +4,8 @@
  *
  * Pure.
  */
-import { EYE } from './diveShell';
-import { smoothPath, type Look } from './tilePlan';
+import { EYE } from './diveShell.ts';
+import { smoothPath, type Look } from './tilePlan.ts';
 
 export interface Pose { lng: number; lat: number; alt: number; bearing: number; pitch: number }
 export interface Path {

@@ -15,7 +15,7 @@
  * Pure (no DOM), returns how many px changed. `rgb` is the photo at the depth's size, 3 bytes a px.
  * `skip`: pixels left alone (clutter: leaves, railings, whose many little edges the photo can't sort).
  */
-import { giveBack, lend, lentSoFar } from './workMemory';
+import { giveBack, lend, lentSoFar } from './workMemory.ts';
 
 const W = 2048, H = 1024;
 /** A step between neighbours is a jump past this ratio (as the paint's flood, geodesicMap). */

@@ -2,7 +2,7 @@ import type { Viewer } from "mapillary-js";
 import type { LookingAt } from "../../../shared/shareView";
 import type { ToolType } from "../deep/decalTools";
 import { paintLightFor, SMALL_DEVICE, type LightMap } from "../deep/paintSurface";
-import { loadDeepData, readyToPaint, type DeepData } from "../deep/surfaceDecal";
+import { loadDeepData, type DeepData } from "../deep/surfaceDecal";
 import type { PreviewView } from "../pool/localPreview";
 import { followCamera, screenProjection, type PhotoTransform, type RenderCamera, type Subscription } from "../viewer/mapillaryInternals";
 import { BrushCursor } from "./BrushCursor";
@@ -27,11 +27,9 @@ export class DrawingOverlay {
   private viewer: Viewer | null = null;
   private imageId: string | null = null;
   private deep: DeepData | null = null;
-  /** The same place with its surfaces worked out properly, waiting for the stroke being drawn to end. */
-  private better: DeepData | null = null;
-  private penDown = false;
+  /** The photo is up, and the drawings with it. Until then it's its loading picture that shows. */
   private onShow = false;
-  /** The place's 3D data is in and worked out (or it has none): strokes can be painted. Until then they're kept. */
+  /** The place's 3D data is in (or it has none): strokes can be painted. Until then they're kept. */
   private ready = false;
   private readonly early = new EarlyStrokes();
   private fov = 90;
@@ -175,16 +173,12 @@ export class DrawingOverlay {
   setImageId(imageId: string): void {
     this.imageId = imageId;
     track("place_opened", { place: imageId });
-    this.deep = this.better = null;
+    this.deep = null;
     this.ready = false;
-    void loadDeepData(imageId, (data) => {
+    void loadDeepData(imageId).then((data) => {
       if (this.imageId !== imageId) return;
-      this.better = data;
-      if (!this.penDown) this.takeBetter();
-    }).then((data) => {
-      if (this.imageId !== imageId) return;
-      this.deep ??= data;
-      void readyToPaint(imageId).then(() => { if (this.imageId === imageId) this.ready = true; });
+      this.deep = data;
+      this.ready = true;
       if (data) this.putUpMaps(data.surface);
       console.info(`[deep] ${imageId}: ${data ? "3D surface painting ON (depth + shading loaded)" : "no deep data for this panorama — strokes stay flat"}`);
     });
@@ -200,30 +194,26 @@ export class DrawingOverlay {
     requestAnimationFrame(step);
   }
 
-  /** Use the place's surfaces as worked out properly: between strokes, so none changes halfway. */
-  private takeBetter(): void {
-    this.deep = this.better ?? this.deep;
-    this.better = null;
-  }
-
   // ── Drawing ──
 
   /** `size`: how much bigger than usual. */
   startStroke(x: number, y: number, color: string, lineWidth: number, toolType: ToolType, size = 1): void {
     if (!this.viewer) return;
-    if (this.ready && !this.early.busy) return this.begin(x, y, color, lineWidth, toolType, size);
-    const at = this.scene.toPanorama(x, y);
+    if (this.onShow && this.ready && !this.early.busy) return this.begin(x, y, color, lineWidth, toolType, size);
+    const at = this.earlyPoint(x, y);
     if (!at) return;
     this.last = [x, y];
-    for (const c of this.layers) c.style.opacity = "1";
+    for (const c of this.onShow ? this.layers : [this.canvas]) c.style.opacity = "1";
     this.early.start(at, { color, lineWidth, toolType, size, fov: this.fov });
     this.historyChanged?.();
     this.startFrames();
   }
 
+  private earlyPoint(x: number, y: number): [number, number] | null {
+    return this.onShow ? this.scene.toPanorama(x, y) : [x, y];
+  }
+
   private begin(x: number, y: number, color: string, lineWidth: number, toolType: ToolType, size: number, ms = performance.now()): void {
-    this.takeBetter();
-    this.penDown = true;
     this.strokeTool = toolType;
     this.last = [x, y];
     this.moved = false;
@@ -243,7 +233,7 @@ export class DrawingOverlay {
     if (Math.hypot(x - this.last[0], y - this.last[1]) < (this.surface.active || this.early.open ? 1 : 2)) return;
     this.last = [x, y];
     if (!this.early.open) return this.follow(x, y);
-    const at = this.scene.toPanorama(x, y);
+    const at = this.earlyPoint(x, y);
     if (at) this.early.point(at);
   }
 
@@ -262,8 +252,6 @@ export class DrawingOverlay {
     if (this.moved && this.imageId) track("stroke_drawn", { place: this.imageId, tool: this.strokeTool ?? "unknown", on_3d: !!this.surface.active });
     if (this.surface.active) this.surface.end(this.moved);
     else this.flat.end();
-    this.penDown = false;
-    this.takeBetter();
   }
 
   /** The stroke being drawn wasn't meant. */
@@ -276,8 +264,6 @@ export class DrawingOverlay {
     }
     if (this.surface.active) this.room.history.cancel(() => this.surface.end(this.moved));
     else this.flat.cancel();
-    this.penDown = false;
-    this.takeBetter();
   }
 
   /** Nor was the eraser gesture. */
@@ -336,6 +322,12 @@ export class DrawingOverlay {
       if (!this.surface.active && !this.flat.busy && !this.early.busy) {
         this.frameId = null;
         return await this.renderer.redraw();
+      }
+      if (!this.onShow) {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.early.draw(this.ctx, this.fov, (at) => at);
+        this.frameId = requestAnimationFrame(this.frame);
+        return;
       }
       this.flat.join();
       if (this.ready) this.paintEarly();
@@ -399,7 +391,7 @@ export class DrawingOverlay {
   }
 
   eraseAt(x: number, y: number, radius: number): void {
-    if (this.viewer) this.eraser.at(x, y, radius);
+    if (this.viewer && this.onShow) this.eraser.at(x, y, radius);
   }
 
   /** End of an eraser gesture. */
@@ -444,6 +436,7 @@ export class DrawingOverlay {
 
   /** Show the drawings (all at once: fading them in or out broke the feeling of being there). */
   show(): void {
+    this.early.settle(this.fov, (x, y) => this.scene.toPanorama(x, y));
     this.onShow = true;
     for (const c of this.layers) c.style.opacity = "1";
     this.scene.redraw();

@@ -21,6 +21,12 @@ A point on one is `(u, v)`, both from 0 to 1; the code calls these *basic* coord
 are needed (to turn the camera freely and follow it every frame) are all behind
 `client/src/viewer/mapillaryInternals.ts`.
 
+**Opening one.** The map and the places are separate scripts (`Pages.tsx`), and `index.html` asks for the one in the
+address right away. Flying to a place, everything it passes over is worked out before it sets off and loaded in order
+of what matters most (`explore/tilePlan.ts`, `explore/satellite.ts`), and the place's 3D files come along. Those are
+small: where its surfaces are is worked out beforehand (`deep/surfacesPack.ts`, `deep/lightPack.ts`). What's drawn
+before all of it is there shows as a plain line, and is painted once it is (`drawing/EarlyStrokes.ts`).
+
 ## A stroke
 
 `DrawingOverlay` ties the parts in `client/src/drawing` together. What's on screen right now (the camera, the

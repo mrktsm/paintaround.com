@@ -6,7 +6,7 @@
  * same brush gets exactly the drawer's pixels.
  */
 import getStroke from 'perfect-freehand';
-import { BristleBrush, CRAYON_WIDTH, mulberry32, PENCIL_WIDTH, PencilLead, WaxCrayon, type Stick } from './brushParts';
+import { BristleBrush, CRAYON_WIDTH, mulberry32, PENCIL_WIDTH, PencilLead, pencilWidth, WaxCrayon, type Stick } from './brushParts';
 
 export type ToolType = 'pencil' | 'marker' | 'crayon' | 'fountainPen' | 'watercolor';
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -144,7 +144,7 @@ class PencilTool extends StickTool {
     return new PencilLead(this.rand, this.color === '#000000' || this.color === 'black' ? [51, 51, 51] : rgbOf(this.color));
   }
   protected wide(seen: number): number {
-    return this.size * PENCIL_WIDTH * (1.2 - 0.4 * Math.min(seen / (60 * this.scale), 1));
+    return this.size * PENCIL_WIDTH * pencilWidth(seen / this.scale);
   }
 }
 

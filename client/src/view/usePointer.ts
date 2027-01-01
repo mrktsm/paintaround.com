@@ -14,7 +14,7 @@ interface Options {
   size: number;
   /** Bigger or smaller, by this many steps. */
   onResize(steps: number): void;
-  /** Can be drawn on yet? (Looking around always works.) */
+  /** (Looking around always works.) */
   canDraw: boolean;
   onLookAround(): void;
 }
@@ -56,6 +56,8 @@ class PointerInput {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private drawing = false;
   private erasing = false;
+  /** Pressed while the map was still landing: there was nothing to draw on yet. */
+  private late = false;
   /** A finger is down but hasn't moved: a second one may follow, to look around instead. */
   private waiting: { x: number; y: number; color: string; tool: Tool; time: number } | null = null;
   /** Several fingers are down, maybe for a tap: how many there were, where they started, since when. */
@@ -104,6 +106,7 @@ class PointerInput {
       return;
     }
     const overlay = this.overlay;
+    this.late = !overlay && e.button === 0 && canDraw;
     if (!overlay) return;
     if (e.button === 1 || e.button === 2 || e.shiftKey || this.keys.has('Space')) {
       onLookAround();
@@ -136,6 +139,11 @@ class PointerInput {
       return;
     }
     if (!overlay) return;
+    if (this.late) {
+      this.late = false;
+      if (e.pointerType === 'touch') this.waiting = { ...pos, color, tool, time: Date.now() };
+      else this.begin(overlay, pos, color, tool, e.pointerType !== 'mouse');
+    }
 
     // the ring under the mouse previews the colour, lit like the stroke; while a button is held the
     // stroke itself is the preview (and the eraser's ring is never filled)
@@ -169,6 +177,7 @@ class PointerInput {
     const { container } = this.options.current;
     e.nativeEvent.stopImmediatePropagation();
     const overlay = this.overlay, camera = this.camera;
+    this.late = false;
     this.pointers.delete(e.pointerId);
     // finger lifted: others stop seeing our ring (a mouse keeps it while hovering)
     if (e.pointerType !== 'mouse') overlay?.shareCursorHide();

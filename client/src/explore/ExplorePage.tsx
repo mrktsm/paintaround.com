@@ -8,7 +8,8 @@ import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPrevie
 import { aimed, prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { aimAt, canDive, leavingPlace, onLeavePlace, placeArrived, startDive, type Dive, type DivePlace } from './dive';
+import { aimAt, startDive, type Dive, type DivePlace } from './dive';
+import { canDive, leavingPlace, onLeavePlace, placeArrived } from './handover';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
@@ -206,8 +207,10 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   useFaviconPlace(active ? heroId ?? null : undefined); // the tab's icon: the place shown first (in a place: that one's)
   useEffect(() => {
     if (!heroId || !panelOpen || !active) return;
-    const timer = setTimeout(() => prefetchPanorama(heroId), 600);
-    return () => clearTimeout(timer);
+    const m = mapRef.current, go = () => prefetchPanorama(heroId);
+    // (not while the map flies to its city: it needs the line)
+    const timer = setTimeout(() => { if (m?.isMoving()) m.once('moveend', go); else go(); }, 600);
+    return () => { clearTimeout(timer); m?.off('moveend', go); };
   }, [heroId, panelOpen, active]);
 
   const shared = { city, visited, search, scroll, onCity: pickCity, onOpen: open };

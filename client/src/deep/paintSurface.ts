@@ -15,26 +15,27 @@ export function loadPaintSurface(imageId: string, width: number): Promise<LightM
   let pending = cache.get(imageId);
   if (!pending) cache.set(imageId, pending = (async () => {
     const w = SMALL_DEVICE ? SURFACE_W : width, own = materials[imageId]?.surface;
-    const job: LightJob = {
-      packed: USUAL_LIGHT && !DEPTH_VARIANT ? await lightPack(imageId) : null, w, h: w / 2, small: SMALL_DEVICE,
+    const rest: Omit<LightJob, 'packed'> = {
+      w, h: w / 2, small: SMALL_DEVICE,
       files: new URL(`/deep-layers/${encodeURIComponent(imageId)}`, location.href).href,
       surfaces: [...(own ? [own] : []), 'surface.f32'],
       opaque: [`opaque-${OPAQUE_LIGHT}`, ...(DEPTH_VARIANT ? [`opaque-${DEPTH_VARIANT}`] : []), 'opaque'],
     };
-    const found = await inWorker(job) ?? await import('./paintLightWork').then((work) => work.readPlaceLight(job)).catch(() => null);
+    const job = (USUAL_LIGHT && !DEPTH_VARIANT ? lightPack(imageId) : Promise.resolve(null)).then((packed): LightJob => ({ packed, ...rest }));
+    const found = await inWorker(job) ?? await import('./paintLightWork').then(async (work) => work.readPlaceLight(await job)).catch(() => null);
     if (found) lights.set(found.surface, found.light);
     return found?.surface ?? null;
   })());
   return pending;
 }
-/** (A worker of its own each time: what it used is only given back when it ends.) */
-function inWorker(job: LightJob): Promise<PlaceLight | null> {
+/** (A worker of its own each time: what it used is only given back when it ends. It gets going while the file is still on its way.) */
+function inWorker(job: Promise<LightJob>): Promise<PlaceLight | null> {
   return new Promise((resolve) => {
     const worker = new Worker(new URL('./paintLightWorker.ts', import.meta.url), { type: 'module' });
     const done = (found: PlaceLight | null) => { worker.terminate(); resolve(found); };
     worker.onmessage = (e: MessageEvent<PlaceLight | null>) => done(e.data);
     worker.onerror = () => done(null);
-    worker.postMessage(job); // (copied: a small file, and it's needed again if the worker can't start)
+    void job.then((work) => worker.postMessage(work)); // (copied: a small file, and it's needed again if the worker can't start)
   });
 }
 

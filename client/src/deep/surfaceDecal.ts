@@ -20,9 +20,9 @@
 import { forgetPaintSurface, loadPaintSurface, sampleSurface, paintReflectance, SMALL_DEVICE, type LightMap } from './paintSurface';
 import { PANORAMA_BY_ID } from '../pool/catalog';
 import { DEPTH_VARIANT } from './depthVariant';
-import { logReal, metresPerUnit, roughSurfaces, type Ruler } from './surfaces';
-import type { FoundSurfaces, SurfaceWork } from './surfacesWorker';
-import { readDepth, sendForPlaceFiles } from './placeFiles';
+import { logReal, metresPerUnit, type Ruler, type Surfaces } from './surfaces';
+import type { Photo, SurfaceWork } from './surfacesWorker';
+import { bytes, inFolder, sendForPlaceFiles, surfacesPack } from './placeFiles';
 
 const W = 2048;
 const H = 1024;
@@ -33,7 +33,7 @@ export type DeepData = {
   /** Original depth for cursor silhouettes when there is no reviewed object map. */
   cursorDepth?: Float32Array;
   surface: LightMap;
-  /** smoothed unit normals (camera-facing), half resolution NW x NH x 3 — computed on load */
+  /** smoothed unit normals (camera-facing), half resolution NW x NH x 3 */
   normals: Float32Array;
   /** surface directions for unfolding a stroke's sheet (sheetNormals); absent: `normals` */
   sheetNormals?: Float32Array;
@@ -48,7 +48,7 @@ export type DeepData = {
   detailed?: DeepData;
   busy?: Uint8Array;
   objects?: Uint8Array;
-  /** the photo at full size, RGB bytes: where a stroke stops at an outline, its edge follows this (photoEdge) */
+  /** the photo at full size, RGB bytes (it comes a moment later): where a stroke stops at an outline, its edge follows this (photoEdge) */
   photo?: { w: number; h: number; rgb: Uint8Array };
 };
 const NW = W / 2;
@@ -56,52 +56,40 @@ const NH = H / 2;
 
 /** Places whose data is kept, so going back to one is quick (100 MB and more each): a phone only keeps the one on show. */
 const KEEP = SMALL_DEVICE ? 1 : 3;
-const cache = new Map<string, Loading>();
+const cache = new Map<string, Promise<DeepData | null>>();
 
-/**
- * A place's surfaces, worked out off the page's thread (a second or so for the proper ones here,
- * several on a phone). In a worker of its own each time: what it used is only given back when it ends.
- */
-function surfacesOf(work: SurfaceWork, first?: (found: FoundSurfaces) => void): Promise<FoundSurfaces> {
+/** A job off the page's thread (null: there's nothing to do after all). In a worker of its own each time: what it
+ * used is only given back when it ends. It gets going while the job's file is still on its way. */
+function inWorker<T extends Surfaces | Photo>(job: SurfaceWork | Promise<SurfaceWork | null>): Promise<T | null> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./surfacesWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<FoundSurfaces>) => { if (e.data.more) return first?.(e.data); worker.terminate(); resolve(e.data); };
+    worker.onmessage = (e: MessageEvent<T | null>) => { worker.terminate(); resolve(e.data); };
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'the worker failed')); };
-    worker.postMessage(work); // (copied, not handed over: the page has the depth still if the worker can't start)
+    void Promise.resolve(job).then((work) => {
+      if (work) worker.postMessage(work); // (copied, not handed over: the page has it still if the worker can't start)
+      else { worker.terminate(); resolve(null); }
+    });
   });
 }
 
-/** A place's 3D data: `soon` to open with, `even` a moment later, `full` with its surfaces worked out properly
- * (as the one before if that fails). `open`: you're in it. */
-type Loading = { soon: Promise<DeepData | null>; even: Promise<DeepData | null>; full: Promise<DeepData | null>; open: () => void };
-
-/**
- * Load depth + surface maps for a panorama (null if none precomputed). Cached per id. Ready to draw
- * with about as soon as it's read; `better` gets the same place with better surfaces, up to twice.
- */
-export function loadDeepData(imageId: string, better?: (data: DeepData) => void): Promise<DeepData | null> {
-  const place = loading(imageId), { soon, even, full } = place;
-  place.open();
-  if (better) {
-    let done = false;
-    const use = (data: DeepData | null, rough: DeepData | null) => { if (data && data !== rough) better(data); };
-    void Promise.all([soon, even]).then(([rough, data]) => { if (!done) use(data, rough); });
-    void Promise.all([soon, even, full]).then(([rough, evened, data]) => { done = true; if (data !== evened) use(data, rough); });
-  }
-  return soon;
+/** A place's depth and light, to draw on its surfaces (null: it has none). Kept per place. */
+export function loadDeepData(imageId: string): Promise<DeepData | null> {
+  const place = loading(imageId);
+  void place.then((data) => data && addPhoto(imageId, data));
+  return place;
 }
 
-/** You're on the way to a place: get it ready to draw in, all but what can wait until you're there. (A phone
- * only sends for its files: working on them takes memory the way down needs.) */
+/** You're on the way to a place: get it ready to draw in. (A phone only sends for its files: working on them takes
+ * memory the way down needs.) */
 export function getPlaceReady(imageId: string): void {
-  if (!SMALL_DEVICE) loading(imageId);
+  if (!SMALL_DEVICE) void loading(imageId);
   else if (!cache.has(imageId)) sendForPlaceFiles(imageId);
 }
 
-function loading(imageId: string): Loading {
+function loading(imageId: string): Promise<DeepData | null> {
   let place = cache.get(imageId);
   if (!place) {
-    cache.set(imageId, place = load(imageId));
+    cache.set(imageId, place = load(imageId).catch((e: unknown) => { console.warn(`[deep] ${imageId}:`, e); return null; }));
     for (const old of cache.keys()) {
       if (cache.size <= KEEP) break;
       cache.delete(old);
@@ -111,47 +99,45 @@ function loading(imageId: string): Loading {
   return place;
 }
 
-/** Resolves once a place's strokes come out as well as they're going to right after it opens. */
-export const readyToPaint = async (imageId: string): Promise<void> => void await cache.get(imageId)?.even;
-
-function load(imageId: string): Loading {
+async function load(imageId: string): Promise<DeepData | null> {
   sendForPlaceFiles(imageId);
-  const get = (name: string) =>
-    readDepth(imageId, `${name}.f32`)
-      .then((b) => (b && b.byteLength === W * H * 4 ? new Float32Array(b) : null));
-  const panorama = PANORAMA_BY_ID.get(imageId), photo = panorama?.imageUrl;
-  const depth = DEPTH_VARIANT ? get(`distance-${DEPTH_VARIANT}`).then((d) => d ?? get('distance')) : get('distance');
-  const read = Promise.all([depth, loadPaintSurface(imageId, panorama?.width ?? 2 * W)]);
-  // the rough surfaces, and evened out a moment later (null: not, or it failed)
-  let evened: Promise<FoundSurfaces | null> = Promise.resolve(null);
-  const quick = depth.then((dist) => dist && new Promise<FoundSurfaces>((resolve) => {
-    let got = false;
-    const first = (rough: FoundSurfaces) => { got = true; resolve(rough); }, failed = () => { if (!got) resolve(roughSurfaces(dist)); return null; };
-    if (SMOOTH_SHEET) evened = surfacesOf({ dist, even: true }, first).catch(failed);
-    else surfacesOf({ dist }).then(first, failed);
-  }));
-
-  const soon = Promise.all([read, quick]).then(([[, surface], rough]): DeepData | null =>
-    rough && surface && { dist: rough.dist, surface, normals: rough.normals, metres: metresPerUnit(rough.dist), ruler: rough.ruler });
-  const even = soon.then(async (rough) => { const s = rough && await evened; return s ? { ...rough, normals: s.normals, sheetNormals: s.sheetNormals, steps: s.steps } : rough; });
-  let open = () => {};
-  const opened = new Promise<void>((r) => { open = r; });
-  const properly = async (): Promise<DeepData | null> => {
-    const rough = await even, [dist, surface] = await read;
-    await opened; // (seconds of work, for what the first strokes do without: not on the way there)
-    if (!rough || !dist || !surface) return null;
-    if (cache.get(imageId) !== place) return rough; // left
-    const proper = { photo: photo ? new URL(photo, location.href).href : null, width: SMALL_DEVICE ? W : 0, snap: SNAP, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } };
-    const found = await surfacesOf({ dist, proper }), metres = metresPerUnit(found.dist);
-    console.info(`[deep] ${imageId}: surfaces worked out in ${found.ms} ms (${found.snapped} depth px snapped to the photo's edges)`);
-    const detailed: DeepData | undefined = found.detailed && { dist: found.original!, surface, ...found.detailed, metres, ruler: found.ruler, photo: found.photo };
-    return { dist: found.dist, cursorDepth: found.original, surface, normals: found.normals, sheetNormals: found.sheetNormals, steps: found.steps, metres, ruler: found.ruler, detailed, busy: found.busy, photo: found.photo };
-  };
-  const place: Loading = { soon, even, full: even, open };
-  place.full = properly().catch((e: unknown) => { console.warn(`[deep] ${imageId}: only rough surfaces:`, e); return even; });
-  void place.full.then(() => { place.soon = place.even = place.full; }); // (the rough ones aren't needed again)
-  return place;
+  const [found, surface] = await Promise.all([surfacesOf(imageId), loadPaintSurface(imageId, PANORAMA_BY_ID.get(imageId)?.width ?? 2 * W)]);
+  if (!found || !surface) return null;
+  const { dist, original, normals, sheetNormals, steps, busy, ruler } = found, metres = metresPerUnit(dist);
+  const detailed: DeepData | undefined = found.detailed && { dist: original!, surface, ...found.detailed, metres, ruler };
+  return { dist, cursorDepth: original, surface, normals, sheetNormals, steps, metres, ruler, detailed, busy };
 }
+
+/** Its surfaces: worked out beforehand (deep/surfacesPack), or now from its depth, which takes a second or two. */
+async function surfacesOf(imageId: string): Promise<Surfaces | null> {
+  const packed = AS_PACKED && await inWorker<Surfaces>(surfacesPack(imageId).then((file) => file && { kind: 'unpack', file })).catch(() => null);
+  if (packed) return packed;
+  const dist = (DEPTH_VARIANT && await depthFile(imageId, `distance-${DEPTH_VARIANT}.f32`)) || await depthFile(imageId, 'distance.f32');
+  if (!dist) return null;
+  const found = await inWorker<Surfaces>({ kind: 'work out', dist, photo: photoUrl(imageId), snap: SNAP, rules: { clean: CLEAN_OBJECTS, sheet: SMOOTH_SHEET } });
+  console.info(`[deep] ${imageId}: surfaces worked out in ${found?.ms} ms`);
+  return found;
+}
+const depthFile = async (imageId: string, name: string): Promise<Float32Array | null> => {
+  const file = await bytes(inFolder(imageId, name));
+  return file?.byteLength === W * H * 4 ? new Float32Array(file) : null;
+};
+const photoUrl = (imageId: string): string | null => {
+  const url = PANORAMA_BY_ID.get(imageId)?.imageUrl;
+  return url ? new URL(url, location.href).href : null;
+};
+
+/** The photo's pixels, for the edges of finished strokes (DeepData.photo): once you're there. Strokes do without until then. */
+async function addPhoto(imageId: string, data: DeepData): Promise<void> {
+  const url = photoUrl(imageId);
+  if (data.photo || photosAsked.has(data) || !url) return;
+  photosAsked.add(data);
+  const photo = await inWorker<Photo>({ kind: 'photo', photo: url, width: SMALL_DEVICE ? W : 0 }).catch(() => null);
+  if (!photo) return;
+  data.photo = photo;
+  if (data.detailed) data.detailed.photo = photo;
+}
+const photosAsked = new WeakSet<DeepData>();
 
 /** The depth a stroke starting here paints on (see DeepData.detailed). */
 export function paintDepth(data: DeepData, u: number, v: number): DeepData {
@@ -427,6 +413,8 @@ export const CLEAN_OBJECTS = typeof location === 'undefined' || new URLSearchPar
 
 /** Experiments, to compare: ?sheet=0 (strokes unfold over every bump, as before). */
 export const SMOOTH_SHEET = CLEAN_OBJECTS && (typeof location === 'undefined' || new URLSearchParams(location.search).get('sheet') !== '0');
+/** What a surfaces.pack has in it: none of these experiments. */
+const AS_PACKED = SNAP && SMOOTH_SHEET && !DEPTH_VARIANT;
 export { cleanRims, computeNormals, depthSteps, groundRuler, metresPerUnit, sheetNormals } from './surfaces';
 /** Experiments, to compare: ?size2=0 (a stroke keeps half its on-screen size with distance, as before). */
 export const TRUE_SIZE = typeof location === 'undefined' || new URLSearchParams(location.search).get('size2') !== '0';

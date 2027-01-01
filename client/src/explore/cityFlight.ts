@@ -34,7 +34,7 @@ function flightTo(map: Map, { center: [lng, lat], zoom }: CityView, offset: [num
 /** Load the map on the way there (how long that will take, ms). `guess`: you're only pointing at it. */
 export function loadToCity(map: Map, view: CityView, offset: [number, number], guess = true): number {
   const { clientWidth: w, clientHeight: h } = map.getContainer(), { ms, looks } = flightTo(map, view, offset);
-  if (map.getPitch() < 1) loadAhead(tilesAlong(looks, { w, h }), guess); // (tilted, it sees more than this thinks)
+  if (map.getPitch() < 1) loadAhead(tilesAlong(looks, { w, h }), { guess }); // (tilted, it sees more than this thinks)
   return ms;
 }
 

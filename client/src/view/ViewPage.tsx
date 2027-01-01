@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFaviconPlace } from '../pool/favicon';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import 'mapillary-js/dist/mapillary.css';
-import './view.css';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseAt, type LookingAt } from '../../../shared/shareView';
 import type { DrawingOverlay } from '../drawing/DrawingOverlay';
-import { DEFAULT_PANORAMA, PANORAMA_BY_ID, placeByName, placePath, type Panorama } from '../pool/catalog';
+import { placeByName, placePath, type Panorama } from '../pool/catalog';
 import { showOwnDrawing } from '../pool/localPreview';
 import { recordVisit } from '../pool/visited';
 import { DARK_UI } from '../theme';
@@ -14,7 +12,7 @@ import { share, shareLink } from './share';
 import Toolbar from './Toolbar';
 import type { Tool } from './tools';
 import { useLoadingPicture } from './useLoadingPicture';
-import { canDive, getMapReady, leavePlace, lookedAt, onceMapDrawn, placeArrived, takeHandover } from '../explore/dive';
+import { canDive, getMapReady, leavePlace, lookedAt, onceMapDrawn, placeArrived, takeHandover } from '../explore/handover';
 import { useBrushSizes } from './useBrushSizes';
 import { usePanorama } from './usePanorama';
 import { usePointer } from './usePointer';
@@ -27,7 +25,7 @@ const LEAVE_MS = 650;
 const MAP_WAIT_MS = 1500;
 
 /** A place: its photo, everyone's drawings on it, and the tools to draw with. */
-function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | null; landed?: Promise<void> }) {
+function View({ panorama, at, landed, onUp }: { panorama: Panorama; at: LookingAt | null; landed?: Promise<void>; onUp(): void }) {
   const navigate = useNavigate();
   const container = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<Tool>('pencil');
@@ -42,13 +40,14 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
   const gone = useRef(false);
   // (not if you've left by then: that hid the map as it rose, and the page went dark)
   useEffect(() => { if (landed && (isLoaded || failed) && !gone.current) placeArrived(); }, [landed, isLoaded, failed]);
+  useEffect(() => { if (isLoaded) onUp(); }, [isLoaded, onUp]);
   const tutorial = useTutorial();
   const pointer = usePointer({
     container, viewer, overlay, tool,
     color: colors[tool === 'eraser' ? 'pencil' : tool],
     size: sizes[tool],
     onResize: steps => resize(tool, steps),
-    canDraw: isLoaded && tutorial.state !== 'shown',
+    canDraw: tutorial.state !== 'shown',
     onLookAround: tutorial.dismiss,
   });
 
@@ -118,7 +117,8 @@ function View({ panorama, at, landed }: { panorama: Panorama; at: LookingAt | nu
   );
 }
 
-export default function ViewPage() {
+/** `onUp`: its photo is up. */
+export default function ViewPage({ onUp }: { onUp(): void }) {
   const { place = '' } = useParams();
   const [params] = useSearchParams();
   const panorama = placeByName(place);
@@ -132,12 +132,5 @@ export default function ViewPage() {
   // the address stays simple: where a shared link looks was only needed to open it
   useEffect(() => { if (id && link !== null) window.history.replaceState(window.history.state, '', placePath(id)); }, [id, link]);
   if (!panorama) return <div className="panorama-unavailable"><h1>This place isn’t in the current collection.</h1><Link to="/">Explore places to draw</Link></div>;
-  return <View key={`${panorama.id} ${link}`} panorama={panorama} at={at} landed={dived?.landed} />;
-}
-
-/** Addresses from before (/view?imageId=ph-colosseum). */
-export function OldViewLink() {
-  const [params] = useSearchParams();
-  const id = params.get('imageId') || DEFAULT_PANORAMA.id, at = params.get('at');
-  return <Navigate replace to={PANORAMA_BY_ID.has(id) ? `${placePath(id)}${at ? `?at=${encodeURIComponent(at)}` : ''}` : `/${encodeURIComponent(id)}`} />;
+  return <View key={`${panorama.id} ${link}`} panorama={panorama} at={at} landed={dived?.landed} onUp={onUp} />;
 }

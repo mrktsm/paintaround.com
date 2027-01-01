@@ -62,8 +62,8 @@ export function usePanorama(container: RefObject<HTMLDivElement | null>, panoram
       });
       const photo = getPanoramaImageBuffer(panorama.imageUrl);
       const photoUp = uploadInStrips(v, photo, panorama.width);
-      // what it takes to draw here, right behind the photo (alongside, it held the photo up)
-      void photo.then(() => { if (!disposed) getPlaceReady(imageId); }, () => {});
+      // what it takes to draw here, along with the photo: a line drawn before it's in hangs in the air
+      getPlaceReady(imageId);
       redrawOnRestore(v);
       const o = new DrawingOverlay(el);
       viewer.current = v;

@@ -36,17 +36,20 @@ const loading = new Map<string, Wanted>();
 const busy = SERVERS.map(() => 0);
 /** Until when a flight is on. */
 let flying = 0;
-/** The levels of detail it rushes through. In Firefox every tile put up costs the page's thread a good part of a
- * millisecond, and the flight stuttered over them: there, those stay a level coarser, which at that speed can't be seen. */
+/** The levels of detail it rushes through, where those stay a level coarser, which at that speed can't be seen: on a
+ * slow line, and in Firefox (there every tile put up costs the page's thread a good part of a millisecond, and the
+ * flight stuttered over them). */
 let passing = new Set<number>();
 /** Tiles the map asked for of a level like that: theirs once the flight is over, if it's still waiting. */
 const held = new Set<() => void>();
-let wake: ReturnType<typeof setTimeout> | undefined;
+let wake: ReturnType<typeof setTimeout> | undefined, landing: ReturnType<typeof setTimeout> | undefined;
 
 /** How fast tiles have been coming in, bytes/ms, and since when they've been coming without a break. */
 let speed = Infinity, since = 0, got = 0;
-/** Slower than this (about 12 Mbit/s), a flight loads only its coarser tiles, and few at once: the place's photo is on the same line. */
-const SLOW = 1500, FEW = 2;
+/** Slower than this (about 12 Mbit/s), a flight does without the finest tiles of what it rushes through. And on the way
+ * into a place (`sharing`), whose photo is on the same line, it loads only the coarser ones, and few at once. */
+const SLOW = 1500, FEW = 1;
+let sharing = false;
 
 const levelOf = (tile: string) => Number(tile.slice(0, tile.indexOf('/')));
 /** Which server has a tile: always the same one, so the browser's own cache finds it again. */
@@ -54,18 +57,18 @@ const serverOf = (tile: string) => { const [, y, x] = tile.split('/').map(Number
 
 function next(): void {
   clearTimeout(wake);
-  const now = performance.now(), slow = speed < SLOW && now < flying;
+  const now = performance.now(), slow = sharing && speed < SLOW && now < flying, atOnce = slow ? FEW : AT_ONCE;
   let soon = Infinity;
   const left: Wanted[] = [];
   for (const w of queue.values()) {
-    if (!w.waiting.size && (w.until < now || (slow && w.rank > RANK.under))) { queue.delete(w.tile); continue; } // (too late for it)
+    if (!w.waiting.size && (w.until < now || (slow && w.rank > RANK.under && w.until < Infinity))) { queue.delete(w.tile); continue; } // (too late for it)
     const ready = w.rank < RANK.fine ? 0 : Math.max(flying, w.from + SETTLED_MS);
     if (ready > now) soon = Math.min(soon, ready); else left.push(w);
   }
   left.sort((a, b) => a.rank - b.rank || a.from - b.from);
   for (const w of left) {
     const s = serverOf(w.tile);
-    if (busy[s] >= (slow && !w.waiting.size ? FEW : AT_ONCE)) { if (busy.every((n) => n >= AT_ONCE)) break; continue; }
+    if (busy[s] >= atOnce) { if (busy.every((n) => n >= atOnce)) break; continue; }
     queue.delete(w.tile);
     void load(w, s);
   }
@@ -123,23 +126,30 @@ function tileFor(layer: Layer, tile: string, signal: AbortSignal): Promise<Array
 }
 
 /** Load what a flight will need: it sets off now, or soon (`guess`: you're only pointing at where it would go).
- * Instead of whatever the last one still needed. */
-export function loadAhead(needed: Needed[], guess = false): void {
+ * Instead of whatever the last one still needed. `place`: into a place, or out of it. */
+export function loadAhead(needed: Needed[], { guess = false, place = false } = {}): void {
   const now = performance.now();
+  if (guess && now < flying) return; // (there's a flight on)
   for (const w of queue.values()) if (w.waiting.size) w.until = Infinity; else if (w.until < Infinity) queue.delete(w.tile);
+  const slow = speed < SLOW, coarser = FIREFOX || slow;
+  sharing = place;
   let last = 0;
-  if (!guess) passing = new Set(FIREFOX ? needed.filter((t) => t.rank === RANK.fullInPassing).map((t) => levelOf(t.tile)) : []);
+  if (!guess) passing = new Set(coarser ? needed.filter((t) => t.rank === RANK.fullInPassing).map((t) => levelOf(t.tile)) : []);
   for (const { tile, from, until, rank } of needed) {
     last = Math.max(last, until);
-    if (FIREFOX && rank === RANK.fullInPassing) continue;
-    if (have.has(tile) || loading.has(tile) || (guess && rank > RANK.underInPassing)) continue;
+    if (coarser && rank === RANK.fullInPassing) continue;
+    if (have.has(tile) || loading.has(tile) || (guess && rank > (slow && place ? RANK.overview : RANK.underInPassing))) continue;
     const w = queue.get(tile) ?? { tile, rank: RANK.fine, from: 0, until: 0, waiting: new Set() };
     w.rank = Math.min(w.rank, rank);
     w.from = now + from;
     w.until = now + until + (guess ? 5000 : 0);
     queue.set(tile, w);
   }
-  if (!guess) flying = now + last;
+  if (!guess) {
+    flying = now + last;
+    clearTimeout(landing);
+    landing = setTimeout(flightOver, last); // (if nobody says so before)
+  }
   next();
 }
 /** The whole world, coarse (21 tiles, 0.2 MB): whatever a flight comes to first, there's something there. */
@@ -147,12 +157,13 @@ export const WORLD_LEVELS = 2;
 export function loadWorld(): void {
   for (let z = 0; z <= WORLD_LEVELS; z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** z; x++) {
     const tile = `${z}/${y}/${x}`;
-    if (!have.has(tile) && !loading.has(tile) && !queue.has(tile)) queue.set(tile, { tile, rank: RANK.underInPassing, from: 0, until: Infinity, waiting: new Set() });
+    if (!have.has(tile) && !loading.has(tile) && !queue.has(tile)) queue.set(tile, { tile, rank: RANK.overview, from: 0, until: Infinity, waiting: new Set() });
   }
   next();
 }
 /** It has landed, or was called off. */
 export function flightOver(): void {
+  clearTimeout(landing);
   flying = 0;
   for (const go of held) go();
   next();

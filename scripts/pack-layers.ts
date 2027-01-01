@@ -1,21 +1,22 @@
 /**
  * Makes the small files the site draws with from a place's 3D data, beside the originals, which stay as they are:
  *
- *  - distance.f32.pack: the depth (client/src/deep/packed.ts)
+ *  - surfaces.pack: its surfaces, worked out from the depth and the photo (client/src/deep/surfacesPack.ts)
  *  - light.pack: the light for paint (client/src/deep/lightPack.ts), from the surface map and opaque-clay2.png
  *    with its -tint.png, or else opaque.png
  *
- * Together about 2 MB instead of 24. Each is checked against the originals before it's put there.
+ * Together about 2 MB instead of 24. Each is checked against what it's made from before it's put there.
  *
- *   node scripts/pack-layers.ts <deep-layers dir> [place]   where missing, or older than an original
+ *   node scripts/pack-layers.ts <deep-layers dir> <photos dir> [place]   where missing, or older than an original
  */
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { BASE_H, BASE_W, baseMap, joinLight, LIGHT_PACK, splitLight } from '../client/src/deep/lightPack.ts';
-import { pack, packedName, rounded, unpack } from '../client/src/deep/packed.ts';
 import { SURFACE_H, SURFACE_W } from '../client/src/deep/surfaceSize.ts';
+import { photoForEdges, workOutSurfaces, type Surfaces } from '../client/src/deep/surfaces.ts';
+import { packSurfaces, SURFACES_PACK, unpackSurfaces } from '../client/src/deep/surfacesPack.ts';
 
 /** Each place's surface map: its file's name. */
 const materials: Record<string, { surface: string } | undefined> = JSON.parse(readFileSync(new URL('../client/src/data/paint-materials.json', import.meta.url), 'utf8'));
@@ -72,23 +73,41 @@ async function lightPackOf(place: string, dir: string): Promise<Uint8Array> {
   return file;
 }
 
-function depthPackOf(dir: string): Uint8Array {
-  const file = read(join(dir, 'distance.f32')), packed = gzip(pack(file));
-  if (!Buffer.from(unpack(gunzipSync(packed))).equals(Buffer.from(rounded(file)))) throw new Error('It is not the same after unpacking');
+async function surfacesPackOf(dir: string, photo: string): Promise<Uint8Array> {
+  const { data: rgb, info: { width: w, height: h } } = await sharp(photo).toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const edges = photoForEdges(rgb, w, h);
+  if (!edges) throw new Error(`The photo is ${w} x ${h}`);
+  const made = workOutSurfaces(new Float32Array(read(join(dir, 'distance.f32'))), edges, { clean: true, sheet: true });
+  const packed = gzip(packSurfaces(made)), back = unpackSurfaces(new Uint8Array(gunzipSync(packed)));
+  check(made, back);
+  if (made.detailed) check({ ...made.detailed, dist: made.original! }, { ...back.detailed!, dist: back.original! });
   return packed;
 }
+/** Are these as good as the same? A depth to a millimetre at 10 m; where surfaces end exactly; which way they
+ * face within half a degree, and a degree evened out, at 999 of 1000 points (not within 10 degrees of straight up or down, where neighbours are too close to tell). */
+function check(a: Pick<Surfaces, 'dist' | 'steps' | 'normals' | 'sheetNormals'>, b: typeof a): void {
+  if (a.dist.some((d, p) => Math.abs(b.dist[p] - d) > d * 1.3e-4)) throw new Error('The depth is off');
+  if (a.steps!.some((s, p) => s !== b.steps![p])) throw new Error("Where surfaces end isn't the same");
+  for (const [k, limit] of [['normals', 0.5], ['sheetNormals', 1]] as const) {
+    const [m, n] = [a[k]!, b[k]!], off: number[] = [];
+    for (let q = 28 * 1024 * 3; q < 484 * 1024 * 3; q += 3) if (a.dist[(Math.floor(q / 3 / 1024) * 2 + 1) * 2048 + ((q / 3) % 1024) * 2 + 1] > 0) off.push(Math.hypot(m[q] - n[q], m[q + 1] - n[q + 1], m[q + 2] - n[q + 2]) * 57.3);
+    const most = off.sort((x, y) => x - y)[Math.floor(off.length * 0.999)];
+    if (most > limit) throw new Error(`${k} are ${most.toFixed(1)} degrees off`);
+  }
+}
 
-const [dir, only] = process.argv.slice(2);
-if (!dir) { console.error('usage: node scripts/pack-layers.ts <deep-layers dir> [place]'); process.exit(1); }
+const [dir, photos, only] = process.argv.slice(2);
+if (!dir || !photos) { console.error('usage: node scripts/pack-layers.ts <deep-layers dir> <photos dir> [place]'); process.exit(1); }
 let files = 0, size = 0;
 for (const place of readdirSync(dir)) {
   const at = join(dir, place);
   if ((only && place !== only) || !existsSync(join(at, 'distance.f32'))) continue;
-  const made: [string, string[], () => Promise<Uint8Array>][] = [[packedName('distance.f32'), ['distance.f32'], async () => depthPackOf(at)]];
+  const photo = resolve(photos, `${place}.jpg`), made: [string, string[], () => Promise<Uint8Array>][] = [];
+  if (existsSync(photo)) made.push([SURFACES_PACK, ['distance.f32', photo], () => surfacesPackOf(at, photo)]);
   if (['opaque-clay2.png', 'opaque.png'].some((f) => existsSync(join(at, f)))) made.push([LIGHT_PACK, readdirSync(at).filter((f) => /^(surface.*\.f(16|32)|opaque(-clay2(-tint)?)?\.png)$/.test(f)), () => lightPackOf(place, at)]);
   for (const [name, from, make] of made) {
     const to = join(at, name);
-    if (existsSync(to) && from.every((f) => statSync(join(at, f)).mtimeMs <= statSync(to).mtimeMs)) continue;
+    if (existsSync(to) && from.every((f) => statSync(resolve(at, f)).mtimeMs <= statSync(to).mtimeMs)) continue;
     const file = await make().catch((e: Error) => { console.error(`${place}/${name}: not made. ${e.message}`); process.exitCode = 1; return null; });
     if (!file) continue; // (the site uses the originals there)
     writeFileSync(`${to}.new`, file);

@@ -5,7 +5,7 @@ import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
 import { flyToCity } from './cityFlight';
 import { dressMap, IS_SATELLITE, MAP_STYLE, sharpen } from './mapStyles';
 import { rightDragPan } from './rightDragPan';
-import { mapIsDrawn } from './dive';
+import { mapIsDrawn } from './handover';
 import { diveStage } from './diveStage';
 import { PhotoPins } from './PhotoPins';
 import { loadWorld } from './satellite';

@@ -19,6 +19,8 @@ import { getPlaceReady } from '../deep/surfaceDecal';
 import { track } from '../telemetry';
 import { DivePhoto, type PaintTile } from './divePhoto';
 import { diveStage } from './diveStage';
+import { canDive, handOver, setMapKept, takeBackFrom } from './handover';
+import { HEADINGS } from './headings';
 import { groundAround, HANDOVER_M, looksAlong, mix, pathInto, smoothstep, STREET_M, TILT_M, unwrap, type Path, type Pose } from './divePath';
 import { EYE, type Shell } from './diveShell';
 import type { DiveJob, DiveResult } from './diveWorker';
@@ -26,10 +28,6 @@ import { showExtras } from './mapExtras';
 import { flightOver, loadAhead } from './satellite';
 import { tilesAlong } from './tilePlan';
 
-const KEY = 'paintaround-dive';
-const flag = new URLSearchParams(location.search).get('dive');
-if (flag !== null) { try { localStorage.setItem(KEY, flag === '0' ? '0' : '1'); } catch { /* private mode */ } }
-const ON = (() => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } })();
 /** ?face=start: the dive turns (while it's still the map) to land on the place's starting view, the
  * one its card shows; ?face=map (the default): it lands facing the way the map faces. Remembered. */
 const FACE_KEY = 'paintaround-dive-face';
@@ -37,164 +35,7 @@ const face = new URLSearchParams(location.search).get('face');
 if (face === 'start' || face === 'map') { try { localStorage.setItem(FACE_KEY, face); } catch { /* private mode */ } }
 const FACE_START = (() => { try { return localStorage.getItem(FACE_KEY) === 'start'; } catch { return false; } })();
 
-/** compass bearing of each photo's middle, degrees. Seven Palermo places lined up by eye; the rest
- * worked out (Dec 2026) from the streets' direction in the satellite picture
- * against the photo's ground seen from above (to a half turn), the side picked by the sun where the
- * photo's light shows it (its time and place give the sun's bearing), else by the ground's match;
- * indoors only the walls' direction matters (the building hides the room). */
-const HEADINGS: Record<string, number> = {
-  'commons-40204019': 106,
-  'commons-marche-butte': 196,
-  'ph-abandoned_bakery': 136,
-  'ph-abandoned_games_room_01': 0,
-  'ph-abandoned_games_room_02': 28,
-  'ph-abandoned_garage': 76,
-  'ph-abandoned_hall_01': 12,
-  'ph-abandoned_workshop': 146,
-  'ph-adams_place_bridge': 142,
-  'ph-bellapais_abbey_ruins': 158,
-  'ph-birbeck_street_underpass': 126,
-  'ph-blaubeuren_church_square': 290,
-  'ph-bloem_olive_house': 32,
-  'ph-braustuble_alley': 222,
-  'ph-bush_restaurant': 150,
-  'ph-castle_zavelstein_cellar': 106,
-  'ph-church_museum': 0,
-  'ph-cobblestone_parish_road': 102,
-  'ph-cobblestone_street_night': 222,
-  'ph-colosseum': 128,
-  'ph-concrete_tunnel': 64,
-  'ph-concrete_tunnel_02': 70,
-  'ph-debris_basement_corridor': 158,
-  'ph-drachenfels_cellar': 46,
-  'ph-dresden_station_night': 96,
-  'ph-evening_museum_courtyard': 204,
-  'ph-floral_tent': 86,
-  'ph-georgentor': 150,
-  'ph-glass_passage': 206,
-  'ph-graffiti_shelter': 84,
-  'ph-hamburg_hbf': 72,
-  'ph-historic_cloister_passage': 122,
-  'ph-industrial_wooden_attic': 64,
-  'ph-large_corridor': 62,
-  'ph-leadenhall_market': 12,
-  'ph-little_paris_under_tower': 226,
-  'ph-medieval_cafe': 216,
-  'ph-metro_noord': 48,
-  'ph-metro_vijzelgracht': 168,
-  'ph-mirrored_hall': 34,
-  'ph-missile_launch_facility_01': 46,
-  'ph-modern_buildings_2': 326,
-  'ph-monkstown_castle': 304,
-  'ph-moon_lab': 102,
-  'ph-mosaic_tunnel': 126,
-  'ph-mutianyu': 52,
-  'ph-old_apartments_walkway': 12,
-  'ph-old_depot': 70,
-  'ph-old_hall': 98,
-  'ph-old_room': 42,
-  'ph-outdoor_chapel': 98,
-  'ph-palermo_sidewalk': 325,
-  'ph-palermo_square': 95,
-  'ph-paul_lobe_haus': 114,
-  'ph-penguin_museum': 20,
-  'ph-pergola_walkway': 296,
-  'ph-phone_shop': 154,
-  'ph-piazza_bologni': 5,
-  'ph-pillars': 56,
-  'ph-portland_landing_pad': 91,
-  'ph-pretville_cinema': 172,
-  'ph-quadrangle_cloudy': 110,
-  'ph-quadrangle_sunny': 130,
-  'ph-quattro_canti': 190,
-  'ph-qwantani_patio': 6,
-  'ph-red_wall': 44,
-  'ph-reinforced_concrete_01': 144,
-  'ph-reinforced_concrete_02': 154,
-  'ph-roofless_ruins': 274,
-  'ph-rostock_laage_airport': 40,
-  'ph-san_giuseppe_bridge': 142,
-  'ph-schadowplatz': 0,
-  'ph-sepulchral_chapel_basement': 150,
-  'ph-sepulchral_chapel_rotunda': 156,
-  'ph-short_tunnel': 30,
-  'ph-smelting_tower_interior': 62,
-  'ph-solitude_interior': 90,
-  'ph-st_fagans_interior': 142,
-  'ph-stone_alley': 228,
-  'ph-stone_alley_02': 145,
-  'ph-stone_alley_03': 200,
-  'ph-subway_entrance': 74,
-  'ph-teufelsberg_ground_1': 262,
-  'ph-teufelsberg_inner': 76,
-  'ph-teufelsberg_lookout': 356,
-  'ph-teutonic_castle_moat': 138,
-  'ph-trekker_monument': 0,
-  'ph-urban_alley_01': 345,
-  'ph-urban_street_01': 234,
-  'ph-ushaka_sea_world_aquarium': 92,
-  'ph-vatican_road': 218,
-  'ph-venetian_crossroads': 146,
-  'ph-vestibule': 50,
-  'ph-vignaioli': 284,
-  'ph-voortrekker_interior': 56,
-  'ph-warm_restaurant_night': 0,
-  'ph-winter_evening': 130,
-  'ph-wooden_lounge': 36,
-  'ph-zavelstein': 328,
-  'ph-zwartkops_pit': 90,
-};
-
-export const canDive = (id: string): boolean => ON && id in HEADINGS;
-
 export interface DivePlace { id: string; lng: number; lat: number; imageUrl: string; previewUrl?: string; thumbnailView?: { u: number } }
-
-// ── handing over between the map and the place ──
-
-/** the place opens just before the dive lands (its controls come in as it does): where it'll be
- * looking, and when it has landed (the place's photo only shows then, over the landing) */
-let handover: { id: string; at: LookingAt; landed: Promise<void> } | null = null;
-/** the map stays on show, under the place, until its photo is up */
-let mapKept = false;
-const keptListeners = new Set<() => void>();
-const setMapKept = (on: boolean) => { if (on !== mapKept) { mapKept = on; keptListeners.forEach(l => l()); } };
-export const mapKeptUnderPlace = (): boolean => mapKept;
-export function onMapKeptChange(listener: () => void): () => void { keptListeners.add(listener); return () => keptListeners.delete(listener); }
-/** the place's photo is up: the map can go */
-export function placeArrived(): void { leaving = undefined; setMapKept(false); }
-/** the place you're leaving right now (the map may only be made now, if you came by a link: it opens there) */
-export const leavingPlace = (): string | undefined => leaving;
-let leaving: string | undefined;
-/** Resolves once the map has been drawn: opened by a link, a place has none under it yet. */
-let mapDrawn: () => void = () => {};
-const drawn = new Promise<void>(r => { mapDrawn = r; });
-export const onceMapDrawn = (): Promise<void> => drawn;
-export const mapIsDrawn = (): void => mapDrawn();
-/** Have the map there, under the place, for when you leave it (it's made then, if you came by a link). */
-export function getMapReady(id: string): void { leaving = id; setMapKept(true); }
-let backFrom: { id: string; at: LookingAt } | null = null;
-/** the place opening from a dive: where it landed looking, and that last frame (shown until the photo's up) */
-export function takeHandover(id: string | undefined): { at: LookingAt; landed: Promise<void> } | null {
-  const h = handover?.id === id ? handover : null;
-  handover = null;
-  return h;
-}
-/** leaving a place you dived into: the map comes back under it (drawn at where you're looking) and
- * starts rising at once, while the place's controls are still on show (they go a moment later) */
-export function leavePlace(id: string, at: LookingAt | null): void {
-  lookedAt(id, at);
-  getMapReady(id);
-  riseListeners.forEach(l => l());
-}
-/** where you were looking in a place as you left it (null: its photo wasn't up yet) */
-export function lookedAt(id: string, at: LookingAt | null): void { backFrom = at && { id, at }; }
-const riseListeners = new Set<() => void>();
-export function onLeavePlace(listener: () => void): () => void { riseListeners.add(listener); return () => riseListeners.delete(listener); }
-function takeBackFrom(id: string): LookingAt | null {
-  const b = backFrom?.id === id ? backFrom.at : null;
-  backFrom = null;
-  return b;
-}
 
 // ── the dive's measures ──
 
@@ -276,7 +117,7 @@ function wayInto(map: maplibregl.Map, place: DivePlace, hurry?: () => number): R
 /** load the satellite picture for (this part of) a path before the camera gets there */
 function loadAlong(map: maplibregl.Map, path: Path, from: number, to: number, ms: number, easing: (t: number) => number, guess = false): void {
   const { clientWidth: w, clientHeight: h } = map.getContainer();
-  loadAhead(tilesAlong(looksAlong(path, from, to, ms, easing, map.getVerticalFieldOfView()), { w, h }), guess);
+  loadAhead(tilesAlong(looksAlong(path, from, to, ms, easing, map.getVerticalFieldOfView()), { w, h }), { guess, place: true });
 }
 /** you're pointing at a place: the map you'd fall through on the way there starts loading */
 export function aimAt(map: maplibregl.Map, place: DivePlace): void {
@@ -572,7 +413,7 @@ export function startDive(map: maplibregl.Map, place: DivePlace): Dive {
       const open = () => {
         if (opened) return;
         opened = true;
-        handover = { id: place.id, at: toAt(p0.at(1), START_ZOOM), landed: landedP };
+        handOver({ id: place.id, at: toAt(p0.at(1), START_ZOOM), landed: landedP });
         setMapKept(true);
         onPlace?.();
       };

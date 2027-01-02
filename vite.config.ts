@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { existsSync, readFileSync } from 'node:fs'
 
@@ -15,10 +15,27 @@ function isHere(url: string): boolean {
 }
 const fromSite = { target: 'https://paintaround.com', changeOrigin: true, bypass: (req: { url?: string }) => (isHere(req.url ?? '') ? req.url : undefined) }
 
+/** Tells index.html which files the map's part of the app is made of, and the places': it sends for the one in the
+ * address at once. (Nothing in development.) */
+const pageParts: Plugin = {
+  name: 'page-parts',
+  transformIndexHtml: {
+    order: 'post',
+    handler(html, { bundle }) {
+      const chunks = Object.values(bundle ?? {}).filter((c) => c.type === 'chunk'), entry = chunks.find((c) => c.isEntry)
+      const files = (page: string) => {
+        const chunk = chunks.find((c) => c.facadeModuleId?.endsWith(page))
+        return chunk ? [chunk.fileName, ...chunk.imports.filter((f) => f !== entry?.fileName), ...chunk.viteMetadata?.importedCss ?? []] : []
+      }
+      return html.replace('/* PARTS */ {}', JSON.stringify({ map: files('/explore/ExplorePage.tsx'), place: files('/view/ViewPage.tsx') }))
+    },
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   root: 'client',
-  plugins: [react()],
+  plugins: [react(), pageParts],
   build: { outDir: '../dist', emptyOutDir: true },
   server: {
     fs: { allow: ['..'] }, // shared/

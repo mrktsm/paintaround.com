@@ -25,12 +25,14 @@ interface Props {
   scroll: RefObject<HTMLDivElement | null>;
   body: RefObject<HTMLDivElement | null>;
   onCity(city: string): void;
+  /** You're pointing at this one in the menu. */
+  onAimCity(city: string): void;
   onOpen(place: Place): void;
   onToggle(open: boolean): void;
 }
 
 /** Desktop: a slim rail and a panel with a city's places, or search. */
-export default function SidePanel({ city, visited, search, open, root, side, scroll, body, onCity, onOpen, onToggle }: Props) {
+export default function SidePanel({ city, visited, search, open, root, side, scroll, body, onCity, onAimCity, onOpen, onToggle }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [section, setSection] = useState<Section>('explore');
   const [scrolled, setScrolled] = useState(false);
@@ -104,7 +106,7 @@ export default function SidePanel({ city, visited, search, open, root, side, scr
                   <ChevronDown />
                 </button>
                 {cityMenu && cityButton && root.current && (
-                  <CityMenu anchor={cityButton} container={root.current} options={CITY_OPTIONS} current={city} onPick={c => { setCityMenu(false); onCity(c); }} onClose={() => setCityMenu(false)} />
+                  <CityMenu anchor={cityButton} container={root.current} options={CITY_OPTIONS} current={city} onPick={c => { setCityMenu(false); onCity(c); }} onAim={onAimCity} onClose={() => setCityMenu(false)} />
                 )}
               </div>
             )}

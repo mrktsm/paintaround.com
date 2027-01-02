@@ -1,68 +1,51 @@
 /**
- * Reading a place's two big files, its depth and its light: packed (deep/packed) where they have been,
- * else as they are. Can be sent for ahead of time: while you dive to a place, they come with you.
+ * Reading a place's 3D files: its surfaces (deep/surfacesPack) and its light for paint (deep/lightPack), 2 MB in
+ * all. They can be sent for ahead of time: while you dive to a place, they come with you.
  */
 import materialData from '../data/paint-materials.json';
-import { packedName, unpack } from './packed';
+import { LIGHT_PACK } from './lightPack';
+import { SURFACES_PACK } from './surfacesPack';
 
 /** Each place's light: the name of its file (versioned), where it has one of its own. */
 export const materials: Record<string, { surface: string } | undefined> = materialData;
-const inFolder = (imageId: string, file: string) => `/deep-layers/${encodeURIComponent(imageId)}/${file}`;
+export const inFolder = (imageId: string, file: string): string => `/deep-layers/${encodeURIComponent(imageId)}/${file}`;
 
-/** Packed files sent for ahead of time, by the file's address: only their bytes, unpacked when they're wanted. */
+/** Files sent for ahead of time, by their address: only their bytes, unpacked when they're wanted. */
 const coming = new Map<string, Promise<ArrayBuffer | null>>();
 const KEEP = 4; // two places' worth
-const sentFor = new Set<string>();
 
 const canUnpack = typeof DecompressionStream !== 'undefined';
 
 /** The bytes, or null where there's no such file (the dev server answers a missing one with the page). */
-async function bytes(url: string, priority: RequestPriority = 'auto'): Promise<ArrayBuffer | null> {
+export async function bytes(url: string, priority: RequestPriority = 'auto'): Promise<ArrayBuffer | null> {
   try {
     const r = await fetch(url, { priority });
     return r.ok && !r.headers.get('content-type')?.includes('html') ? await r.arrayBuffer() : null;
   } catch { return null; }
 }
 
-/** What the paint's relief is made from (reliefWork.ts), once the depth and light are in. */
-const FOR_RELIEF = ['opaque-clay2.png', 'opaque-clay2-tint.png', 'material.png', 'albedo.jpg'];
-
-/** Send for a place's files, behind whatever else is loading. */
+/** Send for a place's files, behind whatever else is loading. The surfaces first: a line can't do without them,
+ * and there's some work on them once they're here, which the light can come during. */
 export function sendForPlaceFiles(imageId: string): void {
-  if (!canUnpack || sentFor.has(imageId)) return;
-  sentFor.add(imageId);
-  for (const file of ['distance.f32', materials[imageId]?.surface ?? 'surface.f32']) {
-    const url = inFolder(imageId, file);
-    if (!coming.has(url)) coming.set(url, bytes(packedName(url), 'low'));
-  }
+  const surfaces = inFolder(imageId, SURFACES_PACK), light = inFolder(imageId, LIGHT_PACK);
+  if (!canUnpack || coming.has(surfaces) || coming.has(light)) return;
+  const first = bytes(surfaces, 'low');
+  coming.set(surfaces, first);
+  coming.set(light, first.then(() => bytes(light, 'low')));
   while (coming.size > KEEP) coming.delete(coming.keys().next().value!);
-  // (small ones: just so the browser has them)
-  for (const file of FOR_RELIEF) void bytes(inFolder(imageId, file), 'low');
 }
 
-/** One of a place's files, unpacked. `here`: on this thread (when it's a worker's already). */
-export async function readPlaceFile(url: string, here = false): Promise<ArrayBuffer | null> {
-  if (canUnpack) {
-    const packed = await (coming.get(url) ?? bytes(packedName(url)));
-    coming.delete(url);
-    sentFor.delete(url.split('/').at(-2)!);
-    const file = packed && await (here ? gunzip(packed).catch(() => null) : inWorker(packed));
-    if (file) return file;
-  }
-  return bytes(url);
+/** A packed file's bytes, sent for already or not (null: there's none, or this browser can't unpack it). */
+async function packedFile(url: string): Promise<ArrayBuffer | null> {
+  if (!canUnpack) return null;
+  const file = await (coming.get(url) ?? bytes(url));
+  coming.delete(url);
+  return file;
 }
+export const surfacesPack = (imageId: string): Promise<ArrayBuffer | null> => packedFile(inFolder(imageId, SURFACES_PACK));
+export const lightPack = (imageId: string): Promise<ArrayBuffer | null> => packedFile(inFolder(imageId, LIGHT_PACK));
 
-export async function gunzip(packed: ArrayBuffer): Promise<ArrayBuffer> {
-  const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return unpack(new Uint8Array(await new Response(stream).arrayBuffer()));
-}
-
-function inWorker(packed: ArrayBuffer): Promise<ArrayBuffer | null> {
-  return new Promise((resolve) => {
-    const worker = new Worker(new URL('./unpackWorker.ts', import.meta.url), { type: 'module' });
-    const done = (file: ArrayBuffer | null) => { worker.terminate(); resolve(file); };
-    worker.onmessage = (e: MessageEvent<ArrayBuffer | null>) => done(e.data);
-    worker.onerror = () => done(null);
-    worker.postMessage(packed); // (copied: a small one, and it's needed again if the worker can't start)
-  });
+export async function gunzipped(file: ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([file as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }

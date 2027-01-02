@@ -1,11 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { mapKeptUnderPlace, onMapKeptChange } from './explore/dive'
+import { mapKeptUnderPlace, onceMapDrawn, onMapKeptChange } from './explore/handover'
 import { Routes, Route, useLocation } from 'react-router-dom'
-import ViewPage, { OldViewLink } from './view/ViewPage.tsx' // before Explore: the order of their CSS matters
+import { later } from './later'
+import 'mapillary-js/dist/mapillary.css' // the place's before the map's (which comes with it): their order matters
+import './view/view.css'
+import OldViewLink from './view/OldViewLink.tsx'
 import PrivacyPolicy from './legal/PrivacyPolicy.tsx'
 import Terms from './legal/Terms.tsx'
-import ExplorePage from './explore/ExplorePage.tsx'
 import { placeByName } from './pool/catalog'
+import { startTelemetry } from './telemetry'
+
+// The map and the places each need a big library the other doesn't: the one in the address comes first
+// (index.html sends for it), the rest once that's up.
+const ViewPage = later(() => import('./view/ViewPage.tsx'));
+const ExplorePage = later(() => import('./explore/ExplorePage.tsx'));
+
+let others: ReturnType<typeof setTimeout> | undefined;
+/** (A moment later: right now the first line is drawn, or a dive begins.) */
+function pageUp(): void {
+  others ??= setTimeout(() => {
+    startTelemetry();
+    for (const page of [ViewPage, ExplorePage]) void page.load().catch(() => {}); // (asked for again when it's needed)
+  }, 1000);
+}
+void onceMapDrawn().then(pageUp);
 
 const onMap = (path: string) => path === '/' || path === '/explore';
 
@@ -46,7 +64,7 @@ export default function Pages() {
         <Route path="/terms" element={<Terms />} />
         <Route path="/explore" element={null} />
         <Route path="/view" element={<OldViewLink />} />
-        <Route path="/:place" element={<ViewPage />} />
+        <Route path="/:place" element={<ViewPage onUp={pageUp} />} />
       </Routes>
     </>
   )

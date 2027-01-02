@@ -83,8 +83,8 @@ try {
       window.__clock = (step) => { fake = step === null ? null : (fake ?? real()) + step; };
       Math.random = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     });
-    // painted only once the place's relief (how paint meets its surfaces) is ready, as a person would see it
-    const relief = page.waitForEvent('console', { predicate: (m) => /paint relief (ready|unavailable)/.test(m.text()), timeout: 120000 });
+    // painted only once the place's surfaces are worked out properly, as someone who looks around first would
+    const surfaces = page.waitForEvent('console', { predicate: (m) => /surfaces worked out|only rough surfaces|no deep data/.test(m.text()), timeout: 120000 });
     await page.goto(`http://localhost:${WEB}/`, { waitUntil: 'domcontentloaded' });
     await page.evaluate((k) => {
       localStorage.setItem('tutorialSeen', '1');
@@ -93,7 +93,7 @@ try {
     }, scene.sizes ?? 0);
     await page.goto(`http://localhost:${WEB}/${scene.place}?at=${scene.at}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForSelector('.pen-btn.marker', { timeout: 90000 });
-    await relief;
+    await surfaces;
     await page.waitForTimeout(2000); // the photo settled
     await page.evaluate(() => window.__seed(0x2f6b9c1d));
     // strokes go under the toolbar: let them through

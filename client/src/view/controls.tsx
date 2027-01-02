@@ -83,8 +83,9 @@ function CheckIcon() {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
 }
 
-/** Share what you're looking at, and leave. `onShare` says whether the link was copied. */
-export function ViewActions({ canShare, onShare, onDone }: { canShare: boolean; onShare(): Promise<boolean>; onDone(): void }) {
+/** Share what you're looking at, and leave. `onShare` says whether the link was copied; `onNearDone`: the
+ * pointer is on the button already. */
+export function ViewActions({ canShare, onShare, onDone, onNearDone }: { canShare: boolean; onShare(): Promise<boolean>; onDone(): void; onNearDone(): void }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -101,7 +102,7 @@ export function ViewActions({ canShare, onShare, onDone }: { canShare: boolean; 
           <span aria-live="polite">{copied ? 'Copied' : 'Share'}</span>
         </span>
       </button>
-      <button className="view-action view-close" aria-label="Close" title="Close" onClick={onDone} style={GLASS}><CloseIcon /></button>
+      <button className="view-action view-close" aria-label="Close" title="Close" onPointerEnter={onNearDone} onClick={onDone} style={GLASS}><CloseIcon /></button>
     </div>
   );
 }

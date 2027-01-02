@@ -11,7 +11,7 @@ ledges, steps and big shadows follow the shape and stay; windows, joints and gra
 The fit blurs cast shadows' edges; sharpen_shadows puts them back where the map has them.
 
 opaque.png: 8-bit grey, 2048x1024, log(surface map luminance / opaque light) as 128 + 63.5 x,
-clamped to +-2. The client divides it out of the surface map for opaque tools (ToolRelief.texture).
+clamped to +-2. The client divides it out of the surface map (client/src/deep/paintLight.ts, `pattern`).
 
 Then dark materials come out of the light (not_dark_material): the fit still read black railings,
 bollards and a graffiti tag's outlines as shadow, and opaque paint over them showed them through.

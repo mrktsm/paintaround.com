@@ -1,12 +1,13 @@
-import { readPlaceFile } from './placeFiles';
+import { bytes } from './placeFiles';
+import { SURFACE_H, SURFACE_W } from './surfaceSize';
+
+export { SURFACE_H, SURFACE_W } from './surfaceSize';
 
 /**
  * A place's light for paint: linear RGB, SURFACE_W x SURFACE_H x 3. Half floats, as the batch-built
  * files have them (unpacked, it was the biggest thing a place kept in memory), or the older exports' floats.
  */
 export type LightMap = Uint16Array | Float32Array;
-export const SURFACE_W = 2048;
-export const SURFACE_H = 1024;
 const PIXELS = SURFACE_W * SURFACE_H;
 
 /** half-float -> float lookup (all 65536 bit patterns) for .f16 paint materials */
@@ -23,20 +24,11 @@ export function halfTable(): Float32Array {
   return HALF;
 }
 
-/** A light map's values as floats, for what can't take half floats. */
-export function unpacked(map: LightMap): Float32Array {
-  if (map instanceof Float32Array) return map;
-  const table = halfTable(), out = new Float32Array(map.length);
-  for (let i = 0; i < map.length; i++) out[i] = table[map[i]];
-  return out;
-}
-
 /** Files may be grey float32 (one value per pixel, the older exports), RGB float32,
- * or RGB float16 (the batch-built materials, half the download); grey ones become RGB.
- * `here`: unpacked on this thread (see readPlaceFile). */
-export async function readLight(url: string, here = false): Promise<LightMap | null> {
+ * or RGB float16 (the batch-built materials, half the download); grey ones become RGB. */
+export async function readLight(url: string): Promise<LightMap | null> {
   try {
-    const buffer = await readPlaceFile(url, here);
+    const buffer = await bytes(url);
     if (!buffer) return null;
     if (buffer.byteLength === PIXELS * 6) {
       const half = new Uint16Array(buffer);

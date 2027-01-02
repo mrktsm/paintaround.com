@@ -19,7 +19,7 @@
  */
 import { TRUE_SIZE, type DeepData } from './surfaceDecal';
 import { logReal, metresPerUnit } from './surfaces';
-import { BODY_R, bodyFade, farness, PHOTO_SOFT, SOFT_TAPS, hazeAt, paintBody, paintMeetsSurface, patternAt, pixelNoise, PAINT_GRAIN, SMOOTH_EDGE, EDGE_SIGMA, EDGE_LO, EDGE_HI, PHOTO_EDGE, PHOTO_EDGE_MIN, PHOTO_EDGE_FULL, sampleRelief, sampleSurface, paintReflectance, tintLight, type Relief, type ToolRelief, type LightMap } from './paintSurface';
+import { BODY_R, bodyFade, farness, PHOTO_SOFT, SOFT_TAPS, paintBody, patternAt, pixelNoise, PAINT_GRAIN, SMOOTH_EDGE, EDGE_SIGMA, EDGE_LO, EDGE_HI, PHOTO_EDGE, PHOTO_EDGE_MIN, PHOTO_EDGE_FULL, sampleSurface, paintReflectance, tintLight, type LightMap, type PaintLight } from './paintSurface';
 
 const W = 2048;
 /** Quadrants around a pixel (bits: 1 up-left, 2 down-left, 4 up-right, 8 down-right); on an axis, both beside it. */
@@ -81,7 +81,7 @@ interface Baking {
   src: ImageData;
   rect: { x0: number; y0: number; w: number; h: number };
   surface: LightMap | null;
-  relief: { map: Relief; tool: ToolRelief } | null;
+  light: PaintLight | null;
   ss: number;
   fill: Fill | null;
   holes: boolean; // the seams are done, this is the holes' turn
@@ -90,7 +90,6 @@ interface Baking {
   r0: number; c0: number; pw: number; ph: number; // what it covers, in region px
   paint: PaintCount | null;
   shade: Float32Array;
-  rs: Float32Array;
 }
 
 export class GeodesicMap {
@@ -942,11 +941,11 @@ export class GeodesicMap {
     src: ImageData, // the tool drawing for `rect` only (top-left = rect.x0, rect.y0)
     rect: { x0: number; y0: number; w: number; h: number },
     surface: LightMap | null,
-    /** paint sitting in the wall (see paintSurface): the surface's relief, and the tool's */
-    relief: { map: Relief; tool: ToolRelief } | null = null,
+    /** the light opaque paint is in there, once it's known */
+    light: PaintLight | null = null,
     ss = 2,
   ): BakedPiece | null {
-    this.startBake(src, rect, surface, relief, ss);
+    this.startBake(src, rect, surface, light, ss);
     this.bakeSome();
     return this.baked;
   }
@@ -956,11 +955,11 @@ export class GeodesicMap {
   baked: BakedPiece | null = null;
 
   /** Bake it bit by bit instead: call bakeSome until it's done. Nothing may be painted on it any more. */
-  startBake(src: ImageData, rect: Baking['rect'], surface: LightMap | null, relief: Baking['relief'] = null, ss = 2): void {
+  startBake(src: ImageData, rect: Baking['rect'], surface: LightMap | null, light: PaintLight | null = null, ss = 2): void {
     this.baked = null;
     this.baking = {
-      src, rect, surface, relief, ss, fill: this.startFill(this.paintBox, GeodesicMap.SEAM), holes: false,
-      img: null, row: 0, r0: 0, c0: 0, pw: 0, ph: 0, paint: null, shade: new Float32Array(3), rs: new Float32Array(4),
+      src, rect, surface, light, ss, fill: this.startFill(this.paintBox, GeodesicMap.SEAM), holes: false,
+      img: null, row: 0, r0: 0, c0: 0, pw: 0, ph: 0, paint: null, shade: new Float32Array(3),
     };
   }
 
@@ -1017,7 +1016,7 @@ export class GeodesicMap {
 
   /** One row of the picture. */
   private bakeRow(b: Baking, img: ImageData, oy: number): void {
-    const { src, surface, relief, ss, r0, c0, shade, rs } = b, { x0, y0 } = b.rect, paint = b.paint!;
+    const { src, surface, light, ss, r0, c0, shade } = b, { x0, y0 } = b.rect, paint = b.paint!;
     const ow = img.width, o = img.data, sd = src.data, SW = src.width, SH = src.height;
     const ry = r0 + (oy + 0.5) / ss - 0.5;
     const rb = Math.floor(ry), fy = ry - rb;
@@ -1108,38 +1107,25 @@ export class GeodesicMap {
       }
       if (ca < 0.5) continue;
       let R = cr / ca, G = cg / ca, B = cbb / ca;
-      let cover = 1;
       if (surface) {
         // region px (rx, ry) has its centre at panorama px (j0 + rx + 0.5, i0 + ry + 0.5)
         const u = (this.j0 + rx + 0.5) / W, v = (this.i0 + ry + 0.5) / H;
         sampleSurface(surface, u, v, shade);
-        let k = 1, sheen = 0;
-        if (relief) {
-          sampleRelief(relief.map, u, v, rs);
-          const m = paintMeetsSurface(rs[0], rs[1], rs[2], rs[3], ca / 255, relief.tool);
-          cover = m.cover;
-          sheen = m.sheen;
-          // opaque paint hides the surface's own pattern, keeping its light (ToolRelief.texture)
-          const hide = patternAt(relief.map, u, v) ** (relief.tool.texture - 1);
+        let k = 1;
+        if (light) {
+          // opaque paint hides the surface's own pattern, keeping its light
+          const hide = 1 / patternAt(light, u, v);
           shade[0] *= hide; shade[1] *= hide; shade[2] *= hide;
-          tintLight(relief.map, u, v, shade, 1 - relief.tool.texture);
-          k = m.k * (1 + PAINT_GRAIN * pixelNoise(Math.floor(u * relief.map.w) % relief.map.w, Math.min(relief.map.h - 1, Math.floor(v * relief.map.h))));
-          if (relief.tool.body > 0) {
-            k *= paintBody(coverageAt(sd, SW, SH, dx, dy - BODY_R), coverageAt(sd, SW, SH, dx, dy + BODY_R), coverageAt(sd, SW, SH, dx - BODY_R, dy), coverageAt(sd, SW, SH, dx + BODY_R, dy), relief.tool.body * bodyFade(away) * (1 - far));
-          }
+          tintLight(light, u, v, shade);
+          k = 1 + PAINT_GRAIN * pixelNoise(Math.floor(u * light.w) % light.w, Math.min(light.h - 1, Math.floor(v * light.h)));
+          k *= paintBody(coverageAt(sd, SW, SH, dx, dy - BODY_R), coverageAt(sd, SW, SH, dx, dy + BODY_R), coverageAt(sd, SW, SH, dx - BODY_R, dy), coverageAt(sd, SW, SH, dx + BODY_R, dy), bodyFade(away) * (1 - far));
         }
-        let lr = (lin8(R) * k + sheen) * shade[0], lg = (lin8(G) * k + sheen) * shade[1], lb = (lin8(B) * k + sheen) * shade[2];
-        if (relief?.map.haze) {
-          // the air between: far paint fades towards the sky's colour at the horizon (the shader does the same)
-          const h = hazeAt(relief.map, u, v), c = relief.map.haze.color;
-          lr = lr * (1 - h) + c[0] * h; lg = lg * (1 - h) + c[1] * h; lb = lb * (1 - h) + c[2] * h;
-        }
-        R = srgb8(lr); G = srgb8(lg); B = srgb8(lb);
+        R = srgb8(lin8(R) * k * shade[0]); G = srgb8(lin8(G) * k * shade[1]); B = srgb8(lin8(B) * k * shade[2]);
       }
       // Match the live shader's edge coverage.
       const e = Math.max(0, Math.min(1, (coverage - edgeLo) / (edgeHi - edgeLo))), edge = e * e * (3 - 2 * e);
       const q = (oy * ow + ox) * 4;
-      o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge * cover;
+      o[q] = R; o[q + 1] = G; o[q + 2] = B; o[q + 3] = ca * edge;
     }
   }
 

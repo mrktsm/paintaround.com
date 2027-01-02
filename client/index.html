@@ -27,6 +27,20 @@
   <!-- before the app's CSS loads: no white flash -->
   <style>html, body { background: #09090b; }</style>
   <script>
+    // this page's part of the app, sent for right away: else it's only asked for once the rest of it runs
+    (function (parts) {
+      var name = location.pathname.slice(1), map = !name || name === 'explore';
+      if (/^(privacy|terms|view)$/.test(name)) return;
+      (parts[map ? 'map' : 'place'] || []).forEach(function (file) {
+        var link = document.createElement('link'), style = /\.css$/.test(file);
+        link.rel = style ? 'preload' : 'modulepreload';
+        if (style) link.as = 'style';
+        link.href = '/' + file;
+        document.head.appendChild(link);
+      });
+    })(/* PARTS */ {});
+  </script>
+  <script>
     // opened from the home screen (iPhones report it as navigator.standalone)
     if (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone');
   </script>

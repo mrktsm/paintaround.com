@@ -2,11 +2,14 @@ import { useEffect, useRef, type RefObject } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_LOCATIONS, type MapLocation } from '../pool/catalog';
-import { dressMap, MAP_STYLE } from './mapStyles';
+import { flyToCity } from './cityFlight';
+import { dressMap, IS_SATELLITE, MAP_STYLE, sharpen } from './mapStyles';
 import { rightDragPan } from './rightDragPan';
+import { mapIsDrawn } from './handover';
 import { diveStage } from './diveStage';
 import { PhotoPins } from './PhotoPins';
-import { middleOf, placesIn, startView } from './places';
+import { loadWorld } from './satellite';
+import { cityView, placesIn, startView } from './places';
 import { heatmapRadius, PHOTO_ZOOM, SPOTS, spotsHeatmapLayer } from './spotsHeatmap';
 
 interface Options {
@@ -84,9 +87,9 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       zoom: back ? 15 : start?.zoom ?? 12.5,
       attributionControl: false,
       fadeDuration: 0, // tiles and labels right away instead of a 300ms fade
-      // keep more tiles around so zooming back is instant, and so is rising out of a place (as many
-      // screenfuls: 5 unless told, and on a phone that's enough memory)
-      maxTileCacheZoomLevels: window.matchMedia('(pointer: coarse)').matches ? 5 : 14,
+      // (unpacked and on the GPU, for each layer of the picture, 350 KB each: satellite.ts keeps many more as
+      // they came, and those are back in a frame or two)
+      maxTileCacheSize: 200,
       trackResize: false, // (see below)
       // satellite tiles are 256 px pictures: past 2x a 3x phone only spends memory on them (with the
       // street on top, that got Safari to reload the page: Dec 2026)
@@ -111,8 +114,11 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       if (!m.getSource('spots')) m.addSource('spots', { type: 'geojson', data: SPOTS });
       // the glow is the "where are places" overview, under the circles and the map's own labels
       if (!m.getLayer('spots-heatmap')) m.addLayer(spotsHeatmapLayer(), m.getStyle().layers?.find(l => l.type === 'symbol')?.id);
+      if (drawn) sharpen(m);
       diveStage(m); // (ready before anyone dives)
     });
+    let drawn = false;
+    m.once('load', () => { drawn = true; mapIsDrawn(); sharpen(m); if (IS_SATELLITE) loadWorld(); });
     new PhotoPins(m, (place) => latest.current.onOpen(place));
     const unRightPan = rightDragPan(m);
 
@@ -182,12 +188,12 @@ export function useExploreMap(container: RefObject<HTMLDivElement | null>, optio
       // the server said where people draw: still loading, it just opens there; already showing, it flies
       const view = startView(city);
       if (!view || !m) return;
-      if (m.loaded()) m.flyTo({ ...view, offset: latest.current.offset(), duration: 1600, essential: true });
+      if (m.loaded()) flyToCity(m, view, latest.current.offset());
       else m.easeTo({ ...view, offset: latest.current.offset(), duration: 0 });
       return;
     }
-    const center = middleOf(placesIn(city));
-    if (center) m?.flyTo({ center, zoom: 12.5, offset: latest.current.offset(), duration: 1600, essential: true });
+    const view = cityView(city);
+    if (m && view) flyToCity(m, view, latest.current.offset());
   }, [city]);
 
   return map;

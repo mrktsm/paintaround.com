@@ -1,4 +1,4 @@
-import { reliefFor } from "../deep/paintSurface";
+import { paintLightFor } from "../deep/paintSurface";
 import { shadeRegion } from "../deep/strokeShading";
 import { SurfaceDecal, surfaceRing } from "../deep/surfaceDecal";
 import { cursorPaths, OCCLUDED_CURSOR_DASH, surfaceCursorOutline, type BasicPoint } from "./cursorSurface";
@@ -203,7 +203,7 @@ export class BrushCursor {
         for (let c = 0; c <= G; c++) row.push(this.scene.toPanorama(x0 + (c / G) * w, y0 + (r / G) * h));
         grid.push(row);
       }
-      shadeRegion(ctx, 0, 0, cw, ch, grid, surface, reliefFor(surface), allowsPaint);
+      shadeRegion(ctx, 0, 0, cw, ch, grid, surface, paintLightFor(surface), allowsPaint);
     }
     canvas.style.display = "";
   }

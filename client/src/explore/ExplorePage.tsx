@@ -5,16 +5,18 @@ import type maplibregl from 'maplibre-gl';
 import { loadActivity } from '../pool/activity';
 import { MAP_LOCATIONS, PANORAMA_BY_ID, placePath } from '../pool/catalog';
 import { onDrawnPreviewsChange, refreshDrawnPreviews } from '../pool/drawnPreviews';
-import { prefetchPanorama } from '../pool/panoramaImages';
+import { aimed, prefetchPanorama } from '../pool/panoramaImages';
 import { readVisited } from '../pool/visited';
 import { DARK_UI } from '../theme';
-import { canDive, leavingPlace, onLeavePlace, placeArrived, startDive, type Dive } from './dive';
+import { aimAt, startDive, type Dive, type DivePlace } from './dive';
+import { canDive, leavingPlace, onLeavePlace, placeArrived } from './handover';
 import MapControls from './MapControls';
 import { IS_SATELLITE } from './mapStyles';
 import type { Detent } from './MobileSheet';
 import PhonePanel from './PhonePanel';
 import { refreshPinPhotos } from './PhotoPins';
-import { CITIES, placesByActivity, placesById, startCity } from './places';
+import { loadToCity } from './cityFlight';
+import { CITIES, cityView, placesByActivity, placesById, startCity } from './places';
 import SidePanel from './SidePanel';
 import { useExploreMap } from './useExploreMap';
 import { useIsPhone } from './useIsPhone';
@@ -25,6 +27,12 @@ import './explore.css';
 function firstCity(from: string | undefined): string {
   if (from) return MAP_LOCATIONS.find(l => l.id === from)?.city || CITIES[0];
   return startCity();
+}
+
+/** What a dive needs to know about a place. */
+function divePlace(id: string): DivePlace | null {
+  const place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
+  return place && at ? { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, previewUrl: place.previewUrl, thumbnailView: place.thumbnailView } : null;
 }
 
 /** Places with drawings show them in their photos: ask which ones now (and on coming back), then every 30 s. */
@@ -97,9 +105,9 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   const onStreet = useCallback((street: boolean) => root.current?.classList.toggle('ex--dive-street', street), []);
   const open = useCallback(({ id }: { id: string }) => {
     prefetchPanorama(id);
-    const m = mapRef.current, place = PANORAMA_BY_ID.get(id), at = MAP_LOCATIONS.find(l => l.id === id);
-    if (!m || !place || !at || !canDive(id) || dive.current) { navigate(placePath(id)); return; }
-    const d = startDive(m, { id, lng: at.lng, lat: at.lat, imageUrl: place.imageUrl, previewUrl: place.previewUrl, thumbnailView: place.thumbnailView });
+    const m = mapRef.current, place = divePlace(id);
+    if (!m || !place || !canDive(id) || dive.current) { navigate(placePath(id)); return; }
+    const d = startDive(m, place);
     dive.current = d;
     root.current?.classList.add('ex--diving'); // nothing on the map is clickable meanwhile
     setDetent('collapsed'); // on a phone the sheet folds down out of the way, as if you'd swiped it
@@ -110,6 +118,12 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
       openPlace();
     });
   }, [navigate, onStreet]);
+
+  useEffect(() => {
+    if (!active) return;
+    aimed.at = (id) => { const m = mapRef.current, place = divePlace(id); if (m && place && !dive.current) aimAt(m, place); };
+    return () => { aimed.at = undefined; };
+  }, [active]);
 
   // the panel's list fades out and the new one in right away; photos fill in as they load
   const swap = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -136,6 +150,19 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     setCity(next);
   };
 
+  const offset = (): [number, number] => phone
+    ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
+    : [(side.current?.getBoundingClientRect().right ?? 0) / 2, 0];
+  // the map on the way to a city starts loading when you point at it in the menu (and don't just pass over it)
+  const aim = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const aimAtCity = (next: string) => {
+    clearTimeout(aim.current);
+    aim.current = setTimeout(() => {
+      const view = cityView(next);
+      if (map.current && view && next !== city) loadToCity(map.current, view, offset());
+    }, 80);
+  };
+
   const compass = useRef<((bearing: number) => void) | null>(null);
   const map = useExploreMap(mapEl, {
     city,
@@ -147,20 +174,18 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     holdCamera: () => dive.current !== null,
     onRotate: (bearing) => compass.current?.(bearing),
     arriving: () => arriving.current,
-    offset: () => phone
-      ? [0, -Math.min(sheet.current.height, window.innerHeight * 0.6) / 2]
-      : [(side.current?.getBoundingClientRect().right ?? 0) / 2, 0],
+    offset,
   });
 
   useEffect(() => { mapRef.current = map.current; });
   // back from a place you dived into: rise out of it, then the map is yours again
   const rising = useRef(false);
-  const rise = useCallback((id: string | undefined) => {
+  const rise = useCallback(() => {
     const d = dive.current;
     if (!d || rising.current) return;
     rising.current = true;
     // the map's things come back once it's the map again
-    void (id === d.id ? d.rise(() => onStreet(false)) : Promise.resolve()).then(() => {
+    void d.rise(() => onStreet(false)).then(() => {
       d.remove();
       dive.current = null;
       rising.current = false;
@@ -170,20 +195,22 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
   }, [onStreet]);
   // the place asks as you leave it: rising starts at once, under its controls
   useEffect(() => onLeavePlace(rise), [rise]);
-  // back on the map (else left some other way, the browser's back: rising from as it landed)
+  // back on the map (left some other way, the browser's back: it rises now)
   useLayoutEffect(() => {
     if (!active) return;
     placeArrived(); // (the map is the page now)
-    rise(from);
-  }, [active, from, rise]);
+    rise();
+  }, [active, rise]);
 
   // the first place you'd open loads ahead of time
   const heroId = placesByActivity(city)[0]?.id;
   useFaviconPlace(active ? heroId ?? null : undefined); // the tab's icon: the place shown first (in a place: that one's)
   useEffect(() => {
     if (!heroId || !panelOpen || !active) return;
-    const timer = setTimeout(() => prefetchPanorama(heroId), 600);
-    return () => clearTimeout(timer);
+    const m = mapRef.current, go = () => prefetchPanorama(heroId);
+    // (not while the map flies to its city: it needs the line)
+    const timer = setTimeout(() => { if (m?.isMoving()) m.once('moveend', go); else go(); }, 600);
+    return () => { clearTimeout(timer); m?.off('moveend', go); };
   }, [heroId, panelOpen, active]);
 
   const shared = { city, visited, search, scroll, onCity: pickCity, onOpen: open };
@@ -194,7 +221,7 @@ export default function ExplorePage({ active = true }: { active?: boolean }) {
     >
       {phone
         ? <PhonePanel {...shared} detent={detent} onDetent={setDetent} onVisibleHeight={onVisibleHeight} />
-        : <SidePanel {...shared} open={panelOpen} root={root} side={side} body={panelBody} onToggle={setPanelOpen} />}
+        : <SidePanel {...shared} onAimCity={aimAtCity} open={panelOpen} root={root} side={side} body={panelBody} onToggle={setPanelOpen} />}
       <main ref={mapArea} className="ex-map">
         <div ref={mapEl} className="ex-map__canvas" />
         <MapControls map={map} compass={compass} />

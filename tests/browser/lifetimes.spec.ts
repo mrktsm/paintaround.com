@@ -35,7 +35,7 @@ test('a drawing that had to go stays as it was for whoever drew it: drawing on, 
     await a.waitForTimeout(3000);
     const both = await see(a), twice = await changed(emptyA, both);
     await test.step('what they draw next shows as always, only for them', async () => {
-      expect(twice).toBeGreaterThan(size * 1.5);
+      expect(twice).toBeGreaterThan(size * 1.25); // (it's farther away, so thinner; and a marker's edge is random: 1.4 to 1.7)
       expect(await changed(emptyB, await see(b))).toBeLessThan(40);
     });
 

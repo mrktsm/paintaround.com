@@ -46,11 +46,15 @@ export function getPanoramaImageBuffer(url: string, abort?: Promise<void>, prior
   })]) : download;
 }
 
+/** Told when a place looks like the one you'll open next (you point at it, or it's the first one shown). */
+export const aimed: { at?: (id: string) => void } = {};
+
 export function prefetchPanorama(id: string): void {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   if (connection?.saveData || ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')) return;
   const panorama = PANORAMA_BY_ID.get(id);
   if (!panorama) return;
+  aimed.at?.(id);
   if (!loadingPreviews.has(id)) {
     const preview = new Image();
     preview.decoding = 'async';

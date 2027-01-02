@@ -222,6 +222,8 @@ let inside = new Float32Array(0), bit = new Uint16Array(0);
 
 /** The pencil's width: this many times the tool's size (decal px). */
 export const PENCIL_WIDTH = 4.5;
+/** It's fuller where the hand is slow: its width, by how many px it went in this frame (1: the usual). */
+export const pencilWidth = (moved: number): number => 1.2 - 0.4 * Math.min(moved / 60, 1);
 /** How much the pencil's streaks change its colour (1 = fully). */
 const STREAK = 0.05;
 

@@ -1,7 +1,7 @@
 import { DecalLayer, makeDecalTool, type DecalTool, type ToolType } from "../deep/decalTools";
 import { bakeScale, GeodesicMap, pieceGrid, type BakedPiece } from "../deep/geodesicMap";
 import { cursorSurfaceNormal, dirFromBasic, normalIndex, noteWay, paintDepth, SurfaceDecal, type DeepData, type Way } from "../deep/surfaceDecal";
-import { PAINT_RELIEF, reliefFor as surfaceRelief, toolRelief, type LightMap, type Relief, type ToolRelief } from "../deep/paintSurface";
+import { paintLightFor, type LightMap } from "../deep/paintSurface";
 import type { Scene } from "./scene";
 import type { MarkerTexture } from "./strokes";
 import type { WebGLDrawingRenderer } from "./WebGLDrawingRenderer";
@@ -205,17 +205,11 @@ export function paintFrame(st: DecalState, pts: [number, number][], at: [number,
   }
 }
 
-/** Paint sitting in the wall (deep/paintSurface): the surface's relief and this tool's, or none. */
-function reliefFor(st: DecalState): { map: Relief; tool: ToolRelief } | null {
-  const tool = toolRelief(st.toolType), map = surfaceRelief(st.surface);
-  return map && PAINT_RELIEF ? { map, tool } : null;
-}
-
 /** Start baking what the brush painted into a panorama bitmap (geo.bakeSome). False: nothing to see. */
 export function startBaking(st: DecalState): boolean {
   const l = st.layer;
   if (!st.hasPaint || !l.w || !l.h) return false;
-  st.geo.startBake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, reliefFor(st), bakeScale(st.fov));
+  st.geo.startBake(l.ctx.getImageData(0, 0, l.w, l.h), { x0: l.x0, y0: l.y0, w: l.w, h: l.h }, st.surface, paintLightFor(st.surface), bakeScale(st.fov));
   return true;
 }
 
@@ -271,7 +265,7 @@ export function drawLivePieces(r: WebGLDrawingRenderer, live: DecalState[]): voi
       objects: g.objectLabels,
       objectId: g.objectId,
       sheet: g.sheet,
-      relief: reliefFor(st),
+      light: paintLightFor(st.surface),
       panoW: 2048,
       panoH: 1024,
     });

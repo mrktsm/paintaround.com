@@ -2,11 +2,12 @@
  * What a place's depth says about its surfaces: where each one ends (depthSteps), which way it faces
  * (computeNormals), and that again with what's too small for a brush evened out (sheetNormals).
  *
- * Pure (no DOM), once per place when its depth loads; in a worker (surfacesWorker.ts).
+ * Pure (no DOM). A second or two per place, so it's done beforehand (scripts/pack-layers.ts, deep/surfacesPack);
+ * in a worker as a place opens where that's missing (surfacesWorker.ts).
  */
-import { busyMask, clutterMask, smoothClutter } from './clutter';
-import { snapEdges } from './edgeSnap';
-import { giveBack, lend, lentSoFar, workMemory } from './workMemory';
+import { busyMask, clutterMask, smoothClutter } from './clutter.ts';
+import { snapEdges } from './edgeSnap.ts';
+import { giveBack, lend, lentSoFar, workMemory } from './workMemory.ts';
 
 const W = 2048, H = 1024, NW = W / 2, NH = H / 2, TWO_PI = Math.PI * 2;
 
@@ -18,28 +19,6 @@ export type Surfaces = Directions & { dist: Float32Array; original?: Float32Arra
 
 /** The most work memory a step needs at once (sheetNormals: 46 bytes for each of its half million points). */
 const WORK = 24 * 2 ** 20;
-/**
- * Enough to draw with, in a fraction of the time: leaves and railings as one surface, and which way
- * things face. A place opens with this; evenSurfaces takes over a moment later, workOutSurfaces when it's done.
- */
-export function roughSurfaces(depth: Float32Array): Surfaces {
-  return workMemory(WORK, () => {
-    const started = performance.now(), dist = depth.slice();
-    smoothClutter(dist);
-    const normals = computeNormals(dist);
-    return { dist, normals, ruler: groundRuler(dist, normals), snapped: 0, ms: Math.round(performance.now() - started) };
-  });
-}
-/**
- * The rough ones with where each surface ends, and evened out for a brush. These need no photo, which can
- * take seconds more to come. Without them a line down a wall and on over the ground came out smeared.
- */
-export function evenSurfaces(rough: Surfaces): Surfaces {
-  return workMemory(WORK, () => {
-    const started = performance.now(), steps = depthSteps(rough.dist, clutterMask(rough.dist)), normals = computeNormals(rough.dist, steps);
-    return { ...rough, normals, steps, sheetNormals: sheetNormals(normals, steps), ms: Math.round(performance.now() - started) };
-  });
-}
 export function workOutSurfaces(dist: Float32Array, rgb: Uint8Array | null, rules: SurfaceRules): Surfaces {
   return workMemory(WORK, () => surfaces(dist, rgb, rules));
 }
@@ -61,6 +40,19 @@ function surfaces(dist: Float32Array, rgb: Uint8Array | null, rules: SurfaceRule
   }
   const own = directions(dist, rules.clean ? depthSteps(dist, clutterMask(dist)) : undefined);
   return { dist, original, ...own, detailed, busy: detailed && busyMask(original!), ruler: groundRuler(original ?? dist, (detailed ?? own).normals), snapped, ms: Math.round(performance.now() - started) };
+}
+
+/** The photo (RGB bytes) at the depth's size, averaging blocks (null: it's no multiple of that). */
+export function photoForEdges(rgb: Uint8Array, w: number, h: number): Uint8Array | null {
+  const k = w / W;
+  if (!Number.isInteger(k) || h !== H * k) return null;
+  const out = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) sum += rgb[((y * k + dy) * w + x * k + dx) * 3 + c];
+    out[(y * W + x) * 3 + c] = Math.round(sum / (k * k));
+  }
+  return out;
 }
 
 /** A step between neighbours that neither side's own slope explains, past this ratio, is where one
@@ -151,76 +143,71 @@ export function computeNormals(dist: Float32Array, steps?: Uint8Array): Float32A
   const sinLat = new Float64Array(H), cosLat = new Float64Array(H), sinLon = new Float64Array(W), cosLon = new Float64Array(W);
   for (let i = 0; i < H; i++) { const lat = Math.PI / 2 - ((i + 0.5) / H) * Math.PI; sinLat[i] = Math.sin(lat); cosLat[i] = Math.cos(lat); }
   for (let j = 0; j < W; j++) { const lon = ((j + 0.5) / W) * TWO_PI - Math.PI; sinLon[j] = Math.sin(lon); cosLon[j] = Math.cos(lon); }
-  const P = (i: number, j: number, out: number[]) => {
-    i = Math.min(H - 1, Math.max(0, i));
-    j = ((j % W) + W) % W;
-    const c = cosLat[i], r = dist[i * W + j];
-    out[0] = c * sinLon[j] * r; out[1] = sinLat[i] * r; out[2] = c * cosLon[j] * r;
-  };
-  const a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0], d = [0, 0, 0], o = [0, 0, 0];
-  const K = 4;
+  const K = 4, row = W - 1;
   for (let y = 0; y < NH; y++) {
-    const i = y * 2 + 1;
+    const i = y * 2 + 1, o = i * W, slat = sinLat[i], clat = cosLat[i];
     for (let x = 0; x < NW; x++) {
-      const j = x * 2 + 1;
+      const j = x * 2 + 1, q = (y * NW + x) * 3;
       let right = K, left = K, down = K, up = K;
       if (steps) {
         // how far this surface goes each way
-        for (right = 0; right < K && !(steps[i * W + ((j + right) & (W - 1))] & 1); right++);
-        for (left = 0; left < K && !(steps[i * W + ((j - left - 1) & (W - 1))] & 1); left++);
-        for (down = 0; down < K && i + down + 1 < H && !(steps[(i + down) * W + j] & 2); down++);
-        for (up = 0; up < K && i - up - 1 >= 0 && !(steps[(i - up - 1) * W + j] & 2); up++);
+        for (right = 0; right < K && !(steps[o + ((j + right) & row)] & 1); right++);
+        for (left = 0; left < K && !(steps[o + ((j - left - 1) & row)] & 1); left++);
+        for (down = 0; down < K && i + down + 1 < H && !(steps[o + down * W + j] & 2); down++);
+        for (up = 0; up < K && i - up - 1 >= 0 && !(steps[o - (up + 1) * W + j] & 2); up++);
         // both ways alike where there's room (a round thing's middle), else the open side
         const h = Math.min(right, left), v = Math.min(down, up);
         if (h >= 2) right = left = h;
         if (v >= 2) down = up = v;
       }
-      P(i, j, o);
-      const q = (y * NW + x) * 3;
+      const d = dist[o + j], ox = clat * sinLon[j] * d, oy = slat * d, oz = clat * cosLon[j] * d;
       if (right + left < 2 || down + up < 2) { // a sliver: facing us
-        const l = Math.hypot(o[0], o[1], o[2]) || 1;
-        n[q] = -o[0] / l; n[q + 1] = -o[1] / l; n[q + 2] = -o[2] / l;
+        const l = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1;
+        n[q] = -ox / l; n[q + 1] = -oy / l; n[q + 2] = -oz / l;
         continue;
       }
-      P(i, j + right, a); P(i, j - left, b); P(i + down, j, c); P(i - up, j, d);
-      const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2];
-      const vx = c[0] - d[0], vy = c[1] - d[1], vz = c[2] - d[2];
+      const ja = (j + right) & row, jb = (j - left) & row, ic = Math.min(H - 1, i + down), id = Math.max(0, i - up);
+      const da = dist[o + ja], db = dist[o + jb], dc = dist[ic * W + j] * cosLat[ic], dd = dist[id * W + j] * cosLat[id];
+      const ux = clat * (sinLon[ja] * da - sinLon[jb] * db), uy = slat * (da - db), uz = clat * (cosLon[ja] * da - cosLon[jb] * db);
+      const vx = sinLon[j] * (dc - dd), vy = sinLat[ic] * dist[ic * W + j] - sinLat[id] * dist[id * W + j], vz = cosLon[j] * (dc - dd);
       let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-      if (nx * o[0] + ny * o[1] + nz * o[2] > 0) { nx = -nx; ny = -ny; nz = -nz; }
-      const l = Math.hypot(nx, ny, nz) || 1;
+      if (nx * ox + ny * oy + nz * oz > 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
       n[q] = nx / l; n[q + 1] = ny / l; n[q + 2] = nz / l;
     }
   }
   // separable box blur (radius 3) then renormalise; with `steps`, only over the same surface
-  const lent = lentSoFar();
-  const tmp = lend('Float32Array', n.length);
-  const R = 3;
-  const cutX = (y: number, x: number) => { const p = (y * 2 + 1) * W + ((x * 2 + 1) & (W - 1)), p1 = (y * 2 + 1) * W + ((x * 2 + 2) & (W - 1)); return ((steps![p] | steps![p1]) & 1) !== 0; };
-  const cutY = (y: number, x: number) => { const p = (y * 2 + 1) * W + x * 2 + 1; return ((steps![p] | (y * 2 + 2 < H ? steps![p + W] : 0)) & 2) !== 0; };
-  for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++) {
-    const q0 = (y * NW + x) * 3;
+  const lent = lentSoFar(), R = 3;
+  const tmp = lend('Float32Array', n.length), [cutX, cutY] = cuts(steps);
+  for (let y = 0; y < NH; y++) for (let x = 0, o = y * NW; x < NW; x++) {
+    const q0 = (o + x) * 3;
     let sx = n[q0], sy = n[q0 + 1], sz = n[q0 + 2];
-    for (let s = 1; s >= -1; s -= 2) for (let k = 1; k <= R; k++) {
-      if (steps && cutX(y, s > 0 ? x + k - 1 : x - k)) break;
-      const q = (y * NW + ((x + s * k + NW) % NW)) * 3;
-      sx += n[q]; sy += n[q + 1]; sz += n[q + 2];
-    }
+    for (let k = x, e = x + R; k < e && !cutX[o + (k & (NW - 1))]; k++) { const q = (o + ((k + 1) & (NW - 1))) * 3; sx += n[q]; sy += n[q + 1]; sz += n[q + 2]; }
+    for (let k = x - 1, e = x - R; k >= e && !cutX[o + (k & (NW - 1))]; k--) { const q = (o + (k & (NW - 1))) * 3; sx += n[q]; sy += n[q + 1]; sz += n[q + 2]; }
     tmp[q0] = sx; tmp[q0 + 1] = sy; tmp[q0 + 2] = sz;
   }
   for (let y = 0; y < NH; y++) for (let x = 0; x < NW; x++) {
-    const q0 = (y * NW + x) * 3;
+    const p = y * NW + x, q0 = p * 3;
     let sx = tmp[q0], sy = tmp[q0 + 1], sz = tmp[q0 + 2];
-    for (let s = 1; s >= -1; s -= 2) for (let k = 1; k <= R; k++) {
-      const yy = y + s * k;
-      if (yy < 0 || yy >= NH || (steps && cutY(s > 0 ? yy - 1 : yy, x))) break;
-      const q = (yy * NW + x) * 3;
-      sx += tmp[q]; sy += tmp[q + 1]; sz += tmp[q + 2];
-    }
-    const l = Math.hypot(sx, sy, sz) || 1;
+    for (let k = p, e = p + R * NW; k < e && !cutY[k]; k += NW) { const q = (k + NW) * 3; sx += tmp[q]; sy += tmp[q + 1]; sz += tmp[q + 2]; }
+    for (let k = p - NW, e = p - R * NW; k >= e && k >= 0 && !cutY[k]; k -= NW) { const q = k * 3; sx += tmp[q]; sy += tmp[q + 1]; sz += tmp[q + 2]; }
+    const l = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
     n[q0] = sx / l; n[q0 + 1] = sy / l; n[q0 + 2] = sz / l;
   }
   giveBack(lent);
   return n;
+}
+
+/** Where a surface ends between a half-res pixel and the next one along x / y (or the picture does, at the bottom). Lent. */
+function cuts(steps?: Uint8Array): [Uint8Array, Uint8Array] {
+  const M = NW * NH, x1 = lend('Uint8Array', M), y1 = lend('Uint8Array', M);
+  if (steps) for (let y = 0, k = 0; y < NH; y++) for (let x = 0, o = (y * 2 + 1) * W; x < NW; x++, k++) {
+    const p = o + x * 2 + 1;
+    x1[k] = (steps[p] | steps[o + ((x * 2 + 2) & (W - 1))]) & 1;
+    if (y + 1 < NH) y1[k] = (steps[p] | steps[p + W]) & 2;
+  }
+  y1.fill(1, M - NW);
+  return [x1, y1];
 }
 
 /** How far (half-res px) surface directions are averaged where a surface is crumpled. */

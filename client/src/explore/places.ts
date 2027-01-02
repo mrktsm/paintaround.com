@@ -109,8 +109,13 @@ export function startView(city: string): { center: [number, number]; zoom: numbe
   let pick = VISIT_LUCK * top.reduce((sum, t) => sum + t.w, 0);
   const chosen = top.find(t => (pick -= t.w) < 0)?.l ?? top[0]?.l;
   if (chosen) return { center: [chosen.lng, chosen.lat], zoom: 13.5 };
-  const middle = middleOf(placesIn(city));
-  return middle && { center: middle, zoom: 12.5 };
+  return cityView(city);
+}
+
+/** How the map shows a city you pick. */
+export function cityView(city: string): { center: [number, number]; zoom: number } | null {
+  const center = middleOf(placesIn(city));
+  return center && { center, zoom: 12.5 };
 }
 
 /**
